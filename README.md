@@ -2,6 +2,13 @@
 
 已验证：**Godot 4.7.1 在 WSL2 (Fedora) 中无头开发 3D 游戏，并成功导出到 Windows 运行。**
 
+## 当前项目：横版平台跳跃 demo（v0.2）
+
+《三种视角》（GDD 见 `GDD.md`）首轮范围：单一横版模式关卡。
+
+- 操作：**A/D 左右移动，空格跳跃**，落坑自动回起点重生，到达蓝色终点平台通关
+- 主场景：`scenes/levels/level_side.tscn`
+
 ## 环境
 
 | 组件 | 位置 |
@@ -32,6 +39,8 @@ make export-debug-win
 - [x] GUT 9.6.1 无头跑单元测试：3/3 通过
 - [x] `--export-release "Windows Desktop"` 导出单文件 exe（PCK 内嵌，106MB）
 - [x] 产物在 Windows 10/11 双击运行，窗口正常（标题 "WSL Godot Demo"）
+- [x] v0.2 横版关卡：控制器模式化（SIDE_SCROLL）、侧视相机、终点/重生逻辑，GUT 6/6 通过
+- [x] v0.2 导出 exe 在 Windows 实机运行正常
 
 ## 关键命令备忘
 
