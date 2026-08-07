@@ -1,0 +1,10 @@
+# Godot
+.godot/
+*.tmp
+
+# Build output
+build/
+
+# OS
+.DS_Store
+Thumbs.db
