@@ -35,3 +35,16 @@ func test_reaching_goal_completes_level() -> void:
 	player.velocity = Vector3.ZERO
 	await wait_physics_frames(3)
 	assert_signal_emitted(level, "level_complete")
+
+
+func test_camera_follows_player() -> void:
+	var level := LevelScene.instantiate()
+	add_child_autofree(level)
+	var player: CharacterBody3D = level.get_node("Player")
+	var cam: Camera3D = level.get_node("Camera3D")
+	Input.action_press("move_right")
+	await wait_physics_frames(60)
+	Input.action_release("move_right")
+	assert_gt(player.global_position.x, -13.0)
+	assert_almost_eq(cam.global_position.x, player.global_position.x, 1.0)
+	assert_almost_eq(cam.global_position.z, 9.0, 0.01)
