@@ -30,6 +30,24 @@ func _build_terrain() -> void:
 	_build_pillars()
 	for i in terrain.size():
 		_add_box(terrain[i], i)
+	_build_lights()
+
+func _build_lights() -> void:
+	var positions := [
+		Vector3(-6.5, 6.8, -6.5),
+		Vector3(6.5, 6.8, -6.5),
+		Vector3(-6.5, 6.8, 6.5),
+		Vector3(6.5, 6.8, 6.5),
+	]
+	for i in positions.size():
+		var light := OmniLight3D.new()
+		light.name = "OmniLight_%d" % i
+		light.position = positions[i]
+		light.omni_range = 14.0
+		light.omni_attenuation = 0.8
+		light.light_energy = 2.5
+		light.shadow_enabled = true
+		add_child(light)
 
 func _build_room() -> void:
 	var wall_t := 0.5

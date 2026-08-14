@@ -22,6 +22,21 @@ func test_floor_exists_and_player_stands_on_it() -> void:
 	assert_true(player.is_on_floor())
 
 
+func test_chamber_has_interior_lights() -> void:
+	var chamber := ChamberScene.instantiate()
+	add_child_autofree(chamber)
+	await wait_physics_frames(2)
+	var omnis := 0
+	var shadows := 0
+	for child in chamber.get_children():
+		if child is OmniLight3D:
+			omnis += 1
+			if child.shadow_enabled:
+				shadows += 1
+	assert_gte(omnis, 2)
+	assert_eq(shadows, omnis)
+
+
 func test_jumpable_platform_top_is_reachable() -> void:
 	var chamber := ChamberScene.instantiate()
 	add_child_autofree(chamber)
