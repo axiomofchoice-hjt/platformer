@@ -1,31 +1,41 @@
 extends CharacterBody3D
 
-enum MoveMode { SIDE_SCROLL }
-
-@export var move_mode: MoveMode = MoveMode.SIDE_SCROLL
 @export var move_speed := 5.0
 @export var jump_velocity := 4.5
+@export var mouse_sensitivity := 0.002
+@export var camera_path: NodePath = NodePath("Camera3D")
 
-var _frame_count := 0
+var _camera: Camera3D
+
+func _ready() -> void:
+	_camera = get_node_or_null(camera_path) as Camera3D
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion:
+		apply_mouse_look(event.relative)
 
 func _physics_process(delta: float) -> void:
-	match move_mode:
-		MoveMode.SIDE_SCROLL:
-			_physics_side_scroll(delta)
-	_frame_count += 1
-
-func _physics_side_scroll(delta: float) -> void:
 	if not is_on_floor():
 		velocity += get_gravity() * delta
 
-	var input_x := Input.get_axis("move_left", "move_right")
-	velocity.x = input_x * move_speed
-	velocity.z = 0.0
+	var dir := get_movement_input()
+	velocity.x = dir.x * move_speed
+	velocity.z = dir.y * move_speed
 
 	if Input.is_action_just_pressed("jump") and is_on_floor():
 		velocity.y = jump_velocity
 
 	move_and_slide()
 
-	if _frame_count % 60 == 0:
-		print("player pos: ", global_position)
+func get_movement_input() -> Vector2:
+	var strafe := Input.get_axis("move_left", "move_right")
+	var forward := Input.get_axis("move_back", "move_forward")
+	var basis := global_transform.basis
+	var dir := basis.x * strafe + -basis.z * forward
+	return Vector2(dir.x, dir.z)
+
+func apply_mouse_look(relative: Vector2) -> void:
+	rotate_y(-relative.x * mouse_sensitivity)
+	if _camera != null:
+		_camera.rotation.x = clampf(_camera.rotation.x - relative.y * mouse_sensitivity, -PI / 2.0, PI / 2.0)

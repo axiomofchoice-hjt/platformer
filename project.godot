@@ -7,7 +7,7 @@ config_version=5
 [application]
 
 config/name="WSL Godot Demo"
-run/main_scene="res://scenes/levels/level_side.tscn"
+run/main_scene="res://scenes/levels/chamber_01.tscn"
 config/features=PackedStringArray("4.7", "Mobile")
 
 [editor_plugins]
