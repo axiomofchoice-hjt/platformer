@@ -17,7 +17,7 @@ run-frames:
 	$(GODOT) --headless --path $(PROJECT) --quit-after $(FRAMES)
 
 export-win:
-	$(GODOT) --headless --path $(PROJECT) --export-release "Windows Desktop" build/wsl_godot_demo.exe
+	$(GODOT) --headless --path $(PROJECT) --export-release "Windows Desktop" build/white_chamber.exe
 
 export-debug-win:
-	$(GODOT) --headless --path $(PROJECT) --export-debug "Windows Desktop" build/wsl_godot_demo.exe
+	$(GODOT) --headless --path $(PROJECT) --export-debug "Windows Desktop" build/white_chamber.exe

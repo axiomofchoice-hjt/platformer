@@ -2,12 +2,11 @@
 
 已验证：**Godot 4.7.1 在 WSL2 (Fedora) 中无头开发 3D 游戏，并成功导出到 Windows 运行。**
 
-## 当前项目：横版平台跳跃 demo（v0.2）
+## 当前项目：3D 第一人称机关解谜《白盒试炼》（v0.1）
 
-《三种视角》（GDD 见 `GDD.md`）首轮范围：单一横版模式关卡。
-
-- 操作：**A/D 左右移动，空格跳跃**，落坑自动回起点重生，到达蓝色终点平台通关
-- 主场景：`scenes/levels/level_side.tscn`
+- 操作：**WASD 行走，鼠标转视角，空格跳跃**；当前为静态地形试玩关卡（无机关）
+- 主场景：`scenes/levels/chamber_01.tscn`
+- 游戏设计文档：`GDD.md`；v0.1 设计详见 `docs/superpowers/specs/2026-08-14-white-chamber-design.md`
 
 ## 环境
 
@@ -35,12 +34,10 @@ make export-debug-win
 
 ## 已验证事项
 
-- [x] `godot --headless` 运行场景：重力、碰撞、落地（玩家从 y=2 落下停在 y≈0）
-- [x] GUT 9.6.1 无头跑单元测试：3/3 通过
-- [x] `--export-release "Windows Desktop"` 导出单文件 exe（PCK 内嵌，106MB）
-- [x] 产物在 Windows 10/11 双击运行，窗口正常（标题 "WSL Godot Demo"）
-- [x] v0.2 横版关卡：控制器模式化（SIDE_SCROLL）、侧视相机、终点/重生逻辑，GUT 6/6 通过
-- [x] v0.2 导出 exe 在 Windows 实机运行正常
+- [x] GUT headless 单元测试：第一人称移动方向（相对 yaw）/跳跃/重力/视角限幅 8/8 通过
+- [x] GUT 场景测试：chamber_01 程序化地形生成 18 体块、玩家落地、高台可站立 3/3 通过
+- [x] 无头跑 180 帧无报错
+- [ ] Windows 导出实机：鼠标手感验证（待用户试玩）
 
 ## 关键命令备忘
 
