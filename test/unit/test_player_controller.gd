@@ -84,6 +84,64 @@ func test_pitch_clamped() -> void:
 	assert_gte(cam.rotation.x, -PI / 2.0 - 0.001)
 
 
+func test_walks_up_low_step() -> void:
+	var player := _spawn_player()
+	var floor_body := StaticBody3D.new()
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(10, 1, 10)
+	shape.shape = box
+	floor_body.add_child(shape)
+	add_child_autofree(floor_body)
+	floor_body.position = Vector3(0, -0.5, 0)
+
+	var step_body := StaticBody3D.new()
+	var step_shape := CollisionShape3D.new()
+	var step_box := BoxShape3D.new()
+	step_box.size = Vector3(2, 0.3, 2)
+	step_shape.shape = step_box
+	step_body.add_child(step_shape)
+	add_child_autofree(step_body)
+	step_body.position = Vector3(0, 0.15, -3)
+
+	player.position = Vector3(0, 0, 0)
+	await wait_physics_frames(5)
+	Input.action_press("move_forward")
+	await wait_physics_frames(30)
+	Input.action_release("move_forward")
+	assert_almost_eq(player.global_position.y, 0.3, 0.15)
+	assert_lt(player.global_position.z, -1.5)
+
+
+func test_high_step_blocks_walk_up() -> void:
+	var player := _spawn_player()
+	var floor_body := StaticBody3D.new()
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(10, 1, 10)
+	shape.shape = box
+	floor_body.add_child(shape)
+	add_child_autofree(floor_body)
+	floor_body.position = Vector3(0, -0.5, 0)
+
+	var step_body := StaticBody3D.new()
+	var step_shape := CollisionShape3D.new()
+	var step_box := BoxShape3D.new()
+	step_box.size = Vector3(2, 0.5, 2)
+	step_shape.shape = step_box
+	step_body.add_child(step_shape)
+	add_child_autofree(step_body)
+	step_body.position = Vector3(0, 0.25, -3)
+
+	player.position = Vector3(0, 0, 0)
+	await wait_physics_frames(5)
+	Input.action_press("move_forward")
+	await wait_physics_frames(60)
+	Input.action_release("move_forward")
+	assert_almost_eq(player.global_position.y, 0.0, 0.1)
+	assert_gt(player.global_position.z, -2.0)
+
+
 func test_mouse_look_rotates_yaw() -> void:
 	var player := _spawn_player()
 	var yaw_before := player.rotation.y
