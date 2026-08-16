@@ -20,7 +20,7 @@
 
 ```bash
 make import          # 资源导入（新增/修改资源后必跑）
-make test            # 运行 GUT 单元测试（headless）
+make test            # 运行 GUT 测试（headless）
 make run-frames      # 无头运行 180 帧，验证逻辑与物理
 make export-win      # 导出 Windows release 版到 build/
 make export-debug-win
@@ -34,8 +34,8 @@ make export-debug-win
 
 ## 已验证事项
 
-- [x] GUT headless 单元测试：第一人称移动方向（相对 yaw）/跳跃/重力/视角限幅 8/8 通过
-- [x] GUT 场景测试：chamber_01 程序化地形生成 18 体块、玩家落地、高台可站立 3/3 通过
+- [x] GUT headless 单元测试：移动/跳跃/重力/视角限幅 8/8 通过
+- [x] GUT 场景测试：chamber_01 程序化地形生成 18 体块、玩家落地、室内光照、高台可站立 4/4 通过
 - [x] 无头跑 180 帧无报错
 - [ ] Windows 导出实机：鼠标手感验证（待用户试玩）
 
@@ -45,7 +45,7 @@ make export-debug-win
 godot --headless --import --path .
 godot --headless -s addons/gut/gut_cmdln.gd --path . -gdir=res://test -ginclude_subdirs -gexit
 godot --headless --path . --quit-after 180
-godot --headless --path . --export-release "Windows Desktop" build/game.exe
+godot --headless --path . --export-release "Windows Desktop" build/white_chamber.exe
 ```
 
 ## 已知边界

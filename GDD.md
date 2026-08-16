@@ -33,7 +33,7 @@
 | 鼠标 | 视角（捕获光标，pitch ±89°） |
 | 空格 | 跳跃 |
 
-参数：move_speed 5.0 m/s、jump_velocity 4.5 m/s（跳高约 1.03m）、眼高 1.7m、胶囊半径 0.5/高 2.0。
+参数：move_speed 4.317 m/s、jump_velocity 9.0 m/s（跳高约 1.25m）、gravity 32.0 m/s²、眼高 1.62m、胶囊半径 0.3/高 1.8（MC 手感）。
 
 ## 4. 关卡（chamber_01，v0.1）
 
@@ -46,7 +46,7 @@
 
 ## 5. 技术方案摘要
 
-- player.tscn：CharacterBody3D + 胶囊碰撞 + 子节点 Camera3D（眼高 1.7m），scripts/player_controller.gd
+- player.tscn：CharacterBody3D + 胶囊碰撞 + 子节点 Camera3D（眼高 1.62m），scripts/player_controller.gd
 - 关卡脚本 chamber_01.gd 以 BoxData(position/size/rotation/color) 数组程序化生成 StaticBody3D
 - 测试：GUT headless（单元 + 场景级）
 - 已知边界：鼠标手感/视角限幅在 Windows 实机验证

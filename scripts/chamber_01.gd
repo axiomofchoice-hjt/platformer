@@ -65,7 +65,7 @@ func _build_platforms() -> void:
 	terrain.append(BoxData.new(Vector3(0.0, 0.4, 3.0), Vector3(2.5, 0.8, 2.5), Vector3.ZERO, ORANGE))
 
 func _build_ramps() -> void:
-	terrain.append(BoxData.new(Vector3(-6.0, 0.35, 5.5), Vector3(3, 0.3, 3), Vector3(-0.15, 0, 0), ORANGE))
+	terrain.append(BoxData.new(Vector3(-6.0, 0.08, 5.5), Vector3(3, 0.3, 3), Vector3(-0.15, 0, 0), ORANGE))
 	terrain.append(BoxData.new(Vector3(6.0, 0.35, -4.0), Vector3(3.2, 0.3, 3), Vector3(0.0, 0, 0.2), ORANGE))
 
 func _build_pillars() -> void:
