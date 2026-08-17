@@ -15,6 +15,7 @@ class BoxData:
 const WHITE := Color(0.949, 0.949, 0.949)
 const ORANGE := Color(1.0, 0.596, 0.0)
 const BLUE := Color(0.13, 0.588, 0.953)
+const GLASS := Color(0.6, 0.9, 1.0, 0.35)
 
 var terrain: Array[BoxData] = []
 var _materials := {}
@@ -28,6 +29,7 @@ func _build_terrain() -> void:
 	_build_platforms()
 	_build_ramps()
 	_build_pillars()
+	_build_glass()
 	for i in terrain.size():
 		_add_box(terrain[i], i)
 	_build_lights()
@@ -76,6 +78,11 @@ func _build_pillars() -> void:
 	terrain.append(BoxData.new(Vector3(-3.0, 1.25, 8.2), Vector3(5, 2.5, 0.4), Vector3.ZERO, BLUE))
 	terrain.append(BoxData.new(Vector3(8.2, 1.25, -3.0), Vector3(0.4, 2.5, 5), Vector3.ZERO, BLUE))
 
+func _build_glass() -> void:
+	terrain.append(BoxData.new(Vector3(-1.0, 0.5, -1.0), Vector3(1, 1, 1), Vector3.ZERO, GLASS))
+	terrain.append(BoxData.new(Vector3(0.0, 0.5, -1.0), Vector3(1, 1, 1), Vector3.ZERO, GLASS))
+	terrain.append(BoxData.new(Vector3(1.0, 0.5, -1.0), Vector3(1, 1, 1), Vector3.ZERO, GLASS))
+
 func _add_box(data: BoxData, index: int) -> void:
 	var body := StaticBody3D.new()
 	body.name = "Box_%d" % index
@@ -102,5 +109,8 @@ func _material(color: Color) -> StandardMaterial3D:
 	if not _materials.has(key):
 		var mat := StandardMaterial3D.new()
 		mat.albedo_color = color
+		if color.a < 1.0:
+			mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			mat.roughness = 0.1
 		_materials[key] = mat
 	return _materials[key]
