@@ -37,7 +37,7 @@
 
 ## 4. 关卡（chamber_01，v0.1）
 
-20×8×20 白盒房间，程序化生成（scripts/chamber_01.gd，数据数组驱动）：
+20×8×20 白盒房间，程序化生成（scripts/chamber_01.gd，_box() 辅助函数驱动）：
 - 房间：地板/4 墙/天花板，白色 #F2F2F2
 - 高低平台：4 组，顶面最高 1.0m（可跳跃登上的上限）
 - 坡道：2 条（旋转 BoxMesh）
@@ -48,7 +48,7 @@
 ## 5. 技术方案摘要
 
 - player.tscn：CharacterBody3D + 胶囊碰撞 + 子节点 Camera3D（眼高 1.62m），scripts/player_controller.gd
-- 关卡脚本 chamber_01.gd 以 BoxData(position/size/rotation/color) 数组程序化生成 StaticBody3D
+- 关卡脚本 chamber_01.gd 用 _box(position/size/color/rotation) 辅助函数程序化生成 StaticBody3D
 - 测试：GUT headless（单元 + 场景级）
 - 已知边界：鼠标手感/视角限幅在 Windows 实机验证
 

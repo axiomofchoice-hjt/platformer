@@ -4,12 +4,10 @@ extends CharacterBody3D
 @export var jump_velocity := 9.0
 @export var gravity := 32.0
 @export var mouse_sensitivity := 0.002
-@export var camera_path: NodePath = NodePath("Camera3D")
 
-var _camera: Camera3D
+@onready var _camera: Camera3D = $Camera3D
 
 func _ready() -> void:
-	_camera = get_node_or_null(camera_path) as Camera3D
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -37,5 +35,4 @@ func get_movement_input() -> Vector2:
 
 func apply_mouse_look(relative: Vector2) -> void:
 	rotate_y(-relative.x * mouse_sensitivity)
-	if _camera != null:
-		_camera.rotation.x = clampf(_camera.rotation.x - relative.y * mouse_sensitivity, -PI / 2.0, PI / 2.0)
+	_camera.rotation.x = clampf(_camera.rotation.x - relative.y * mouse_sensitivity, -PI / 2.0, PI / 2.0)

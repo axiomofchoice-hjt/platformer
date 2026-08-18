@@ -2,6 +2,9 @@ GODOT := godot
 PROJECT := .
 FRAMES := 180
 
+# user:// 重定向到项目内（无头/沙箱环境下 ~/.local/share 可能不可写导致崩溃）
+export XDG_DATA_HOME ?= $(CURDIR)/build/.godot-user
+
 .PHONY: import test run run-frames export-win export-debug-win
 
 import:
