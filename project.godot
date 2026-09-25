@@ -18,6 +18,8 @@ enabled=PackedStringArray("res://addons/gut/plugin.cfg")
 
 window/size/viewport_width=1280
 window/size/viewport_height=720
+; 启动即最大化（2 = Maximized；0=Windowed 1=Minimized 2=Maximized 3=Fullscreen 4=Exclusive Fullscreen）
+window/size/mode=2
 
 [input]
 
