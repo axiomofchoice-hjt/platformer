@@ -2,7 +2,7 @@
 
 已验证：**Godot 4.7.1 在 WSL2 (Fedora) 中无头开发 3D 游戏，并成功导出到 Windows 运行。**
 
-## 当前项目：3D 第一人称机关解谜《白盒试炼》（v0.1）
+## 当前项目：3D 第一人称机关解谜 platformer（v0.1）
 
 - 操作：**WASD 行走，鼠标转视角，空格跳跃**；当前为静态地形试玩关卡（无机关）
 - 主场景：`scenes/levels/chamber_01.tscn`
@@ -45,7 +45,7 @@ make export-debug-win
 godot --headless --import --path .
 godot --headless -s addons/gut/gut_cmdln.gd --path . -gdir=res://test -ginclude_subdirs -gexit
 godot --headless --path . --quit-after 180
-godot --headless --path . --export-release "Windows Desktop" build/white_chamber.exe
+godot --headless --path . --export-release "Windows Desktop" build/platformer.exe
 ```
 
 ## 已知边界

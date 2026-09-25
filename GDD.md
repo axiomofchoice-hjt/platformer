@@ -1,4 +1,4 @@
-# GDD：《白盒试炼》（White Chamber，工作名）
+# GDD：platformer（工作名）
 
 > 版本：v0.1（首轮：第一人称移动 + 静态地形）
 > 类型：单人 3D 第一人称机关解谜（Portal 风）
