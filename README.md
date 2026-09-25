@@ -14,7 +14,7 @@
 |---|---|
 | Godot 编辑器 (Linux x86_64 4.7.1) | `~/opt/godot-4.7.1/`，符号链接为 `godot` |
 | 导出模板 | `~/.local/share/godot/export_templates/4.7.1.stable/` |
-| 项目 | `~/workspace/newproject/`（WSL 内，git 管理） |
+| 项目 | `~/workspace/games/platformer/`（WSL 内，git 管理） |
 
 ## 常用命令
 
@@ -29,7 +29,7 @@ make export-debug-win
 ## 分工约定
 
 - **WSL (headless)**：GDScript 逻辑、单元测试、资源导入、导出构建、CI
-- **Windows 编辑器**：场景摆放、材质/光照调参、视觉预览（经 `\\wsl$` 打开项目，或直接打开 `\\wsl$\...\newproject\project.godot`）
+- **Windows 编辑器**：场景摆放、材质/光照调参、视觉预览（经 `\\wsl$` 打开项目，或直接打开 `\\wsl$\...\games\platformer\project.godot`）
 - **3D 注意事项**：headless 下物理/碰撞/AI/逻辑全部可用；拿不到渲染结果（截图、Viewport 纹理），视觉验证必须在 Windows 侧
 
 ## 已验证事项
