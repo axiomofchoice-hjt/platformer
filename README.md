@@ -4,7 +4,7 @@
 
 ## 当前项目：3D 第一人称机关解谜 platformer（v0.1）
 
-- 操作：**WASD 行走，鼠标转视角，空格跳跃**；当前为静态地形试玩关卡（无机关）
+- 操作：**WASD 行走，鼠标转视角，空格跳跃**；静态地形 + 绿色弹跳方块试玩关卡
 - 主场景：`scenes/levels/chamber_01.tscn`
 - 游戏设计文档：`GDD.md`；v0.1 设计详见 `docs/superpowers/specs/2026-08-14-white-chamber-design.md`
 

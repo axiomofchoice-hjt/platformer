@@ -4,6 +4,7 @@ const WHITE := Color(0.949, 0.949, 0.949)
 const ORANGE := Color(1.0, 0.596, 0.0)
 const BLUE := Color(0.13, 0.588, 0.953)
 const GLASS := Color(0.6, 0.9, 1.0, 0.35)
+const GREEN := Color(0.298, 0.686, 0.314)
 
 var _materials := {}
 var _box_index := 0
@@ -14,6 +15,7 @@ func _ready() -> void:
 	_build_ramps()
 	_build_pillars()
 	_build_glass()
+	_build_bounce_pads()
 	_build_lights()
 
 # 在指定位置生成一个带碰撞的白盒体块
@@ -23,7 +25,19 @@ func _box(pos: Vector3, size: Vector3, color: Color, rot: Vector3 = Vector3.ZERO
 	_box_index += 1
 	body.position = pos
 	body.rotation = rot
+	_add_box_visual(body, size, color)
+	add_child(body)
 
+# 弹跳方块：玩家/物体碰到后以 95% 速率反弹
+func _bounce_pad(pos: Vector3, size: Vector3) -> void:
+	var body := BounceBlock.new()
+	body.name = "BouncePad_%d" % _box_index
+	_box_index += 1
+	body.position = pos
+	_add_box_visual(body, size, GREEN)
+	add_child(body)
+
+func _add_box_visual(body: StaticBody3D, size: Vector3, color: Color) -> void:
 	var mesh := MeshInstance3D.new()
 	var box := BoxMesh.new()
 	box.size = size
@@ -37,7 +51,6 @@ func _box(pos: Vector3, size: Vector3, color: Color, rot: Vector3 = Vector3.ZERO
 
 	body.add_child(mesh)
 	body.add_child(col)
-	add_child(body)
 
 func _material(color: Color) -> StandardMaterial3D:
 	var key := color.to_html()
@@ -97,3 +110,8 @@ func _build_pillars() -> void:
 func _build_glass() -> void:
 	for x in [-1.0, 0.0, 1.0]:
 		_box(Vector3(x, 0.5, -1.0), Vector3(1, 1, 1), GLASS)
+
+# 放在空地上，四周留出 > 玩家直径(0.6m) 的余量，避免卡缝
+func _build_bounce_pads() -> void:
+	_bounce_pad(Vector3(0.0, 0.15, -6.0), Vector3(3, 0.3, 3))
+	_bounce_pad(Vector3(7.5, 0.15, 6.0), Vector3(3, 0.3, 3))

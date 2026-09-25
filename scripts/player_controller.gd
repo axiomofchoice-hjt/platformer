@@ -15,8 +15,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		apply_mouse_look(event.relative)
 
 func _physics_process(delta: float) -> void:
-	if not is_on_floor():
-		velocity.y -= gravity * delta
+	# 每帧都施加重力。若写成 if not is_on_floor()，反弹帧之后那一帧 is_on_floor() 仍为真，
+	# 会漏掉一次重力，每次弹跳白赚 g*dt，把 95% 的损失补回来，收敛成永不停止的恒定弹跳。
+	velocity.y -= gravity * delta
 
 	var dir := get_movement_input()
 	velocity.x = dir.x * move_speed
@@ -25,7 +26,21 @@ func _physics_process(delta: float) -> void:
 	if Input.is_action_pressed("jump") and is_on_floor():
 		velocity.y = jump_velocity
 
+	# move_and_slide 会把撞到表面的速度分量削掉，所以先用入射速度算好反弹
+	var impact_velocity := velocity
 	move_and_slide()
+	_apply_bounce(impact_velocity)
+
+# 撞到弹跳方块时沿碰撞面法线反弹（在方块顶面横移不会被减速，见 BounceBlock.reflect_velocity）
+func _apply_bounce(impact_velocity: Vector3) -> void:
+	for i in get_slide_collision_count():
+		var collision := get_slide_collision(i)
+		var collider := collision.get_collider()
+		if collider is BounceBlock:
+			var normal := collision.get_normal()
+			if collider.should_bounce(impact_velocity, normal):
+				velocity = collider.reflect_velocity(impact_velocity, normal)
+				return
 
 func get_movement_input() -> Vector2:
 	var input_vec := Input.get_vector("move_left", "move_right", "move_back", "move_forward")

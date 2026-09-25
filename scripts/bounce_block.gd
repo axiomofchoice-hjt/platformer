@@ -1,0 +1,38 @@
+class_name BounceBlock
+extends StaticBody3D
+
+## 弹跳方块：玩家或其他物体碰到后，沿碰撞面法线以 bounce_factor（默认 95%）的速率反弹。
+##
+## - CharacterBody3D（玩家）：物理材质对 move_and_slide 无效，由 player_controller.gd
+##   在碰撞后取入射速度调用 reflect_velocity() 处理。
+## - RigidBody3D 等其他物理体：交给引擎，按 physics_material_override 的恢复系数处理。
+
+const GROUP := "bounce_block"
+
+@export_range(0.0, 1.0, 0.01) var bounce_factor := 0.95
+
+## 入射法向速率低于此值时不反弹，按普通地面处理。
+## 玩家站在方块上时每帧都会有一个 g*dt(≈0.53m/s) 的法向速度，没有这个阈值会被
+## 反复微弹（约 4mm 抖动）且永远无法静止。
+@export var min_bounce_speed := 1.0
+
+
+func _ready() -> void:
+	add_to_group(GROUP)
+	var material := PhysicsMaterial.new()
+	material.bounce = bounce_factor
+	material.friction = 1.0
+	physics_material_override = material
+
+
+## 纯函数：把入射速度 v 沿单位法线 normal 以恢复系数 bounce_factor 反弹。
+## 法向分量反向并保留 bounce_factor 的速率，切向分量不变——
+## 因此在方块顶面横着走不会被减速，只有真正砸下去才会被弹起。
+func reflect_velocity(v: Vector3, normal: Vector3) -> Vector3:
+	var n := normal.normalized()
+	return v - (1.0 + bounce_factor) * v.dot(n) * n
+
+
+## 入射法向速率是否够大而需要反弹（低于 min_bounce_speed 视为普通地面）
+func should_bounce(v: Vector3, normal: Vector3) -> bool:
+	return -v.dot(normal.normalized()) >= min_bounce_speed
