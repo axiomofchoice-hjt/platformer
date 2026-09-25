@@ -89,3 +89,12 @@ func test_mouse_look_rotates_yaw() -> void:
 	var yaw_before := player.rotation.y
 	player.apply_mouse_look(Vector2(100, 0))
 	assert_ne(player.rotation.y, yaw_before)
+
+
+func test_jump_height_matches_design_target() -> void:
+	# gravity 与 jump_velocity 必须配套：跳高 v²/2g 要保持在 ~1.25m。
+	# 单纯调重力会让跳高跟着漂，进而影响 1.0m 平台的可跳性与弹跳方块手感。
+	var player := _spawn_player()
+	var gravity: float = player.get("gravity")
+	var jump_velocity: float = player.get("jump_velocity")
+	assert_almost_eq(jump_velocity * jump_velocity / (2.0 * gravity), 1.25, 0.03)

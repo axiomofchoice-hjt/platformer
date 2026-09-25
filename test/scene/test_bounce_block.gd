@@ -5,7 +5,6 @@ const ChamberScene := preload("res://scenes/levels/chamber_01.tscn")
 
 const PAD_TOP := 0.0
 const DROP_HEIGHT := 4.0
-const GRAVITY := 32.0  # player_controller.gd 的重力
 
 
 func _make_pad(bounce: bool) -> StaticBody3D:
@@ -111,28 +110,23 @@ func test_rigid_body_lands_normally_on_plain_block() -> void:
 
 
 func test_bounce_is_weaker_than_incoming_speed() -> void:
-	# 95% 反弹：弹起速率必须小于入射速率，不凭空加能量
+	# 95% 反弹：弹起速率必须低于理想入射速率 sqrt(2gh)，不得凭空加能量。
+	# 不能用"上一帧的速度"当入射速率——控制器反射的是接触帧的速度，
+	# 它比上一帧多一个 g*dt，而 0.95*(I+g*dt) 在 I 较大时会超过上一帧的值。
 	add_child_autofree(_make_pad(true))
 	var player := _make_player()
-	var impact_speed := 0.0
-	var peak := 0.0
-	for i in 120:
-		await wait_physics_frames(1)
-		if player.velocity.y < impact_speed:
-			impact_speed = player.velocity.y
-		var vy: float = player.velocity.y
-		peak = maxf(peak, vy)
-		if peak > 0.0 and vy <= 0.0:
-			break
+	var ideal_impact := sqrt(2.0 * float(player.get("gravity")) * DROP_HEIGHT)
+	var peak := await _peak_upward_speed(player, 120)
 	assert_gt(peak, 1.0, "应该弹起来了")
-	assert_lt(peak, absf(impact_speed), "弹起速率必须小于入射速率")
+	assert_lt(peak, ideal_impact, "弹起速率必须小于入射速率")
 
 
 func test_impact_from_4m_bounces_back_at_about_95_percent() -> void:
 	# 入射速率 v=sqrt(2gh)，反弹速率应落在 0.9~1.0 倍之间（留出求解器误差）
 	add_child_autofree(_make_pad(true))
 	var player := _make_player()
-	var expected_impact := sqrt(2.0 * GRAVITY * DROP_HEIGHT)
+	# 从节点读重力，避免重力调参后这里写死的常量悄悄过期
+	var expected_impact := sqrt(2.0 * float(player.get("gravity")) * DROP_HEIGHT)
 	var peak := await _peak_upward_speed(player, 120)
 	assert_between(peak / expected_impact, 0.9, 1.0)
 

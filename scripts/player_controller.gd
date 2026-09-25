@@ -1,8 +1,9 @@
 extends CharacterBody3D
 
 @export var move_speed := 4.317
-@export var jump_velocity := 9.0
-@export var gravity := 32.0
+## 与 gravity 配套：7.8²/(2*24) ≈ 1.27m，跳高与旧参数（9.0 / 32.0）一致，只是整体变慢
+@export var jump_velocity := 7.8
+@export var gravity := 24.0
 @export var mouse_sensitivity := 0.002
 
 @onready var _camera: Camera3D = $Camera3D
