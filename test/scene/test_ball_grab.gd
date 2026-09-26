@@ -44,8 +44,19 @@ func _setup() -> void:
 	_player.global_position = Vector3(0, 0.05, 0)
 	_ball = BallScene.instantiate()
 	add_child_autofree(_ball)
-	_ball.global_position = Vector3(0, 0.2, -BALL_DISTANCE)
+	_ball.global_position = Vector3(0, _ball_radius(_ball) + 0.02, -BALL_DISTANCE)
 	await wait_physics_frames(20)
+
+
+## 球半径从碰撞体里读，不写死：以后调球大小测试应自动跟上
+func _ball_radius(ball: RigidBody3D) -> float:
+	var shape_node: CollisionShape3D = ball.get_node("CollisionShape3D")
+	return (shape_node.shape as SphereShape3D).radius
+
+
+func _player_radius(player: CharacterBody3D) -> float:
+	var shape_node: CollisionShape3D = player.get_node("CollisionShape3D")
+	return (shape_node.shape as CapsuleShape3D).radius
 
 
 ## 让相机（以及挂在它下面的抓取射线）指向目标
@@ -69,6 +80,27 @@ func test_ball_is_in_grabbable_group() -> void:
 	assert_true(_ball.is_in_group(Ball.GROUP))
 
 
+func test_ball_mesh_matches_collision_radius() -> void:
+	# 视觉半径与碰撞半径必须一致，否则看起来会浮空/陷进地面；
+	# 同时钉住设计尺寸：改球大小应是有意为之（v0.2.9 由 0.2 调大到 0.3m）
+	var ball := BallScene.instantiate()
+	add_child_autofree(ball)
+	await wait_physics_frames(2)
+	var shape_node: CollisionShape3D = ball.get_node("CollisionShape3D")
+	var mesh := (ball.get_node("MeshInstance3D") as MeshInstance3D).mesh as SphereMesh
+	var radius := (shape_node.shape as SphereShape3D).radius
+	assert_almost_eq(mesh.radius, radius, 0.001, "网格半径应与碰撞半径一致")
+	assert_almost_eq(mesh.height, radius * 2.0, 0.001, "球高应等于直径")
+	assert_almost_eq(radius, 0.3, 0.001, "球半径设计值为 0.3m")
+
+
+func test_ball_rests_on_floor_at_radius_height() -> void:
+	# 球心停在离地一个半径处，说明碰撞体与地面接触正常（放宽大小时容易漏改生成高度）
+	await _setup()
+	var radius := _ball_radius(_ball)
+	assert_almost_eq(_ball.global_position.y, radius, 0.03, "球应贴地停在半径高度")
+
+
 func test_try_grab_succeeds_when_aiming_at_ball() -> void:
 	await _setup()
 	_aim_at(_player, _ball.global_position)
@@ -79,7 +111,7 @@ func test_try_grab_succeeds_when_aiming_at_ball() -> void:
 
 func test_try_grab_fails_when_ball_out_of_range() -> void:
 	await _setup()
-	_ball.global_position = Vector3(0, 0.2, -6.0)  # 超过 grab_range=2.5
+	_ball.global_position = Vector3(0, _ball_radius(_ball) + 0.02, -6.0)  # 超过 grab_range=2.5
 	await wait_physics_frames(3)
 	_aim_at(_player, _ball.global_position)
 	assert_false(_player.try_grab(), "超出抓取距离不应抓到")
@@ -226,10 +258,10 @@ func test_player_pushes_ball_on_block_top() -> void:
 	_player.global_position = Vector3(0, 1.05, -1.5)
 	_ball = BallScene.instantiate()
 	add_child_autofree(_ball)
-	_ball.global_position = Vector3(0, 1.3, -3.5)
+	_ball.global_position = Vector3(0, 1.0 + _ball_radius(_ball) + 0.02, -3.5)
 	await wait_physics_frames(45)
 	assert_true(_player.is_on_floor(), "玩家应先站到方块顶面")
-	assert_almost_eq(_ball.global_position.y, 1.2, 0.05, "球应停在方块顶面")
+	assert_almost_eq(_ball.global_position.y, 1.0 + _ball_radius(_ball), 0.05, "球应停在方块顶面")
 
 	var z0 := _ball.global_position.z
 	Input.action_press("move_forward")
@@ -241,12 +273,14 @@ func test_player_pushes_ball_on_block_top() -> void:
 
 func test_standing_still_against_ball_does_not_push_it() -> void:
 	_make_floor()
-	_player = PlayerScene.instantiate()
-	add_child_autofree(_player)
-	_player.global_position = Vector3(0, 0.05, -1.0)  # 贴着球（球心 -1.5，半径和 0.5）
 	_ball = BallScene.instantiate()
 	add_child_autofree(_ball)
-	_ball.global_position = Vector3(0, 0.2, -1.5)
+	_ball.global_position = Vector3(0, _ball_radius(_ball) + 0.02, -1.5)
+	_player = PlayerScene.instantiate()
+	add_child_autofree(_player)
+	# 正好贴在球面上（球心 -1.5，间距 = 玩家胶囊半径 + 球半径 + 一点余量）
+	_player.global_position = Vector3(
+		0, 0.05, -1.5 + _player_radius(_player) + _ball_radius(_ball) + 0.01)
 	await wait_physics_frames(60)
 
 	var z0 := _ball.global_position.z
@@ -273,7 +307,7 @@ func test_walking_into_ball_does_not_launch_player() -> void:
 	_player.global_position = Vector3(0, 0.05, 0)
 	_ball = BallScene.instantiate()
 	add_child_autofree(_ball)
-	_ball.global_position = Vector3(0, 0.2, -1.5)
+	_ball.global_position = Vector3(0, _ball_radius(_ball) + 0.02, -1.5)
 	await wait_physics_frames(20)
 
 	var y0 := _player.global_position.y
