@@ -3,7 +3,7 @@ extends Node3D
 const WHITE := Color(0.949, 0.949, 0.949)
 const ORANGE := Color(1.0, 0.596, 0.0)
 const BLUE := Color(0.13, 0.588, 0.953)
-const GLASS := Color(0.6, 0.9, 1.0, 0.35)
+const GLASS := Color(0.6, 0.9, 1.0, 0.15)
 const GREEN := Color(0.298, 0.686, 0.314)
 
 var _materials := {}
@@ -51,6 +51,9 @@ func _add_box_visual(body: StaticBody3D, size: Vector3, color: Color) -> void:
 
 	body.add_child(mesh)
 	body.add_child(col)
+	# 半透明方块（玻璃）不投实心阴影：否则它会把挡住的画面压暗，看起来像不透明
+	if color.a < 1.0:
+		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 func _material(color: Color) -> StandardMaterial3D:
 	var key := color.to_html()
