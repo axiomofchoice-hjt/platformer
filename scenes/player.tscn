@@ -1,6 +1,7 @@
-[gd_scene load_steps=3 format=3]
+[gd_scene load_steps=4 format=3]
 
 [ext_resource type="Script" path="res://scripts/player_controller.gd" id="1_script"]
+[ext_resource type="PackedScene" path="res://scenes/ui/crosshair.tscn" id="2_crosshair"]
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_1"]
 radius = 0.3
@@ -21,3 +22,7 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.62, 0)
 [node name="GrabRay" type="RayCast3D" parent="Camera3D"]
 target_position = Vector3(0, 0, -2.5)
 collision_mask = 3
+
+[node name="HUD" type="CanvasLayer" parent="."]
+
+[node name="Crosshair" parent="HUD" instance=ExtResource("2_crosshair")]
