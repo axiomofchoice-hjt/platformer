@@ -66,15 +66,17 @@ func _physics_process(delta: float) -> void:
 
 ## 手持物体按固定速度跟向手持点。
 ## 放在 _process（渲染帧）而不是 _physics_process（60Hz 物理帧）：相机是在输入事件里转的、
-## 每渲染帧都更新，球若只在物理帧里更新，高刷屏上球相对视角会一顿一顿地跳（就是"残影"）。
+## 每渲染帧都更新，球若只在物理帧里更新，转视角时球就比视角慢一个物理帧、每帧被拽回去一次。
 func _process(delta: float) -> void:
 	_update_camera()
 	_follow_held(delta)
 
-## 相机每渲染帧重摆：位置取玩家**插值后**的位置（物理 60Hz，但渲染在物理帧之间插值，
+## 相机每渲染帧重摆：位置取玩家**插值后**的位置（物理 60Hz，渲染在物理帧之间插值，
 ## 所以高刷屏上视野是连续移动的而不是 60Hz 一跳一跳），朝向用鼠标的即时输入。
-## 这一步很关键：只要视野是 60Hz 台阶，任何"球不硬贴视角"的实现都会让球的画面位置
-## 以 60Hz 来回晃（实测峰峰 0.185m ≈ 14% 屏高）——那正是用户看到的"残影"。
+## 实测（--fixed-fps 144 探针）：不做插值时相机节点位移是 0,0,0,0.0938m 的台阶，插值后每帧平滑推进。
+## 注意：手持球那个"深色残影"不是这个台阶造成的——探针实测渲染用的相机姿态（get_camera_transform）
+## 与节点姿态差值恒为 0.000000m，球摆在手持点上时它相对画面的位置本来就是恒定的。
+## 残影是球自己的背光暗面在球面上扫，见 Ball.EMISSION_STEPS。
 func _update_camera() -> void:
 	var eye := get_global_transform_interpolated().origin + _eye_offset
 	_camera.global_transform = Transform3D(
@@ -149,8 +151,8 @@ func try_grab() -> bool:
 		return false
 	_held = collider as RigidBody3D
 	_held.freeze = true
-	# 手持期间位置由 _follow_held 每帧直接设定，物理插值会把它渲染在"上一个物理帧"的位置上，
-	# 快速转视角时会拖出一道残影（项目当前没开物理插值，这两行是防止以后开了踩坑）
+	# 手持期间位置由 _follow_held 每帧直接设定，若让物理插值也参与，球会被渲染在
+	# "上一个物理帧"的位置上，快速转视角时会拖出一道残影
 	_held.physics_interpolation_mode = Node3D.PHYSICS_INTERPOLATION_MODE_OFF
 	# 手持点随视线转动时会转到玩家身下/身后（视线垂直向下时约在下方 0.8m、身后 0.25m），
 	# 若不豁免这一对碰撞，玩家自己的 move_and_slide 会把穿插的球当成障碍物，把玩家顶开
@@ -197,8 +199,8 @@ func held_body() -> RigidBody3D:
 	return _held
 
 ## 手持点在全局空间中的位置（视线中心下方）。
-## 相机自己的物理插值被关掉了（见 _ready），所以它的节点变换就是渲染时用的变换，
-## 用它算目标 = 球相对"画面上那个相机"定位，不会差一帧。
+## 相机自己的物理插值被关掉了（见 _ready），所以它的节点变换就是渲染时用的变换
+## （探针实测 get_camera_transform() 与节点变换差值恒为 0.000000m），用它算目标不会差一帧。
 func hold_point() -> Vector3:
 	return _camera.global_transform * hold_offset
 

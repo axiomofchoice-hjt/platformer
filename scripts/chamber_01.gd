@@ -9,11 +9,13 @@ const GREEN := Color(0.298, 0.686, 0.314)
 var _materials := {}
 var _box_index := 0
 
-# --- 临时诊断开关（v0.2.14：查"走动时球附近有深色残影"，无法在无头环境看画面，只能靠实机对照）---
+# --- 临时诊断开关（v0.2.15：查"拿着球走动/转视角时有深色残影"，无法在无头环境看画面，只能靠实机对照）---
 # F12 = 把当前画面存成 platformer_shot_N.png（先试 exe 同目录，失败再退到 user://）
 # F1  = 全部灯光投影 关/开（判断那东西是不是某个投影）
 # F2  = 球 隐藏/显示（判断那东西是不是球本身的明暗）
-# F3  = 记录 5 秒并把统计写到 platformer_diag.txt（拿着球走动最能说明问题）
+# F3  = 记录 5 秒（并把统计写到 platformer_diag.txt），中途连抓 3 帧存成 platformer_burst_1..3.png
+#       （拿着球走动最能说明问题；3 张连续帧可以直接 diff 出球每帧在屏幕上移动多少像素）
+# F4  = 球的自发光档位 0 / 0.15 / 0.45（判断那东西是不是球自己的背光暗面）
 # 查清后这几段连同 _shot_index 一起删掉
 var _shot_index := 0
 var _all_shadows_off := false
@@ -32,12 +34,22 @@ func _unhandled_input(event: InputEvent) -> void:
 				(node as Node3D).visible = not (node as Node3D).visible
 		KEY_F3:
 			_record_diagnostics()
+		KEY_F4:
+			_cycle_ball_emission()
 		KEY_F12:
 			_save_screenshot()
 
-## 记录 5 秒内"相机每渲染帧的位移"和"手持球相对视野的偏差"，写到 exe 同目录的 platformer_diag.txt。
-## 相机位移若有 0 与某个固定值交替 = 视野还是 60Hz 台阶（高刷屏上会抖）；
-## 球偏差的峰峰值就是它在画面里来回晃多少（m），乘 77.5 约等于占屏高的百分比。
+## 切换球的材质自发光档位（0 / 0.15 / 0.45），用来现场对照"深色残影"是不是球自己的背光暗面
+func _cycle_ball_emission() -> void:
+	for node in get_tree().get_nodes_in_group(Ball.GROUP):
+		if node is Ball:
+			print("球自发光 = %.2f" % (node as Ball).cycle_emission())
+
+## 记录 5 秒内"相机每渲染帧的位移"、"手持球相对视野的偏差"和"球在屏幕上的每帧位移"，
+## 写到 exe 同目录的 platformer_diag.txt。
+## 相机位移若有 0 与某个固定值交替 = 视野还是 60Hz 台阶（高刷屏上世界会抖）；
+## 球偏差的峰峰值是它在画面里来回晃多少（m），乘 77.5 约等于占屏高的百分比；
+## 球的屏幕每帧位移是最终判据：每帧跳几十像素看起来就是重影，个位数像素才是平滑移动。
 func _record_diagnostics() -> void:
 	if _recording:
 		return
@@ -51,26 +63,46 @@ func _record_diagnostics() -> void:
 		_recording = false
 		return
 
+	var offset: Vector3 = player.get("hold_offset")
 	var steps: Array[float] = []
 	var devs: Array[float] = []
+	var screen_devs: Array[float] = []
+	var screen_steps: Array[float] = []
 	var prev := cam.global_transform.origin
+	var prev_screen := Vector2(INF, INF)
 	var elapsed := 0.0
+	var emission := 0.0
+	var burst_done := false
 	while elapsed < 5.0:
 		await get_tree().process_frame
 		elapsed += get_process_delta_time()
+		if elapsed >= 2.0 and not burst_done:
+			# 走动途中连抓 3 帧：残影到底是"一帧之内就有两个球"还是"帧与帧之间球跳得太多"，
+			# 拿这 3 张图一 diff 就清楚（无头环境拿不到画面，只能实机抓）
+			burst_done = true
+			await _capture_burst(3)
 		var origin := cam.global_transform.origin
 		steps.append(origin.distance_to(prev))
 		prev = origin
 		var held: RigidBody3D = player.held_body()
 		if held != null:
-			var offset: Vector3 = player.get("hold_offset")
 			var local := cam.global_transform.affine_inverse() * held.global_position
 			devs.append(local.distance_to(offset))
+			if held is Ball:
+				emission = (held as Ball).emission_energy()
+			# 渲染用的相机姿态 = 相机节点姿态（探针实测差值恒为 0.000000m），所以 unproject_position
+			# 得到的就是玩家真正看到的球位
+			var ball_px := cam.unproject_position(held.global_position)
+			var target_px := cam.unproject_position(cam.global_transform * offset)
+			screen_devs.append(ball_px.distance_to(target_px))
+			if is_finite(prev_screen.x):
+				screen_steps.append(ball_px.distance_to(prev_screen))
+			prev_screen = ball_px
 
 	var lines: Array[String] = []
-	lines.append("physics_interpolation=%s  fps=%d" % [
+	lines.append("physics_interpolation=%s  fps=%d  球自发光=%.2f" % [
 		ProjectSettings.get_setting("physics/common/physics_interpolation"),
-		Engine.get_frames_per_second()])
+		Engine.get_frames_per_second(), emission])
 	lines.append("帧数=%d  手持采样=%d" % [steps.size(), devs.size()])
 	lines.append("相机每帧位移: 最小 %.5f  平均 %.5f  最大 %.5f m" % [
 		_stat(steps, "min"), _stat(steps, "mean"), _stat(steps, "max")])
@@ -80,6 +112,11 @@ func _record_diagnostics() -> void:
 		var ripple: float = _stat(devs, "max") - _stat(devs, "min")
 		lines.append("球在视野中的偏差: 平均 %.4f  峰峰 %.4f m（≈屏高 %.1f%%）" % [
 			_stat(devs, "mean"), ripple, ripple * 77.5])
+		lines.append("球在屏幕上的偏差: 平均 %.1f  峰峰 %.1f px" % [
+			_stat(screen_devs, "mean"), _stat(screen_devs, "max") - _stat(screen_devs, "min")])
+		lines.append("球在屏幕上每帧位移: 最小 %.1f  平均 %.1f  最大 %.1f px（视口宽 %d px；每帧跳几十像素看起来就是重影）" % [
+			_stat(screen_steps, "min"), _stat(screen_steps, "mean"), _stat(screen_steps, "max"),
+			int(get_viewport().get_visible_rect().size.x)])
 	var text := "\n".join(lines) + "\n"
 	var path := OS.get_executable_path().get_base_dir().path_join("platformer_diag.txt")
 	var file := FileAccess.open(path, FileAccess.WRITE)
@@ -110,6 +147,16 @@ func _stat(values: Array[float], kind: String) -> float:
 			return sum / values.size()
 
 func _save_screenshot() -> void:
+	_shot_index += 1
+	await _save_frame("platformer_shot_%d.png" % _shot_index)
+
+## 连续抓 count 帧（每帧等一次 frame_post_draw，所以是真的连续帧）
+func _capture_burst(count: int) -> void:
+	for i in count:
+		await _save_frame("platformer_burst_%d.png" % (i + 1))
+
+## 把当前画面存成 png：先试 exe 同目录，失败再退到 user://
+func _save_frame(file_name: String) -> void:
 	await RenderingServer.frame_post_draw
 	var texture := get_viewport().get_texture()
 	if texture == null:
@@ -117,8 +164,6 @@ func _save_screenshot() -> void:
 	var image := texture.get_image()
 	if image == null:
 		return
-	_shot_index += 1
-	var file_name := "platformer_shot_%d.png" % _shot_index
 	var path := OS.get_executable_path().get_base_dir().path_join(file_name)
 	if image.save_png(path) != OK:
 		image.save_png(OS.get_user_data_dir().path_join(file_name))
