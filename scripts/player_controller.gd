@@ -1,6 +1,7 @@
 extends CharacterBody3D
 
-@export var move_speed := 4.317
+## 5.612 = MC 冲刺速度（原 4.317 = MC 行走速度，本次整体调高约 30%）
+@export var move_speed := 5.612
 ## 与 gravity 配套：7.8²/(2*24) ≈ 1.27m，跳高与旧参数（9.0 / 32.0）一致，只是整体变慢
 @export var jump_velocity := 7.8
 @export var gravity := 24.0
