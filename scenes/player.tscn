@@ -7,6 +7,8 @@ radius = 0.3
 height = 1.8
 
 [node name="Player" type="CharacterBody3D"]
+collision_mask = 3
+platform_floor_layers = 1
 script = ExtResource("1_script")
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="."]
@@ -18,3 +20,4 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.62, 0)
 
 [node name="GrabRay" type="RayCast3D" parent="Camera3D"]
 target_position = Vector3(0, 0, -2.5)
+collision_mask = 3

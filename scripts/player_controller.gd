@@ -53,14 +53,17 @@ func _physics_process(delta: float) -> void:
 ## 注意必须用移动前的速度：move_and_slide 已经把撞向物体的那个分量削成 0，
 ## 用它算推动速度会永远得到 0（和反弹那里是同一个坑）。
 func _push_rigid_bodies(pre_velocity: Vector3) -> void:
+	# 同一刚体可能被多次滑动迭代重复报告，重复施加会让冲量叠加，故去重（防御性，当前未观测到重复）
+	var already_pushed: Array[RigidBody3D] = []
 	for i in get_slide_collision_count():
 		var collision := get_slide_collision(i)
 		var collider := collision.get_collider()
 		if not (collider is RigidBody3D):
 			continue
 		var body := collider as RigidBody3D
-		if body == _held:
+		if body == _held or body in already_pushed:
 			continue
+		already_pushed.append(body)
 		# 只在水平方向推，避免把物体压进地面或被行走时的法线抬起来
 		var push_dir := -collision.get_normal()
 		push_dir.y = 0.0

@@ -15,11 +15,11 @@ func after_each() -> void:
 	Input.action_release("grab")
 
 
-func _make_floor() -> void:
+func _make_floor(size := Vector3(20, 1, 20)) -> void:
 	var floor_body := StaticBody3D.new()
 	var shape := CollisionShape3D.new()
 	var box := BoxShape3D.new()
-	box.size = Vector3(20, 1, 20)
+	box.size = size
 	shape.shape = box
 	floor_body.add_child(shape)
 	add_child_autofree(floor_body)
@@ -252,3 +252,40 @@ func test_standing_still_against_ball_does_not_push_it() -> void:
 	var z0 := _ball.global_position.z
 	await wait_physics_frames(60)  # 不给任何输入
 	assert_almost_eq(_ball.global_position.z, z0, 0.05, "站着不动不应把球推走")
+
+
+func test_ball_is_not_treated_as_moving_platform() -> void:
+	# 球必须在独立碰撞层（Layer 2），且玩家的 platform_floor_layers 不含该层；
+	# 同时玩家仍要能与球碰撞（collision_mask 含 Layer 2）
+	await _setup()
+	assert_eq(_ball.collision_layer, 2, "球应在独立碰撞层 Layer 2")
+	assert_eq(_player.platform_floor_layers & 2, 0, "球所在层不应被当作移动平台")
+	assert_ne(_player.collision_mask & 2, 0, "玩家仍应与球碰撞")
+
+
+func test_walking_into_ball_does_not_launch_player() -> void:
+	# 回归：球若被当成"移动平台"，玩家会爬到球上并继承它的速度，
+	# 实测被甩到 3.001m 高、离地 74/150 帧、最终 y=-24.41 掉出世界。
+	# 地板要够大：推 120 帧玩家走 11.2m，20×20 的地板会自己走出去（那是我第一版的测试 bug）。
+	_make_floor(Vector3(80, 1, 80))
+	_player = PlayerScene.instantiate()
+	add_child_autofree(_player)
+	_player.global_position = Vector3(0, 0.05, 0)
+	_ball = BallScene.instantiate()
+	add_child_autofree(_ball)
+	_ball.global_position = Vector3(0, 0.2, -1.5)
+	await wait_physics_frames(20)
+
+	var y0 := _player.global_position.y
+	var max_rise := 0.0
+	var airborne := 0
+	Input.action_press("move_forward")
+	for i in 120:
+		await wait_physics_frames(1)
+		max_rise = maxf(max_rise, _player.global_position.y - y0)
+		if not _player.is_on_floor():
+			airborne += 1
+	Input.action_release("move_forward")
+	assert_lt(max_rise, 0.1, "走向球不应把玩家抬起来（实测最大上升 %.3f m）" % max_rise)
+	assert_lt(airborne, 5, "走向球不应让玩家离地（实测 %d/120 帧）" % airborne)
+	assert_gt(_player.global_position.y, -0.5, "玩家不应掉出世界")
