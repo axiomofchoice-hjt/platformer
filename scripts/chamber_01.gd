@@ -13,9 +13,11 @@ var _box_index := 0
 # F12 = 把当前画面存成 platformer_shot_N.png（先试 exe 同目录，失败再退到 user://）
 # F1  = 全部灯光投影 关/开（判断那东西是不是某个投影）
 # F2  = 球 隐藏/显示（判断那东西是不是球本身的明暗）
-# 查清后这三段连同 _shot_index 一起删掉
+# F3  = 记录 5 秒并把统计写到 platformer_diag.txt（拿着球走动最能说明问题）
+# 查清后这几段连同 _shot_index 一起删掉
 var _shot_index := 0
 var _all_shadows_off := false
+var _recording := false
 
 func _unhandled_input(event: InputEvent) -> void:
 	if not (event is InputEventKey) or not (event as InputEventKey).pressed:
@@ -28,8 +30,84 @@ func _unhandled_input(event: InputEvent) -> void:
 		KEY_F2:
 			for node in get_tree().get_nodes_in_group("grabbable"):
 				(node as Node3D).visible = not (node as Node3D).visible
+		KEY_F3:
+			_record_diagnostics()
 		KEY_F12:
 			_save_screenshot()
+
+## 记录 5 秒内"相机每渲染帧的位移"和"手持球相对视野的偏差"，写到 exe 同目录的 platformer_diag.txt。
+## 相机位移若有 0 与某个固定值交替 = 视野还是 60Hz 台阶（高刷屏上会抖）；
+## 球偏差的峰峰值就是它在画面里来回晃多少（m），乘 77.5 约等于占屏高的百分比。
+func _record_diagnostics() -> void:
+	if _recording:
+		return
+	_recording = true
+	var player := get_node_or_null("Player") as CharacterBody3D
+	if player == null:
+		_recording = false
+		return
+	var cam := player.get_node_or_null("Camera3D") as Camera3D
+	if cam == null:
+		_recording = false
+		return
+
+	var steps: Array[float] = []
+	var devs: Array[float] = []
+	var prev := cam.global_transform.origin
+	var elapsed := 0.0
+	while elapsed < 5.0:
+		await get_tree().process_frame
+		elapsed += get_process_delta_time()
+		var origin := cam.global_transform.origin
+		steps.append(origin.distance_to(prev))
+		prev = origin
+		var held: RigidBody3D = player.held_body()
+		if held != null:
+			var offset: Vector3 = player.get("hold_offset")
+			var local := cam.global_transform.affine_inverse() * held.global_position
+			devs.append(local.distance_to(offset))
+
+	var lines: Array[String] = []
+	lines.append("physics_interpolation=%s  fps=%d" % [
+		ProjectSettings.get_setting("physics/common/physics_interpolation"),
+		Engine.get_frames_per_second()])
+	lines.append("帧数=%d  手持采样=%d" % [steps.size(), devs.size()])
+	lines.append("相机每帧位移: 最小 %.5f  平均 %.5f  最大 %.5f m" % [
+		_stat(steps, "min"), _stat(steps, "mean"), _stat(steps, "max")])
+	if devs.is_empty():
+		lines.append("球在视野中的偏差: 记录期间没拿着球")
+	else:
+		var ripple: float = _stat(devs, "max") - _stat(devs, "min")
+		lines.append("球在视野中的偏差: 平均 %.4f  峰峰 %.4f m（≈屏高 %.1f%%）" % [
+			_stat(devs, "mean"), ripple, ripple * 77.5])
+	var text := "\n".join(lines) + "\n"
+	var path := OS.get_executable_path().get_base_dir().path_join("platformer_diag.txt")
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	if file == null:
+		file = FileAccess.open(OS.get_user_data_dir().path_join("platformer_diag.txt"), FileAccess.WRITE)
+	if file != null:
+		file.store_string(text)
+		file.close()
+	print(text)
+	_recording = false
+
+func _stat(values: Array[float], kind: String) -> float:
+	if values.is_empty():
+		return 0.0
+	var lo := INF
+	var hi := -INF
+	var sum := 0.0
+	for v in values:
+		lo = minf(lo, v)
+		hi = maxf(hi, v)
+		sum += v
+	match kind:
+		"min":
+			return lo
+		"max":
+			return hi
+		_:
+			return sum / values.size()
 
 func _save_screenshot() -> void:
 	await RenderingServer.frame_post_draw

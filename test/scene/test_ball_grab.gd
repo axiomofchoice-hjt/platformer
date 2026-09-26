@@ -16,6 +16,8 @@ class AlignmentProbe extends Node:
 	var acted := false
 	var last_dev := 0.0
 	var max_dev := 0.0
+	var min_dev := INF
+	var devs: Array[float] = []
 
 	func _process(_delta: float) -> void:
 		if ball == null or not is_instance_valid(ball) or player == null:
@@ -28,6 +30,8 @@ class AlignmentProbe extends Node:
 		var local: Vector3 = cam.global_transform.affine_inverse() * ball.global_position
 		last_dev = local.distance_to(offset)
 		max_dev = maxf(max_dev, last_dev)
+		min_dev = minf(min_dev, last_dev)
+		devs.append(last_dev)
 
 var _player: CharacterBody3D
 var _ball: RigidBody3D
@@ -82,6 +86,29 @@ func _player_radius(player: CharacterBody3D) -> float:
 	return (shape_node.shape as CapsuleShape3D).radius
 
 
+func _mean(values: Array[float]) -> float:
+	if values.is_empty():
+		return 0.0
+	var sum := 0.0
+	for v in values:
+		sum += v
+	return sum / values.size()
+
+
+func _max(values: Array[float]) -> float:
+	var m := -INF
+	for v in values:
+		m = maxf(m, v)
+	return m
+
+
+func _min(values: Array[float]) -> float:
+	var m := INF
+	for v in values:
+		m = minf(m, v)
+	return m
+
+
 func _ball_mesh(ball: RigidBody3D) -> MeshInstance3D:
 	return ball.get_node("MeshInstance3D")
 
@@ -90,7 +117,8 @@ func _ball_mesh(ball: RigidBody3D) -> MeshInstance3D:
 func _aim_at(player: CharacterBody3D, target: Vector3) -> void:
 	var cam: Camera3D = player.get_node("Camera3D")
 	var to_target := target - cam.global_position
-	cam.rotation.x = atan2(to_target.y, -to_target.z)
+	# 俯角由脚本掌管（相机每渲染帧会被重摆），所以要通过 set_view_pitch 改
+	player.set_view_pitch(atan2(to_target.y, -to_target.z))
 
 
 func _camera_local(player: CharacterBody3D, world_pos: Vector3) -> Vector3:
@@ -122,7 +150,7 @@ func _turning_lag(omega_deg: float, frames: int) -> float:
 		assert_true(false, "球没进手里，无法测跟随")
 		return -1.0
 	# 视角放平：手持点水平分量 0.8m，转视角的切向速度需求 = 0.8 × ω
-	(_player.get_node("Camera3D") as Camera3D).rotation.x = 0.0
+	_player.set_view_pitch(0.0)
 	if not await _wait_until_in_hand(_player, _ball):
 		assert_true(false, "视角放平后球没跟上")
 		return -1.0
@@ -167,22 +195,26 @@ func test_ball_rests_on_floor_at_radius_height() -> void:
 
 
 func test_hold_follow_is_a_fixed_speed_step() -> void:
-	# 跟随必须是"固定速度"：一步位移 = hold_follow_speed × delta，既不瞬移也不超调
+	# 跟随语义（用户要求："把球按照一定速度移向它的目标位置"）：
+	# 离得远 -> 一步恰好走 hold_follow_speed × delta（恒定速度）；
+	# 离得近 -> 一阶滞后指数逼近：走得明显，但永远不"一帧贴到目标点上"
 	await _setup()
 	_aim_at(_player, _ball.global_position)
 	assert_true(_player.try_grab())
 	var speed: float = _player.get("hold_follow_speed")
 	var target: Vector3 = _player.hold_point()
 
-	_ball.global_position = target + Vector3(5.0, 0.0, 0.0)  # 放到 5m 外，一步到不了
+	_ball.global_position = target + Vector3(5.0, 0.0, 0.0)  # 5m 外，一步到不了
 	_player._follow_held(0.1)
 	assert_almost_eq(_ball.global_position.distance_to(target), 5.0 - speed * 0.1, 0.001,
-		"一步应恰好走 speed×delta")
+		"远处一步应恰好走 speed×delta")
 
-	# 剩余距离不足一步时应精确停在手持点上
-	_ball.global_position = target + Vector3(speed * 0.05, 0.0, 0.0)
+	var near := 0.05
+	_ball.global_position = target + Vector3(near, 0.0, 0.0)
 	_player._follow_held(0.1)
-	assert_almost_eq(_ball.global_position.distance_to(target), 0.0, 0.001, "不该越过手持点")
+	var left := _ball.global_position.distance_to(target)
+	assert_lt(left, near * 0.5, "滞后应该让它明显朝目标走（实测剩余 %.4f m）" % left)
+	assert_gt(left, 0.0, "不该一帧就贴到目标点上——那就回到「粘在视角下面」的效果了")
 
 
 func test_turning_view_does_not_teleport_held_ball() -> void:
@@ -196,7 +228,7 @@ func test_turning_view_does_not_teleport_held_ball() -> void:
 	# 先把视角放平：俯角下手持点离玩家中轴只有 0.44m，转 180° 位移不够明显；
 	# 放平后手持点在身前 0.8m，转身 180° 会把球甩到身后 1.6m 处
 	var cam: Camera3D = _player.get_node("Camera3D")
-	cam.rotation.x = 0.0
+	_player.set_view_pitch(0.0)
 	assert_true(await _wait_until_in_hand(_player, _ball), "视角放平后球应跟上")
 
 	_player.rotate_y(PI)  # 原地转身 180°
@@ -211,15 +243,17 @@ func test_turning_view_does_not_teleport_held_ball() -> void:
 	assert_true(await _wait_until_in_hand(_player, _ball), "球最终仍要跟到手持点")
 
 
-func test_held_ball_keeps_up_with_normal_view_turns() -> void:
-	# 360°/s（快速甩一下鼠标的量级）：手持点切向速度需求 = 0.8m × 6.28 rad/s ≈ 5.0 m/s，
-	# 远低于 hold_follow_speed=14，球应该跟得住，只在起始一帧落后一点
+func test_held_ball_trails_the_view_when_turning() -> void:
+	# 用户要求的核心：球要"按一定速度移向目标位置"，而不是固定在视角下面。
+	# 所以转视角时它必须真的落后一段（既不能瞬移、也不能贴着不动），
+	# 360°/s 时手持点切向速度 ≈ 0.8m × 6.28 rad/s = 5.0 m/s
 	var lag := await _turning_lag(360.0, 60)
-	assert_lt(lag, 0.15, "正常速度转视角时球应紧跟手持点（实测最大滞后 %.3f m）" % lag)
+	assert_gt(lag, 0.02, "转视角时球应明显拖在后面，而不是贴在视角下方（实测最大滞后 %.3f m）" % lag)
+	assert_lt(lag, 0.25, "滞后也不该大到跟不上正常转视角（实测最大滞后 %.3f m）" % lag)
 
 
 func test_held_ball_lags_on_extreme_flick_instead_of_teleporting() -> void:
-	# 1800°/s：切向速度需求 0.8 × 31.4 ≈ 25 m/s，超过 hold_follow_speed，球必然拖在后面。
+	# 1800°/s：切向速度需求 0.8 × 31.4 ≈ 25 m/s，远超 hold_follow_speed=7，球必然被甩在后面。
 	# 这正是"固定速度"的证据：若是瞬移（global_position = hold_point），滞后会恒等于 0
 	var lag := await _turning_lag(1800.0, 30)
 	assert_gt(lag, 0.25, "极快甩视角时球应拖在后面而不是瞬移（实测最大滞后 %.3f m）" % lag)
@@ -268,7 +302,7 @@ func test_held_ball_follow_reacts_in_the_render_phase() -> void:
 	_aim_at(_player, _ball.global_position)
 	Input.action_press("grab")
 	assert_true(await _wait_until_in_hand(_player, _ball), "按住左键应把球收进手里")
-	(_player.get_node("Camera3D") as Camera3D).rotation.x = 0.0
+	_player.set_view_pitch(0.0)
 	assert_true(await _wait_until_in_hand(_player, _ball), "视角放平后球应跟上")
 
 	_player.set_physics_process(false)  # 之后只有渲染相会跑
@@ -282,39 +316,42 @@ func test_held_ball_follow_reacts_in_the_render_phase() -> void:
 		"渲染相里球就该朝新视角移动（实测 %.4f → %.4f m）" % [before, after])
 
 
-func test_held_ball_stays_exactly_in_hand_while_walking() -> void:
-	# 回归（用户反馈：走动时球仍有残影）。球只在 _process 里跟，物理相里会落后一个物理帧，
-	# 但渲染发生在 _process 之后，所以"渲染时"必须精确为 0。两个探针分别取这两个时刻：
-	# 早(priority -1000) = 物理步进刚结束、玩家 _process 之前；晚(+1000) = 渲染器看到的状态。
-	# 曾经只在 60Hz 物理帧更新球，走动时渲染相就有 0.0937m 偏差 ≈ 8% 屏高的重影。
+func test_held_ball_trails_while_walking_and_settles_after_stopping() -> void:
+	# 用户要求：球按一定速度移向目标位置，不要固定在视角下面。
+	# 所以走动时它应该稳定地拖在后面（有滞后但不会越落越远、也不该抖成残影），停下来再归位。
+	# 探针跑在玩家 _process 之后 = 渲染器看到的状态。
 	await _setup(Vector3(80, 1, 80))
 	_aim_at(_player, _ball.global_position)
 	Input.action_press("grab")
 	assert_true(await _wait_until_in_hand(_player, _ball), "按住左键应把球收进手里")
-	(_player.get_node("Camera3D") as Camera3D).rotation.x = 0.0
+	_player.set_view_pitch(0.0)
 	assert_true(await _wait_until_in_hand(_player, _ball), "视角放平后球应跟上")
 
-	var early := AlignmentProbe.new()
-	early.process_priority = -1000
-	early.ball = _ball
-	early.player = _player
-	add_child_autofree(early)
-	var late := AlignmentProbe.new()
-	late.process_priority = 1000
-	late.ball = _ball
-	late.player = _player
-	add_child_autofree(late)
+	var probe := AlignmentProbe.new()
+	probe.process_priority = 1000
+	probe.ball = _ball
+	probe.player = _player
+	add_child_autofree(probe)
 
 	Input.action_press("move_forward")
 	await wait_process_frames(40)
 	Input.action_release("move_forward")
 
+	# 只看后半段（前半段是从 0 滞后爬到稳态的过程）
+	var steady := probe.devs.slice(probe.devs.size() / 2)
+	var walking_lag := _mean(steady)
 	var walk_speed: float = _player.get("move_speed")
-	assert_lt(late.max_dev, 0.01,
-		"渲染时球必须正好在手持点（实测最大偏差 %.4f m）" % late.max_dev)
-	# 物理相落后量有上限：一个物理帧的玩家位移（这是设计取舍，渲染前一定会被修正）
-	assert_lt(early.max_dev, walk_speed / 60.0 * 1.5,
-		"物理相落后不应超过一个物理帧的位移（实测最大 %.4f m）" % early.max_dev)
+	assert_gt(walking_lag, 0.02,
+		"走动时球应稳定地拖在后面（这正是「按一定速度移向目标」的观感），实测 %.3f m" % walking_lag)
+	assert_lt(walking_lag, 0.4,
+		"滞后要有上限，不能越落越远（实测 %.3f m）" % walking_lag)
+	# 无头环境拿不到渲染插值（物理/渲染帧在这里是突发式的），所以这里只能钉住
+	# "纹波不超过一个物理帧的玩家位移"；实机开了物理插值后应当远小于此。
+	# 实机实测值由游戏内 F3 写进 platformer_diag.txt。
+	var ripple := _max(steady) - _min(steady)
+	assert_lt(ripple, walk_speed / 60.0 * 1.5,
+		"滞后量的波动不应超过一个物理帧的位移（实测 %.4f m）" % ripple)
+	assert_true(await _wait_until_in_hand(_player, _ball), "停下后球应自己归位到手持点")
 
 
 func test_try_grab_succeeds_when_aiming_at_ball() -> void:
@@ -337,7 +374,7 @@ func test_try_grab_fails_when_ball_out_of_range() -> void:
 func test_try_grab_fails_when_aiming_at_nothing() -> void:
 	await _setup()
 	var cam: Camera3D = _player.get_node("Camera3D")
-	cam.rotation.x = 0.6  # 抬头，射线打空
+	_player.set_view_pitch(0.6)  # 抬头，射线打空
 	assert_false(_player.try_grab())
 
 
@@ -441,7 +478,7 @@ func test_looking_down_while_holding_does_not_push_player_back() -> void:
 
 	var cam: Camera3D = _player.get_node("Camera3D")
 	for pitch in [0.0, -0.5, -1.0, -1.4, -PI / 2.0]:
-		cam.rotation.x = pitch
+		_player.set_view_pitch(pitch)
 		var pos_before := _player.global_position
 		await wait_physics_frames(25)
 		var drift := _player.global_position - pos_before

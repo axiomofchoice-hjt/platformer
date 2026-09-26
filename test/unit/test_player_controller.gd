@@ -77,11 +77,23 @@ func test_pitch_clamped() -> void:
 	var player := _spawn_player()
 	player.apply_mouse_look(Vector2(0, 1000))
 	player.apply_mouse_look(Vector2(0, 1000))
+	assert_lte(player.view_pitch(), PI / 2.0 + 0.001)
+	player.apply_mouse_look(Vector2(0, -1000))
+	player.apply_mouse_look(Vector2(0, -1000))
+	assert_gte(player.view_pitch(), -PI / 2.0 - 0.001)
+	# 相机是在渲染帧里被摆到该俯角的（位置取插值后的玩家位置，朝向用即时输入）
+	assert_true(await wait_for_frame(player, 8), "等待相机跟上俯角超时")
 	var cam: Camera3D = player.get_node("Camera3D")
-	assert_lte(cam.rotation.x, PI / 2.0 + 0.001)
-	player.apply_mouse_look(Vector2(0, -1000))
-	player.apply_mouse_look(Vector2(0, -1000))
-	assert_gte(cam.rotation.x, -PI / 2.0 - 0.001)
+	assert_almost_eq(cam.rotation.x, player.view_pitch(), 0.01, "相机俯角应等于 view_pitch")
+
+
+func wait_for_frame(player: CharacterBody3D, max_frames: int) -> bool:
+	for i in max_frames:
+		await wait_process_frames(1)
+		var cam: Camera3D = player.get_node("Camera3D")
+		if absf(cam.rotation.x - player.view_pitch()) < 0.01:
+			return true
+	return false
 
 
 func test_mouse_look_rotates_yaw() -> void:

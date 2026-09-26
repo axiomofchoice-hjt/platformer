@@ -54,6 +54,14 @@ grab={
 ]
 }
 
+[physics]
+
+; 物理插值：物理仍是 60Hz，但渲染在物理帧之间插值。
+; 不开的话相机每渲染帧的位移是"0,0,0,0.0938,0,..."的 60Hz 台阶——高刷屏上世界一跳一跳，
+; 而且手持球只要有任何滞后，它在视野里的位置就会以 60Hz 来回晃（实测峰峰 0.185m ≈ 14% 屏高）。
+; 开启后相机位移变得均匀，滞后变成平滑的拖尾。
+common/physics_interpolation=true
+
 [rendering]
 
 renderer/rendering_method="mobile"
