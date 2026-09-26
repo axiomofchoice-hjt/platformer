@@ -208,13 +208,56 @@ func release() -> void:
 		return
 	_set_held_shadows(true)
 	_held.remove_collision_exception_with(self)
+	# 先把球从玩家胶囊体里挪出来，再解除冻结（否则会把它困在胶囊体里，见 _clear_of_player）
+	_held.global_position = _clear_of_player(_held.global_position, _held_radius())
 	_held.freeze = false
+	# 显式唤醒：睡眠刚体不积分重力，写 linear_velocity 也不会唤醒它（见 Ball.can_sleep 的说明）
+	_held.sleeping = false
 	_held.physics_interpolation_mode = Node3D.PHYSICS_INTERPOLATION_MODE_INHERIT
 	# 位置是我们逐帧直接设的，不重置插值的话放手瞬间会从上一个物理帧位置插过来（看着像往回弹）
 	_held.reset_physics_interpolation()
 	_held.linear_velocity = velocity
 	_held = null
 	_held_local = Vector3.ZERO
+
+## 手持球的碰撞半径（从它的 CollisionShape3D 读，读不到就用设计值 0.3）
+func _held_radius() -> float:
+	if _held == null:
+		return 0.0
+	for child in _held.find_children("*", "CollisionShape3D", true, false):
+		var shape := (child as CollisionShape3D).shape
+		if shape is SphereShape3D:
+			return (shape as SphereShape3D).radius
+	return 0.3
+
+## 玩家胶囊体在世界空间里的轴线两端点 + 半径
+func _player_capsule() -> Array:
+	var shape_node := $CollisionShape3D as CollisionShape3D
+	var capsule := shape_node.shape as CapsuleShape3D
+	var center := shape_node.global_position
+	var half := maxf(capsule.height * 0.5 - capsule.radius, 0.0)
+	return [center + Vector3(0.0, -half, 0.0), center + Vector3(0.0, half, 0.0), capsule.radius]
+
+## 把一个球从玩家胶囊体里挪出来（只沿水平方向推，竖直方向推会把它顶进地板/天花板）。
+## 为什么必须做：手持点是相机坐标系里的右下 0.8m，低头时会转到玩家胶囊体内部；手持期间这一对
+## 碰撞被豁免了，一放下豁免就取消，物理引擎只能靠穿透恢复把球挤出去——实测偶尔会把它整个困在
+## 胶囊体里：球停在半空一动不动（用户报告的"放下时球悬空"，30 次重复能复现 2 次）。
+func _clear_of_player(sphere_pos: Vector3, sphere_radius: float) -> Vector3:
+	var capsule := _player_capsule()
+	var closest: Vector3 = Geometry3D.get_closest_point_to_segment(
+		sphere_pos, capsule[0] as Vector3, capsule[1] as Vector3)
+	var need: float = (capsule[2] as float) + sphere_radius + 0.02
+	var away := sphere_pos - closest
+	if away.length() >= need:
+		return sphere_pos
+	var dir := Vector3.ZERO
+	if away.length() > 0.001:
+		dir = Vector3(away.x, 0.0, away.z)
+	if dir.length() < 0.001:
+		dir = Vector3(-_camera.global_transform.basis.z.x, 0.0, -_camera.global_transform.basis.z.z)
+	if dir.length() < 0.001:
+		dir = Vector3.FORWARD
+	return closest + dir.normalized() * need
 
 func is_holding() -> bool:
 	return _held != null

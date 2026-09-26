@@ -86,6 +86,17 @@ func _max(values: Array[float]) -> float:
 	return m
 
 
+## 球面到玩家胶囊体表面的间隙（m）：负值 = 两者重叠
+func _capsule_gap(player: CharacterBody3D, ball: RigidBody3D) -> float:
+	var shape_node: CollisionShape3D = player.get_node("CollisionShape3D")
+	var capsule := shape_node.shape as CapsuleShape3D
+	var center := shape_node.global_position
+	var half := maxf(capsule.height * 0.5 - capsule.radius, 0.0)
+	var closest := Geometry3D.get_closest_point_to_segment(
+		ball.global_position, center + Vector3(0, -half, 0), center + Vector3(0, half, 0))
+	return (ball.global_position - closest).length() - (capsule.radius + _ball_radius(ball))
+
+
 func _ball_mesh(ball: RigidBody3D) -> MeshInstance3D:
 	return ball.get_node("MeshInstance3D")
 
@@ -505,6 +516,147 @@ func test_held_ball_does_not_fall_while_held() -> void:
 	var y_after_grab := _ball.global_position.y
 	await wait_physics_frames(60)
 	assert_almost_eq(_ball.global_position.y, y_after_grab, 0.02, "手持期间不应下坠")
+
+
+func test_release_does_not_leave_the_ball_asleep_in_midair() -> void:
+	# 用户报告：有一次放下时球悬空、且复现不了。最像的机制是"放下后刚体还是睡眠状态"：
+	# 睡眠刚体不积分重力，而直接写 linear_velocity 也不会唤醒它（Godot 里只有冲量/力会），
+	# 于是球会挂在半空一动不动。玩家拿起球之前，球在地上静止久了通常是睡着的，
+	# 所以这条路径完全可能发生，且取决于放下的位置（碰到东西才会被唤醒）——正好"偶发"。
+	await _setup(Vector3(80, 1, 80))
+	await wait_physics_frames(180)  # 让球在地面上睡过去
+	print("      拿起前 sleeping=%s" % _ball.sleeping)
+
+	_aim_at(_player, _ball.global_position)
+	Input.action_press("grab")
+	assert_true(await _wait_until_in_hand(_player, _ball), "应能拿起球")
+	await wait_physics_frames(60)
+	print("      手持中 sleeping=%s freeze=%s" % [_ball.sleeping, _ball.freeze])
+
+	# 抬到空中再放：如果球还睡着，就会原样挂在半空
+	_player.global_position = Vector3(0, 2.5, 0)
+	await wait_physics_frames(20)
+	var drop_pos := _ball.global_position
+	assert_gt(drop_pos.y, 1.0, "放下点应在空中（实测 y=%.2f）" % drop_pos.y)
+
+	Input.action_release("grab")
+	Input.action_press("grab")
+	await wait_physics_frames(2)
+	assert_false(_player.is_holding(), "应已放下")
+	print("      放下瞬间 sleeping=%s freeze=%s linear_velocity=%s" % [
+		_ball.sleeping, _ball.freeze, _ball.linear_velocity])
+	assert_false(_ball.sleeping, "放下后必须醒着，否则球会悬在空中（这就是用户看到的现象）")
+
+	await wait_physics_frames(120)
+	assert_almost_eq(_ball.global_position.y, _ball_radius(_ball), 0.05,
+		"放下后球应落到地面（放下时 y=%.2f，3 秒后 y=%.3f）" % [drop_pos.y, _ball.global_position.y])
+
+
+## 按某种姿势拿起球、再单击放下，等 4 秒后返回球静止时的高度（每个姿势必须是独立用例，
+## 因为 _setup 加进来的东西要到用例结束才会被 autofree 掉，同一个用例里连跑多组会互相抢射线）
+func _release_in_pose(scenario: String) -> float:
+	_aim_at(_player, _ball.global_position)
+	Input.action_press("grab")
+	assert_true(await _wait_until_in_hand(_player, _ball), "%s: 应能拿起球" % scenario)
+	match scenario:
+		"walking":
+			Input.action_press("move_forward")
+			await wait_physics_frames(30)
+		"jumping":
+			Input.action_press("jump")
+			await wait_physics_frames(2)
+		"looking_down":
+			_player.set_view_pitch(-1.4)
+			await wait_physics_frames(20)
+	Input.action_release("grab")
+	Input.action_press("grab")  # 再单击一次 = 放下
+	await wait_physics_frames(2)
+	assert_false(_player.is_holding(), "%s: 应已放下" % scenario)
+	assert_false(_ball.freeze, "%s: 放下后必须解除冻结" % scenario)
+	Input.action_release("move_forward")
+	Input.action_release("jump")
+	await wait_physics_frames(240)
+	return _ball.global_position.y
+
+
+func test_release_falls_when_standing_still() -> void:
+	await _setup(Vector3(80, 1, 80))
+	var resting_y: float = await _release_in_pose("still")
+	assert_almost_eq(resting_y, _ball_radius(_ball), 0.06,
+		"静止放下后球应落地（实测 y=%.3f，半径 %.2f）" % [resting_y, _ball_radius(_ball)])
+
+
+func test_release_falls_while_walking() -> void:
+	await _setup(Vector3(80, 1, 80))
+	var resting_y: float = await _release_in_pose("walking")
+	assert_almost_eq(resting_y, _ball_radius(_ball), 0.06,
+		"走动中放下后球应落地（实测 y=%.3f）" % resting_y)
+
+
+func test_release_falls_when_dropped_mid_jump() -> void:
+	await _setup(Vector3(80, 1, 80))
+	var resting_y: float = await _release_in_pose("jumping")
+	assert_almost_eq(resting_y, _ball_radius(_ball), 0.06,
+		"跳起瞬间放下（球会继承向上的速度）后也该落回地面（实测 y=%.3f）" % resting_y)
+
+
+func test_release_falls_when_looking_down() -> void:
+	# 低头时手持点会转进玩家胶囊体里，放下瞬间球与玩家重叠——这条路径最容易出怪状态
+	await _setup(Vector3(80, 1, 80))
+	var resting_y: float = await _release_in_pose("looking_down")
+	assert_almost_eq(resting_y, _ball_radius(_ball), 0.06,
+		"低头放下后球应落地（实测 y=%.3f）" % resting_y)
+
+
+## 拿起球后把视角压到接近垂直向下：手持点会转进玩家胶囊体内部（返回此时的重叠间隙）
+func _grab_and_look_down(player: CharacterBody3D, ball: RigidBody3D) -> float:
+	_aim_at(player, ball.global_position)
+	Input.action_press("grab")
+	for i in 120:
+		if player.is_holding() and player.held_local_deviation() < 0.02:
+			break
+		await wait_physics_frames(1)
+	assert_true(player.is_holding(), "应先拿起球")
+	player.set_view_pitch(deg_to_rad(-85.0))
+	await wait_physics_frames(20)
+	assert_lt(_camera_local(player, ball.global_position).distance_to(_hold_offset(player)), 0.05,
+		"低头后球应仍贴在手持点上（此时它在胶囊体内部）")
+	return _capsule_gap(player, ball)
+
+
+func test_release_moves_the_ball_out_of_the_player_capsule() -> void:
+	# 用户报告"有一次放下球时球悬空"。根因：低头 85° 时手持点落在玩家胶囊体内部，手持期间这一对
+	# 碰撞被豁免，放下瞬间豁免取消，球和胶囊体一开始就是重叠的——物理引擎只能靠穿透恢复把它挤出去，
+	# 实测 30 次里有 2 次反而把它整个困在胶囊体里，球停在半空一动不动。
+	# 所以 release() 必须在放下当帧就把球挪到胶囊体之外。这条用例直接量当帧状态（确定性）。
+	await _setup()
+	var gap_before: float = await _grab_and_look_down(_player, _ball)
+	assert_lt(gap_before, 0.0,
+		"低头 85° 时手持点本来就落在玩家胶囊体里（实测间隙 %.3f m），用例才测得到东西" % gap_before)
+
+	_player.release()  # 直接调用，好在同一帧里量结果
+	var gap_after := _capsule_gap(_player, _ball)
+	assert_gt(gap_after + 0.02, 0.0,
+		"release() 必须当帧就把球挪出胶囊体（实测间隙 %.3f → %.3f m）" % [gap_before, gap_after])
+
+
+func test_release_while_looking_straight_down_does_not_leave_a_floating_ball() -> void:
+	# 端到端：低头放下后 3 秒，球必须落在地面上，不能停在半空
+	await _setup()
+	await _grab_and_look_down(_player, _ball)
+
+	Input.action_release("grab")
+	Input.action_press("grab")  # 再单击一次 = 放下
+	await wait_physics_frames(3)
+	assert_false(_player.is_holding(), "应已放下")
+
+	await wait_physics_frames(180)
+	var resting := _ball.global_position
+	var query := PhysicsRayQueryParameters3D.create(resting, resting + Vector3(0, -0.4, 0))
+	query.exclude = [_ball.get_rid()]
+	var supported := not _ball.get_world_3d().direct_space_state.intersect_ray(query).is_empty()
+	assert_true(supported or absf(resting.y - _ball_radius(_ball)) < 0.06,
+		"放下后球应落地（实测 y=%.3f 有支撑=%s）" % [resting.y, supported])
 
 
 func test_release_drops_ball_and_resumes_physics() -> void:

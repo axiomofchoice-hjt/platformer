@@ -20,6 +20,12 @@ var _emission_step := DEFAULT_EMISSION_STEP
 func _ready() -> void:
 	add_to_group(GROUP)
 	set_emission_energy(float(EMISSION_STEPS[_emission_step]))
+	# 禁止睡眠。睡眠中的刚体不积分重力，也不能靠"写 linear_velocity"唤醒（Godot 里只有施加
+	# 冲量/力才会），所以只要球因为和玩家胶囊体/墙挤在一起而睡着，它就会留在半空一动不动——
+	# 用户实测的"放下球时球悬空"就是这么来的（低头 85° 放下时手持点正好落在玩家胶囊体里，
+	# 手持期间这一对碰撞被豁免，放下瞬间物理引擎靠穿透恢复把球挤出去，偶尔就留在那里睡着了；
+	# 30 次重复里能复现 2 次）。球是随时会被推/抓的道具，本来也不该睡。
+	can_sleep = false
 
 
 ## 球体的 MeshInstance3D（以后场景结构改了这里也不用动）
