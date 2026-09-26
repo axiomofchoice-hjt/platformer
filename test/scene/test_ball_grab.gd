@@ -354,6 +354,29 @@ func test_held_ball_trails_while_walking_and_settles_after_stopping() -> void:
 	assert_true(await _wait_until_in_hand(_player, _ball), "停下后球应自己归位到手持点")
 
 
+## 残影排查的关键契约（实测结论，别再被"相机相位差"骗一次）：
+## 渲染真正使用的相机变换 `get_camera_transform()` 必须与相机节点变换一致（相机插值被关掉了），
+## 否则按节点变换摆好的球会被渲染到另一个画面上——那看起来就是残影。
+## 144fps 探针实测两者差值恒为 0.000000m、手持点投影差 0.000px；这里钉成回归用例。
+func test_ball_screen_position_matches_the_rendered_camera() -> void:
+	await _setup()
+	_aim_at(_player, _ball.global_position)
+	Input.action_press("grab")
+	assert_true(await _wait_until_in_hand(_player, _ball), "按住左键应把球收进手里")
+
+	var cam: Camera3D = _player.get_node("Camera3D")
+	assert_almost_eq(cam.global_transform.origin.distance_to(cam.get_camera_transform().origin), 0.0, 0.0001,
+		"渲染用的相机姿态必须等于节点姿态（相机 physics_interpolation_mode = OFF）")
+	var offset: Vector3 = _player.get("hold_offset")
+	var hold_px := cam.unproject_position(cam.get_camera_transform() * offset)
+	var node_px := cam.unproject_position(cam.global_transform * offset)
+	assert_lt(hold_px.distance_to(node_px), 0.5,
+		"手持点的屏幕投影不该因为用哪个相机姿态而差出像素（实测算术差 %.3f px）" % hold_px.distance_to(node_px))
+	var ball_px := cam.unproject_position(_ball.global_position)
+	assert_lt(ball_px.distance_to(hold_px), maxf(1.0, get_viewport().get_visible_rect().size.y * 0.01),
+		"球进手后应落在手持点的屏幕投影上（实测差 %.2f px）" % ball_px.distance_to(hold_px))
+
+
 func test_try_grab_succeeds_when_aiming_at_ball() -> void:
 	await _setup()
 	_aim_at(_player, _ball.global_position)
