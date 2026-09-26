@@ -9,6 +9,42 @@ const GREEN := Color(0.298, 0.686, 0.314)
 var _materials := {}
 var _box_index := 0
 
+# --- 临时诊断开关（v0.2.14：查"走动时球附近有深色残影"，无法在无头环境看画面，只能靠实机对照）---
+# F12 = 把当前画面存成 platformer_shot_N.png（先试 exe 同目录，失败再退到 user://）
+# F1  = 全部灯光投影 关/开（判断那东西是不是某个投影）
+# F2  = 球 隐藏/显示（判断那东西是不是球本身的明暗）
+# 查清后这三段连同 _shot_index 一起删掉
+var _shot_index := 0
+var _all_shadows_off := false
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not (event is InputEventKey) or not (event as InputEventKey).pressed:
+		return
+	match (event as InputEventKey).keycode:
+		KEY_F1:
+			_all_shadows_off = not _all_shadows_off
+			for child in find_children("*", "Light3D", true, false):
+				(child as Light3D).shadow_enabled = not _all_shadows_off
+		KEY_F2:
+			for node in get_tree().get_nodes_in_group("grabbable"):
+				(node as Node3D).visible = not (node as Node3D).visible
+		KEY_F12:
+			_save_screenshot()
+
+func _save_screenshot() -> void:
+	await RenderingServer.frame_post_draw
+	var texture := get_viewport().get_texture()
+	if texture == null:
+		return
+	var image := texture.get_image()
+	if image == null:
+		return
+	_shot_index += 1
+	var file_name := "platformer_shot_%d.png" % _shot_index
+	var path := OS.get_executable_path().get_base_dir().path_join(file_name)
+	if image.save_png(path) != OK:
+		image.save_png(OS.get_user_data_dir().path_join(file_name))
+
 func _ready() -> void:
 	_build_room()
 	_build_platforms()
