@@ -8,8 +8,12 @@ extends CharacterBody3D
 @export var mouse_sensitivity := 0.002
 ## 沿视线抓取物体的最大距离
 @export var grab_range := 2.5
-## 手持物体在相机坐标系中的位置：视线中心正下方一点
-@export var hold_offset := Vector3(0.0, -0.25, -0.8)
+## 手持物体在相机坐标系中的位置：视角**右下角**（x 向右、y 向上、-z 向前）。
+## v0.2.4 的原值是 (0.38, -0.30, -0.8)，v0.2.5 曾改到视线正下方，v0.2.17 按用户要求改回右下角。
+## y 取 -0.28 而不是原值 -0.30：球现在半径 0.3m（v0.2.4 时只有 0.12m），-0.30 会让球的轮廓
+## 下沿正好压在屏幕底边外 0.17°（按 75° 垂直视野 / 16:9 算），-0.28 留出约 2% 屏高的余量，
+## 视觉上仍是右下角。用例 test_held_ball_is_fully_inside_the_view 按相机角度钉住这一点。
+@export var hold_offset := Vector3(0.38, -0.28, -0.8)
 ## 手持物体朝目标点移动的速度上限（m/s）。这是**球相对画面**的速度（目标在相机坐标系里），
 ## 也就是玩家真正看得见的速度；离目标远时（刚抓起）就是"以这个固定速度移过去"
 @export var hold_follow_speed := 7.0
@@ -146,17 +150,20 @@ func _push_rigid_bodies(pre_velocity: Vector3) -> void:
 		# 数学上等同于中心冲量，实测也没有改善，故保持中心冲量。
 		body.apply_central_impulse(push_dir * body.mass * delta_v * push_gain)
 
-## 按住左键：抓起视线前方可抓取的刚体；松开左键就放下。
+## 单击左键：拿起视线前方可抓取的刚体；再单击一次放下（不需要长按）。
 ## 这里只管"抓/放"的判定（射线查询放物理帧更合适），球跟向手持点是 _process 里逐帧做的
 func _update_hold() -> void:
-	var pressing := Input.is_action_pressed("grab")
-	if pressing and _held == null:
+	if not Input.is_action_just_pressed("grab"):
+		return
+	if _held == null:
 		try_grab()
-	if _held != null and not pressing:
+	else:
 		release()
 
 ## 沿视线找可抓取刚体并抓起；成功返回 true
 func try_grab() -> bool:
+	if _held != null:
+		return false
 	_grab_ray.force_raycast_update()
 	if not _grab_ray.is_colliding():
 		return false

@@ -206,9 +206,11 @@ func test_grab_approach_is_speed_limited_not_a_teleport() -> void:
 	_ball.global_position = _player.get_node("Camera3D").global_position + Vector3(0, 0, -2.0)
 	_ball.linear_velocity = Vector3.ZERO
 	await wait_physics_frames(1)
-	Input.action_press("grab")  # 不按住的话下一个物理帧 _update_hold 会把它放下
-	assert_true(_player.try_grab(), "正前方的球应能抓起")
-	# 球在相机前 2m，手持点在相机前下方 0.8m：偏差 ≈ |(0, 0.25, -1.2)| ≈ 1.23m
+	Input.action_press("grab")  # 单击左键 = 拿起
+	await wait_physics_frames(1)
+	assert_true(_player.is_holding(), "单击左键应把正前方的球拿起来")
+	_player.set_process(false)  # 之后由本用例显式驱动跟随，速度才量得准
+	# 球在相机前 2m，手持点在相机右前下方 (0.38, -0.28, -0.8)：偏差 ≈ |(0.38, 0.28, -1.2)| ≈ 1.29m
 	var start_dev: float = _player.held_local_deviation()
 	assert_gt(start_dev, 1.0, "起步时球应离手持点很远（实测 %.3f m）" % start_dev)
 
@@ -216,6 +218,7 @@ func test_grab_approach_is_speed_limited_not_a_teleport() -> void:
 	assert_almost_eq(_player.held_local_deviation(), start_dev - speed / 60.0, 0.01,
 		"第一帧只该走 speed×dt（实测走到 %.4f m）" % _player.held_local_deviation())
 	assert_gt(_player.held_local_deviation(), 0.1, "一帧不该走完全程（那就是瞬移）")
+	_player.set_process(true)
 	assert_true(await _wait_until_in_hand(_player, _ball), "球最终要飞进手里")
 
 
@@ -411,20 +414,71 @@ func test_try_grab_fails_when_aiming_at_nothing() -> void:
 	assert_false(_player.try_grab())
 
 
-func test_held_ball_sits_below_view_center() -> void:
+func test_held_ball_sits_at_the_bottom_right_of_the_view() -> void:
+	# v0.2.17 用户要求"改回右下角"（v0.2.4 的 (0.38, -0.30, -0.8)）
 	await _setup()
 	_aim_at(_player, _ball.global_position)
 	Input.action_press("grab")
-	assert_true(await _wait_until_in_hand(_player, _ball), "按住左键应把球收进手里")
+	assert_true(await _wait_until_in_hand(_player, _ball), "单击左键应把球拿起来")
 
 	var offset := _hold_offset(_player)
-	assert_almost_eq(offset.x, 0.0, 0.001, "手持点应在视线水平中央")
+	assert_gt(offset.x, 0.0, "手持点应在视线右侧")
 	assert_lt(offset.y, 0.0, "手持点应在视线中心下方")
 
 	var local := _camera_local(_player, _ball.global_position)
 	assert_almost_eq(local.x, offset.x, 0.01)
 	assert_almost_eq(local.y, offset.y, 0.01)
 	assert_almost_eq(local.z, offset.z, 0.01)
+
+	# 屏幕上也要真的落在右下角
+	var cam: Camera3D = _player.get_node("Camera3D")
+	var size := get_viewport().get_visible_rect().size
+	var px := cam.unproject_position(_ball.global_position)
+	print("      手持球屏幕位置 = (%.1f%%, %.1f%%)，球心 %.1fpx，视口 %.0fx%.0f" % [
+		100.0 * px.x / size.x, 100.0 * px.y / size.y, cam.unproject_position(_ball.global_position).length(),
+		size.x, size.y])
+	assert_gt(px.x, size.x * 0.5, "球在画面上应在右半边")
+	assert_gt(px.y, size.y * 0.5, "球在画面上应在下半边")
+
+
+## 长按不再是交互方式：按一下拿起一次，一直按着不会反复切换，松开也不会自动放下（要再点一次）
+func test_release_button_does_not_drop_the_ball() -> void:
+	await _setup()
+	_aim_at(_player, _ball.global_position)
+	Input.action_press("grab")
+	await wait_physics_frames(3)
+	assert_true(_player.is_holding(), "按一下就该把球拿起来")
+
+	await wait_physics_frames(30)  # 一直按着
+	assert_true(_player.is_holding(), "长按期间不该被放下")
+
+	Input.action_release("grab")  # 松开
+	await wait_physics_frames(5)
+	assert_true(_player.is_holding(), "松开左键本身不该放下——要再单击一次才放下")
+
+
+## 手持球必须完整地在画面里：右下角最容易顶到屏幕边缘。
+## 无头视口是 64x64 正方形（水平视野比真机 16:9 窄得多），所以不按测试视口像素判断，
+## 而是按相机角度 + 真机 16:9 的水平视野算：球的轮廓是绕视线方向、张角 asin(r/d) 的圆锥。
+func test_held_ball_is_fully_inside_the_view() -> void:
+	await _setup()
+	_aim_at(_player, _ball.global_position)
+	Input.action_press("grab")
+	assert_true(await _wait_until_in_hand(_player, _ball), "单击左键应把球拿起来")
+
+	var cam: Camera3D = _player.get_node("Camera3D")
+	var local := _camera_local(_player, _ball.global_position)
+	var distance := local.length()
+	var theta := asin(_ball_radius(_ball) / distance)      # 球的角半径
+	var half_v := deg_to_rad(cam.fov) * 0.5                 # 垂直半视野（keep_aspect = KEEP_HEIGHT）
+	var half_h := atan(tan(half_v) * 16.0 / 9.0)            # 真机 16:9 的水平半视野
+	var h_angle := absf(atan2(local.x, -local.z))
+	var v_angle := absf(atan2(local.y, sqrt(local.x * local.x + local.z * local.z)))
+	print("      球角半径 %.2f°；水平 %.2f°+θ vs %.2f°；垂直 %.2f°+θ vs %.2f°（16:9）" % [
+		rad_to_deg(theta), rad_to_deg(h_angle), rad_to_deg(half_h),
+		rad_to_deg(v_angle), rad_to_deg(half_v)])
+	assert_lt(h_angle + theta, half_h - 0.0087, "球的右边缘不该出画面（留 0.5° 余量）")
+	assert_lt(v_angle + theta, half_v - 0.0087, "球的下边缘不该出画面（留 0.5° 余量）")
 
 
 func test_held_ball_follows_view_direction() -> void:
@@ -457,12 +511,14 @@ func test_release_drops_ball_and_resumes_physics() -> void:
 	await _setup()
 	_aim_at(_player, _ball.global_position)
 	Input.action_press("grab")
-	assert_true(await _wait_until_in_hand(_player, _ball), "按住左键应把球收进手里")
+	assert_true(await _wait_until_in_hand(_player, _ball), "单击左键应把球拿起来")
 	var held_y := _ball.global_position.y
 
+	# 再单击一次才放下（v0.2.17 起不再是长按）
 	Input.action_release("grab")
+	Input.action_press("grab")
 	await wait_physics_frames(3)
-	assert_false(_player.is_holding(), "松开左键应放下")
+	assert_false(_player.is_holding(), "再单击一次应放下")
 	assert_false(_ball.freeze, "放下后应恢复物理模拟")
 
 	await wait_physics_frames(60)
