@@ -10,6 +10,8 @@ extends CharacterBody3D
 @export var grab_range := 2.5
 ## 手持物体在相机坐标系中的位置：视线中心正下方一点
 @export var hold_offset := Vector3(0.0, -0.25, -0.8)
+## 推动撞到的刚体的强度（1.0 = 一帧内让物体达到玩家的推动速度）
+@export_range(0.0, 1.0, 0.05) var push_gain := 1.0
 
 @onready var _camera: Camera3D = $Camera3D
 @onready var _grab_ray: RayCast3D = $Camera3D/GrabRay
@@ -42,7 +44,39 @@ func _physics_process(delta: float) -> void:
 	var impact_velocity := velocity
 	move_and_slide()
 	_apply_bounce(impact_velocity)
+	_push_rigid_bodies(impact_velocity)
 	_update_hold()
+
+## 推动撞到的刚体。CharacterBody3D 是运动学的，move_and_slide 不会给刚体施加任何力，
+## 不主动推的话球只会把玩家挡住（实测平地和方块顶面都推不动，且球保持睡眠）。
+## 做法是让物体的水平速度向玩家的推动速度靠拢；只在需要加速时施加，玩家停下后由摩擦自然减速。
+## 注意必须用移动前的速度：move_and_slide 已经把撞向物体的那个分量削成 0，
+## 用它算推动速度会永远得到 0（和反弹那里是同一个坑）。
+func _push_rigid_bodies(pre_velocity: Vector3) -> void:
+	for i in get_slide_collision_count():
+		var collision := get_slide_collision(i)
+		var collider := collision.get_collider()
+		if not (collider is RigidBody3D):
+			continue
+		var body := collider as RigidBody3D
+		if body == _held:
+			continue
+		# 只在水平方向推，避免把物体压进地面或被行走时的法线抬起来
+		var push_dir := -collision.get_normal()
+		push_dir.y = 0.0
+		if push_dir.length_squared() < 0.0001:
+			continue
+		push_dir = push_dir.normalized()
+		var want := push_dir.dot(Vector3(pre_velocity.x, 0.0, pre_velocity.z))
+		var have := push_dir.dot(Vector3(body.linear_velocity.x, 0.0, body.linear_velocity.z))
+		var delta_v := want - have
+		if delta_v <= 0.0:
+			continue
+		body.sleeping = false
+		# 冲量 = 质量 × 速度增量，所以实际速度增量是 delta_v × push_gain。
+		# 注：曾试过在接触点施力以产生力矩，但接触点相对球心的偏移与推力方向平行（叉积为 0），
+		# 数学上等同于中心冲量，实测也没有改善，故保持中心冲量。
+		body.apply_central_impulse(push_dir * body.mass * delta_v * push_gain)
 
 ## 按住左键：抓起视线前方可抓取的刚体并保持在视线中心下方；松开左键就放下
 func _update_hold() -> void:

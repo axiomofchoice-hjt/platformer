@@ -26,6 +26,17 @@ func _make_floor() -> void:
 	floor_body.position = Vector3(0, -0.5, 0)  # 顶面 y=0
 
 
+func _make_block(pos: Vector3, size: Vector3) -> void:
+	var block := StaticBody3D.new()
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = size
+	shape.shape = box
+	block.add_child(shape)
+	add_child_autofree(block)
+	block.position = pos
+
+
 func _setup() -> void:
 	_make_floor()
 	_player = PlayerScene.instantiate()
@@ -192,3 +203,52 @@ func test_looking_down_while_holding_does_not_push_player_back() -> void:
 		assert_lt(absf(drift.y), 0.05, "俯角 %.2f rad 时不应把玩家顶起/顶落" % pitch)
 	assert_true(_player.is_on_floor(), "玩家应仍站在地面上")
 	assert_true(_player.is_holding(), "全程应一直握着球")
+
+
+func test_player_pushes_ball_on_floor() -> void:
+	# 回归：CharacterBody3D 是运动学的，move_and_slide 不会给刚体施力，
+	# 不主动推的话球只会把玩家挡住（实测球位移 0.000 且保持睡眠）
+	await _setup()
+	var z0 := _ball.global_position.z
+	Input.action_press("move_forward")
+	await wait_physics_frames(60)
+	Input.action_release("move_forward")
+	assert_lt(_ball.global_position.z, z0 - 0.3,
+		"玩家走过去应能把球推走（球位移 %.3f）" % (z0 - _ball.global_position.z))
+
+
+func test_player_pushes_ball_on_block_top() -> void:
+	# 用户遇到的场景：球放在（橙色）方块顶面，玩家也站上去推
+	_make_floor()
+	_make_block(Vector3(0, 0.5, -2.5), Vector3(4, 1, 4))  # 顶面 y=1.0
+	_player = PlayerScene.instantiate()
+	add_child_autofree(_player)
+	_player.global_position = Vector3(0, 1.05, -1.5)
+	_ball = BallScene.instantiate()
+	add_child_autofree(_ball)
+	_ball.global_position = Vector3(0, 1.3, -3.5)
+	await wait_physics_frames(45)
+	assert_true(_player.is_on_floor(), "玩家应先站到方块顶面")
+	assert_almost_eq(_ball.global_position.y, 1.2, 0.05, "球应停在方块顶面")
+
+	var z0 := _ball.global_position.z
+	Input.action_press("move_forward")
+	await wait_physics_frames(60)
+	Input.action_release("move_forward")
+	assert_lt(_ball.global_position.z, z0 - 0.3,
+		"方块顶面也应能推动球（球位移 %.3f）" % (z0 - _ball.global_position.z))
+
+
+func test_standing_still_against_ball_does_not_push_it() -> void:
+	_make_floor()
+	_player = PlayerScene.instantiate()
+	add_child_autofree(_player)
+	_player.global_position = Vector3(0, 0.05, -1.0)  # 贴着球（球心 -1.5，半径和 0.5）
+	_ball = BallScene.instantiate()
+	add_child_autofree(_ball)
+	_ball.global_position = Vector3(0, 0.2, -1.5)
+	await wait_physics_frames(60)
+
+	var z0 := _ball.global_position.z
+	await wait_physics_frames(60)  # 不给任何输入
+	assert_almost_eq(_ball.global_position.z, z0, 0.05, "站着不动不应把球推走")
