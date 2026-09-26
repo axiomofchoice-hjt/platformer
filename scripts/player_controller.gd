@@ -6,11 +6,21 @@ extends CharacterBody3D
 @export var jump_velocity := 7.8
 @export var gravity := 24.0
 @export var mouse_sensitivity := 0.002
+## 沿视线抓取物体的最大距离
+@export var grab_range := 2.5
+## 手持物体在相机坐标系中的位置：右下方、前方（视角右下角）
+@export var hold_offset := Vector3(0.38, -0.30, -0.8)
 
 @onready var _camera: Camera3D = $Camera3D
+@onready var _grab_ray: RayCast3D = $Camera3D/GrabRay
+
+var _held: RigidBody3D = null
 
 func _ready() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	# 射线起点在玩家胶囊体内部，必须排除自己
+	_grab_ray.add_exception(self)
+	_grab_ray.target_position = Vector3(0, 0, -grab_range)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
@@ -32,6 +42,50 @@ func _physics_process(delta: float) -> void:
 	var impact_velocity := velocity
 	move_and_slide()
 	_apply_bounce(impact_velocity)
+	_update_hold()
+
+## 按住左键：抓起视线前方可抓取的刚体并保持在视角右下角；松开左键就放下
+func _update_hold() -> void:
+	var pressing := Input.is_action_pressed("grab")
+	if pressing and _held == null:
+		try_grab()
+	if _held == null:
+		return
+	if pressing:
+		_held.global_position = hold_point()
+	else:
+		release()
+
+## 沿视线找可抓取刚体并抓起；成功返回 true
+func try_grab() -> bool:
+	_grab_ray.force_raycast_update()
+	if not _grab_ray.is_colliding():
+		return false
+	var collider := _grab_ray.get_collider()
+	if not (collider is Node) or not (collider as Node).is_in_group(Ball.GROUP):
+		return false
+	_held = collider as RigidBody3D
+	_held.freeze = true
+	_held.global_position = hold_point()
+	return true
+
+## 放下手持物体，并让它继承玩家当前速度（走路时撒手会顺势抛出）
+func release() -> void:
+	if _held == null:
+		return
+	_held.freeze = false
+	_held.linear_velocity = velocity
+	_held = null
+
+func is_holding() -> bool:
+	return _held != null
+
+func held_body() -> RigidBody3D:
+	return _held
+
+## 手持点在全局空间中的位置（相机右下角）
+func hold_point() -> Vector3:
+	return _camera.global_transform * hold_offset
 
 # 撞到弹跳方块时沿碰撞面法线反弹（在方块顶面横移不会被减速，见 BounceBlock.reflect_velocity）
 func _apply_bounce(impact_velocity: Vector3) -> void:
