@@ -8,8 +8,8 @@ extends CharacterBody3D
 @export var mouse_sensitivity := 0.002
 ## 沿视线抓取物体的最大距离
 @export var grab_range := 2.5
-## 手持物体在相机坐标系中的位置：右下方、前方（视角右下角）
-@export var hold_offset := Vector3(0.38, -0.30, -0.8)
+## 手持物体在相机坐标系中的位置：视线中心正下方一点
+@export var hold_offset := Vector3(0.0, -0.25, -0.8)
 
 @onready var _camera: Camera3D = $Camera3D
 @onready var _grab_ray: RayCast3D = $Camera3D/GrabRay
@@ -44,7 +44,7 @@ func _physics_process(delta: float) -> void:
 	_apply_bounce(impact_velocity)
 	_update_hold()
 
-## 按住左键：抓起视线前方可抓取的刚体并保持在视角右下角；松开左键就放下
+## 按住左键：抓起视线前方可抓取的刚体并保持在视线中心下方；松开左键就放下
 func _update_hold() -> void:
 	var pressing := Input.is_action_pressed("grab")
 	if pressing and _held == null:
@@ -83,7 +83,7 @@ func is_holding() -> bool:
 func held_body() -> RigidBody3D:
 	return _held
 
-## 手持点在全局空间中的位置（相机右下角）
+## 手持点在全局空间中的位置（视线中心下方）
 func hold_point() -> Vector3:
 	return _camera.global_transform * hold_offset
 

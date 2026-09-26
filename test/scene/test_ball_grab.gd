@@ -82,7 +82,7 @@ func test_try_grab_fails_when_aiming_at_nothing() -> void:
 	assert_false(_player.try_grab())
 
 
-func test_held_ball_sits_at_view_lower_right() -> void:
+func test_held_ball_sits_below_view_center() -> void:
 	await _setup()
 	_aim_at(_player, _ball.global_position)
 	Input.action_press("grab")
@@ -90,8 +90,8 @@ func test_held_ball_sits_at_view_lower_right() -> void:
 	assert_true(_player.is_holding(), "按住左键应抓起球")
 
 	var offset := _hold_offset(_player)
-	assert_gt(offset.x, 0.0, "手持点应在视线右侧")
-	assert_lt(offset.y, 0.0, "手持点应在视线下方")
+	assert_almost_eq(offset.x, 0.0, 0.001, "手持点应在视线水平中央")
+	assert_lt(offset.y, 0.0, "手持点应在视线中心下方")
 
 	var local := _camera_local(_player, _ball.global_position)
 	assert_almost_eq(local.x, offset.x, 0.01)
@@ -111,7 +111,7 @@ func test_held_ball_follows_view_direction() -> void:
 
 	var offset := _hold_offset(_player)
 	var local := _camera_local(_player, _ball.global_position)
-	assert_almost_eq(local.distance_to(offset), 0.0, 0.02, "转身后球仍应停在视角右下角")
+	assert_almost_eq(local.distance_to(offset), 0.0, 0.02, "转身后球仍应停在视线中心下方")
 	assert_gt(_ball.global_position.distance_to(pos_before), 0.3, "球的世界位置应跟着视角转")
 
 
