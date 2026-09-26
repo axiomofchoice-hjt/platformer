@@ -100,8 +100,9 @@ func _record_diagnostics() -> void:
 			prev_screen = ball_px
 
 	var lines: Array[String] = []
-	lines.append("physics_interpolation=%s  fps=%d  球自发光=%.2f" % [
+	lines.append("physics_interpolation=%s  物理=%dHz  fps=%d  球自发光=%.2f" % [
 		ProjectSettings.get_setting("physics/common/physics_interpolation"),
+		Engine.physics_ticks_per_second,
 		Engine.get_frames_per_second(), emission])
 	lines.append("帧数=%d  手持采样=%d" % [steps.size(), devs.size()])
 	lines.append("相机每帧位移: 最小 %.5f  平均 %.5f  最大 %.5f m" % [
@@ -169,6 +170,7 @@ func _save_frame(file_name: String) -> void:
 		image.save_png(OS.get_user_data_dir().path_join(file_name))
 
 func _ready() -> void:
+	_sync_physics_to_display()
 	_build_room()
 	_build_platforms()
 	_build_ramps()
@@ -176,6 +178,20 @@ func _ready() -> void:
 	_build_glass()
 	_build_bounce_pads()
 	_build_lights()
+
+## 让物理和渲染同步：物理频率直接取显示器刷新率（拿不到就保持项目里的 60Hz）。
+## 这样正常情况下每个渲染帧正好推进一个物理帧，相机手动插值的 alpha 接近 1：既不会多出
+## 一帧延迟，也不存在"60Hz 物理 vs 144Hz 渲染"的错位。
+## 无头环境（测试/CI）拿不到刷新率，保持 60Hz，物理相关用例的期望值才稳定可复现。
+func _sync_physics_to_display() -> void:
+	var refresh := DisplayServer.screen_get_refresh_rate()
+	if refresh < 30.0:
+		return
+	var ticks := clampi(int(round(refresh)), 30, 240)
+	if ticks == Engine.physics_ticks_per_second:
+		return
+	Engine.physics_ticks_per_second = ticks
+	print("物理频率 = %d Hz（显示器 %.2f Hz）" % [ticks, refresh])
 
 # 在指定位置生成一个带碰撞的白盒体块
 func _box(pos: Vector3, size: Vector3, color: Color, rot: Vector3 = Vector3.ZERO) -> void:

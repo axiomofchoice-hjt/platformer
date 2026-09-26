@@ -10,11 +10,11 @@ extends CharacterBody3D
 @export var grab_range := 2.5
 ## 手持物体在相机坐标系中的位置：视线中心正下方一点
 @export var hold_offset := Vector3(0.0, -0.25, -0.8)
-## 手持物体朝目标点移动的速度上限（m/s）。必须比玩家走路速度（5.612）快，
-## 否则走路时球会被越落越远；离目标远时（刚抓起、甩视角）就是"以这个固定速度移过去"
+## 手持物体朝目标点移动的速度上限（m/s）。这是**球相对画面**的速度（目标在相机坐标系里），
+## 也就是玩家真正看得见的速度；离目标远时（刚抓起）就是"以这个固定速度移过去"
 @export var hold_follow_speed := 7.0
 ## 跟随的一阶滞后时间常数（秒）：球永远在"赶路"，不会每帧被摆到目标点上。
-## 0 = 硬贴在视角下方（看起来像粘在镜头上）；越大越像被绳子拖着，转视角/走动时明显滞后、停下后归位
+## 0 = 硬贴在视角下方（看起来像粘在镜头上）；越大越像被绳子拖着，刚抓起时能明显看到它飞进手里
 @export var hold_follow_lag := 0.03
 ## 推动撞到的刚体的强度（1.0 = 一帧内让物体达到玩家的推动速度）
 @export_range(0.0, 1.0, 0.05) var push_gain := 1.0
@@ -23,18 +23,27 @@ extends CharacterBody3D
 @onready var _grab_ray: RayCast3D = $Camera3D/GrabRay
 
 var _held: RigidBody3D = null
+## 手持球在**相机坐标系**里的位置。目标存在局部空间，是"球不在画面里乱跑"的关键：
+## 转视角/走动都不改变这个局部偏移，所以球在画面里的位置纹丝不动（残影就是它滑出来的）；
+## 只有刚抓起那一瞬间（局部偏移还停在球原来所在的方向和距离上）才需要"按固定速度赶路"。
+var _held_local := Vector3.ZERO
 ## 手持期间被临时关掉的投影（GeometryInstance3D -> 原 cast_shadow），松手时还原
 var _held_shadow_backup := {}
 ## 视线俯角（相机绕 X 的角度），由鼠标即时输入
 var _pitch := 0.0
 ## 相机在玩家局部空间里的偏移（= 场景里的眼高 1.62m），_ready 时从场景读一次
 var _eye_offset := Vector3.ZERO
+## 手动插值用的两个物理位置快照（上一步 / 当前步，都是玩家节点位置）
+var _prev_physics_position := Vector3.ZERO
+var _curr_physics_position := Vector3.ZERO
 
 func _ready() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	_eye_offset = _camera.position
 	_pitch = _camera.rotation.x
-	# 相机的物理插值关掉：位置我们每渲染帧自己给（取玩家插值后的位置，平滑），
+	_prev_physics_position = global_position
+	_curr_physics_position = global_position
+	# 相机的物理插值关掉：相机位置由我们每渲染帧手动插值（见 _update_camera），
 	# 朝向直接用鼠标输入（不被插值拖后一帧，鼠标手感不变）
 	_camera.physics_interpolation_mode = Node3D.PHYSICS_INTERPOLATION_MODE_OFF
 	# 射线起点在玩家胶囊体内部，必须排除自己
@@ -63,6 +72,9 @@ func _physics_process(delta: float) -> void:
 	_apply_bounce(impact_velocity)
 	_push_rigid_bodies(impact_velocity)
 	_update_hold()
+	# 手动插值的两个快照：这一物理帧结束时的位置成为"当前"，上一帧的成为"上一步"
+	_prev_physics_position = _curr_physics_position
+	_curr_physics_position = global_position
 
 ## 手持物体按固定速度跟向手持点。
 ## 放在 _process（渲染帧）而不是 _physics_process（60Hz 物理帧）：相机是在输入事件里转的、
@@ -71,32 +83,34 @@ func _process(delta: float) -> void:
 	_update_camera()
 	_follow_held(delta)
 
-## 相机每渲染帧重摆：位置取玩家**插值后**的位置（物理 60Hz，渲染在物理帧之间插值，
-## 所以高刷屏上视野是连续移动的而不是 60Hz 一跳一跳），朝向用鼠标的即时输入。
-## 实测（--fixed-fps 144 探针）：不做插值时相机节点位移是 0,0,0,0.0938m 的台阶，插值后每帧平滑推进。
-## 注意：手持球那个"深色残影"不是这个台阶造成的——探针实测渲染用的相机姿态（get_camera_transform）
-## 与节点姿态差值恒为 0.000000m，球摆在手持点上时它相对画面的位置本来就是恒定的。
-## 残影是球自己的背光暗面在球面上扫，见 Ball.EMISSION_STEPS。
+## 相机位置**手动插值**：物理 60Hz、渲染 144Hz，取两个物理快照按
+## Engine.get_physics_interpolation_fraction() 插值，视野就是连续的（不再是 0,0,0,0.0938 的台阶）。
+## 不用引擎自带的 Node3D 插值/ get_global_transform_interpolated()，是为了让"渲染帧看到什么"完全由
+## 我们自己的代码决定（也因此世界上其它物体的平滑与否都不影响手里的球）。朝向用鼠标即时输入，
+## 不被插值拖后一帧。
 func _update_camera() -> void:
-	var eye := get_global_transform_interpolated().origin + _eye_offset
+	var alpha := clampf(Engine.get_physics_interpolation_fraction(), 0.0, 1.0)
+	var eye := _prev_physics_position.lerp(_curr_physics_position, alpha) + _eye_offset
 	_camera.global_transform = Transform3D(
 		Basis.from_euler(Vector3(_pitch, rotation.y, 0.0)), eye)
 
-## 把球朝手持点挪一步：
-## 1) 一阶滞后（指数逼近）——球永远在"赶路"，不会每帧被摆到目标点上，所以转视角/走动时
-##    它在画面里会明显滞后（不是"固定在视角下面"），停下后才慢慢归位；
-## 2) 再套一个速度上限——离得远时（刚抓起、甩视角）就是恒定速度 hold_follow_speed 移过去。
+## 把球朝手持点挪一步。目标在**相机坐标系**里（hold_offset），不是世界坐标：
+## 1) 一阶滞后（指数逼近）——永远在"赶路"，不会一帧贴到目标点上；
+## 2) 再套速度上限——离得远时（刚抓起）就是恒定速度 hold_follow_speed 移过去。
+## 因为目标是局部量，转视角/走动都不会让球在画面里滑动；只有抓起的瞬间球会飞进来。
 func _follow_held(delta: float) -> void:
 	if _held == null:
 		return
-	var to_target := hold_point() - _held.global_position
-	if to_target.length_squared() < 0.000001:
-		return
-	var step := to_target * (1.0 - exp(-delta / maxf(hold_follow_lag, 0.001)))
-	var max_step := hold_follow_speed * delta
-	if step.length() > max_step:
-		step = step.normalized() * max_step
-	_held.global_position += step
+	var to_target := hold_offset - _held_local
+	if to_target.length_squared() > 0.000001:
+		var step := to_target * (1.0 - exp(-delta / maxf(hold_follow_lag, 0.001)))
+		var max_step := hold_follow_speed * delta
+		if step.length() > max_step:
+			step = step.normalized() * max_step
+		_held_local += step
+	# 世界位置每渲染帧都由「相机变换 × 局部偏移」重算。局部偏移不变时（走动、转视角）
+	# 这一步也是必须的：球得跟着相机一起走，否则它会留在原地、画面里就滑走了。
+	_held.global_position = _camera.global_transform * _held_local
 
 ## 推动撞到的刚体。CharacterBody3D 是运动学的，move_and_slide 不会给刚体施加任何力，
 ## 不主动推的话球只会把玩家挡住（实测平地和方块顶面都推不动，且球保持睡眠）。
@@ -151,14 +165,16 @@ func try_grab() -> bool:
 		return false
 	_held = collider as RigidBody3D
 	_held.freeze = true
-	# 手持期间位置由 _follow_held 每帧直接设定，若让物理插值也参与，球会被渲染在
+	# 手持期间位置由 _follow_held 每渲染帧直接设定：若让引擎的物理插值也参与，球会被渲染在
 	# "上一个物理帧"的位置上，快速转视角时会拖出一道残影
 	_held.physics_interpolation_mode = Node3D.PHYSICS_INTERPOLATION_MODE_OFF
 	# 手持点随视线转动时会转到玩家身下/身后（视线垂直向下时约在下方 0.8m、身后 0.25m），
 	# 若不豁免这一对碰撞，玩家自己的 move_and_slide 会把穿插的球当成障碍物，把玩家顶开
 	_held.add_collision_exception_with(self)
 	_set_held_shadows(false)
-	# 注意这里不再把球瞬移到手持点：由 _follow_held 以 hold_follow_speed 把它收进手里
+	# 记住球此刻在相机坐标系里的位置：球不瞬移，由 _follow_held 以 hold_follow_speed
+	# 从这儿"飞"到手持点（这就是玩家要看到的"按固定速度移向目标位置"）
+	_held_local = _camera.global_transform.affine_inverse() * _held.global_position
 	return true
 
 ## 手持期间关掉球的投影（松手时还原）。
@@ -191,12 +207,23 @@ func release() -> void:
 	_held.reset_physics_interpolation()
 	_held.linear_velocity = velocity
 	_held = null
+	_held_local = Vector3.ZERO
 
 func is_holding() -> bool:
 	return _held != null
 
 func held_body() -> RigidBody3D:
 	return _held
+
+## 手持球此刻在相机坐标系里的位置（正常时收敛到 hold_offset）
+func held_local_offset() -> Vector3:
+	return _held_local
+
+## 手持球此刻离手持点多远（m）：局部空间里的偏差，也是它在画面里"没到位"多少
+func held_local_deviation() -> float:
+	if _held == null:
+		return 0.0
+	return _held_local.distance_to(hold_offset)
 
 ## 手持点在全局空间中的位置（视线中心下方）。
 ## 相机自己的物理插值被关掉了（见 _ready），所以它的节点变换就是渲染时用的变换
