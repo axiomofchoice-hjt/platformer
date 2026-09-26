@@ -6,6 +6,29 @@ const ChamberScene := preload("res://scenes/levels/chamber_01.tscn")
 
 const BALL_DISTANCE := 1.5
 
+## 探针：在 _process 里量球相对相机的偏差。process_priority 可以决定它跑在玩家
+## _process 之前（物理相刚结束的状态）还是之后（渲染器看到的状态）。
+## 给了 action 的探针会先执行该动作（用来模拟"输入事件在这一帧改了视角"）。
+class AlignmentProbe extends Node:
+	var ball: RigidBody3D
+	var player: CharacterBody3D
+	var action := Callable()
+	var acted := false
+	var last_dev := 0.0
+	var max_dev := 0.0
+
+	func _process(_delta: float) -> void:
+		if ball == null or not is_instance_valid(ball) or player == null:
+			return
+		if action.is_valid() and not acted:
+			acted = true
+			action.call()
+		var cam: Camera3D = player.get_node("Camera3D")
+		var offset: Vector3 = player.get("hold_offset")
+		var local: Vector3 = cam.global_transform.affine_inverse() * ball.global_position
+		last_dev = local.distance_to(offset)
+		max_dev = maxf(max_dev, last_dev)
+
 var _player: CharacterBody3D
 var _ball: RigidBody3D
 
@@ -37,8 +60,8 @@ func _make_block(pos: Vector3, size: Vector3) -> void:
 	block.position = pos
 
 
-func _setup() -> void:
-	_make_floor()
+func _setup(floor_size := Vector3(20, 1, 20)) -> void:
+	_make_floor(floor_size)
 	_player = PlayerScene.instantiate()
 	add_child_autofree(_player)
 	_player.global_position = Vector3(0, 0.05, 0)
@@ -196,6 +219,64 @@ func test_held_ball_lags_on_extreme_flick_instead_of_teleporting() -> void:
 	# 这正是"固定速度"的证据：若是瞬移（global_position = hold_point），滞后会恒等于 0
 	var lag := await _turning_lag(1800.0, 30)
 	assert_gt(lag, 0.25, "极快甩视角时球应拖在后面而不是瞬移（实测最大滞后 %.3f m）" % lag)
+
+
+func test_held_ball_follow_reacts_in_the_render_phase() -> void:
+	# 回归（用户最初的反馈：转视角时球瞬移/有残影）。鼠标转视角在输入事件里改，
+	# 落在渲染帧之内、物理帧之间；跟随若只在物理相执行，球就会整整落后一帧的转动量
+	# （0.8m × ω/60；300°/s 时约 7cm，在 0.84m 视距上约 9% 屏高）＝ 肉眼可见的重影。
+	# 这里把物理处理关掉：物理相不发生时，球仍必须在渲染相里开始跟上。
+	await _setup()
+	_aim_at(_player, _ball.global_position)
+	Input.action_press("grab")
+	assert_true(await _wait_until_in_hand(_player, _ball), "按住左键应把球收进手里")
+	(_player.get_node("Camera3D") as Camera3D).rotation.x = 0.0
+	assert_true(await _wait_until_in_hand(_player, _ball), "视角放平后球应跟上")
+
+	_player.set_physics_process(false)  # 之后只有渲染相会跑
+	_player.rotate_y(deg_to_rad(15.0))  # 模拟输入事件转动了视角
+	var before := _camera_local(_player, _ball.global_position).distance_to(_hold_offset(_player))
+	assert_gt(before, 0.1, "转 15° 后手持点应明显移动（实测 %.4f m），否则测不出东西" % before)
+
+	await wait_process_frames(1)
+	var after := _camera_local(_player, _ball.global_position).distance_to(_hold_offset(_player))
+	assert_lt(after, before - 0.00001,
+		"渲染相里球就该朝新视角移动（实测 %.4f → %.4f m）" % [before, after])
+
+
+func test_held_ball_stays_exactly_in_hand_while_walking() -> void:
+	# 回归（用户反馈：走动时球仍有残影）。球只在 _process 里跟，物理相里会落后一个物理帧，
+	# 但渲染发生在 _process 之后，所以"渲染时"必须精确为 0。两个探针分别取这两个时刻：
+	# 早(priority -1000) = 物理步进刚结束、玩家 _process 之前；晚(+1000) = 渲染器看到的状态。
+	# 曾经只在 60Hz 物理帧更新球，走动时渲染相就有 0.0937m 偏差 ≈ 8% 屏高的重影。
+	await _setup(Vector3(80, 1, 80))
+	_aim_at(_player, _ball.global_position)
+	Input.action_press("grab")
+	assert_true(await _wait_until_in_hand(_player, _ball), "按住左键应把球收进手里")
+	(_player.get_node("Camera3D") as Camera3D).rotation.x = 0.0
+	assert_true(await _wait_until_in_hand(_player, _ball), "视角放平后球应跟上")
+
+	var early := AlignmentProbe.new()
+	early.process_priority = -1000
+	early.ball = _ball
+	early.player = _player
+	add_child_autofree(early)
+	var late := AlignmentProbe.new()
+	late.process_priority = 1000
+	late.ball = _ball
+	late.player = _player
+	add_child_autofree(late)
+
+	Input.action_press("move_forward")
+	await wait_process_frames(40)
+	Input.action_release("move_forward")
+
+	var walk_speed: float = _player.get("move_speed")
+	assert_lt(late.max_dev, 0.01,
+		"渲染时球必须正好在手持点（实测最大偏差 %.4f m）" % late.max_dev)
+	# 物理相落后量有上限：一个物理帧的玩家位移（这是设计取舍，渲染前一定会被修正）
+	assert_lt(early.max_dev, walk_speed / 60.0 * 1.5,
+		"物理相落后不应超过一个物理帧的位移（实测最大 %.4f m）" % early.max_dev)
 
 
 func test_try_grab_succeeds_when_aiming_at_ball() -> void:
