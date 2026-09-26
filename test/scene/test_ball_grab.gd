@@ -82,6 +82,10 @@ func _player_radius(player: CharacterBody3D) -> float:
 	return (shape_node.shape as CapsuleShape3D).radius
 
 
+func _ball_mesh(ball: RigidBody3D) -> MeshInstance3D:
+	return ball.get_node("MeshInstance3D")
+
+
 ## 让相机（以及挂在它下面的抓取射线）指向目标
 func _aim_at(player: CharacterBody3D, target: Vector3) -> void:
 	var cam: Camera3D = player.get_node("Camera3D")
@@ -219,6 +223,40 @@ func test_held_ball_lags_on_extreme_flick_instead_of_teleporting() -> void:
 	# 这正是"固定速度"的证据：若是瞬移（global_position = hold_point），滞后会恒等于 0
 	var lag := await _turning_lag(1800.0, 30)
 	assert_gt(lag, 0.25, "极快甩视角时球应拖在后面而不是瞬移（实测最大滞后 %.3f m）" % lag)
+
+
+func test_held_ball_casts_no_shadow_while_held() -> void:
+	# 回归（用户实测反馈）：走动时"球周围/下方有块深色影子跟着，像阴影残留"。
+	# 球离眼睛仅约 0.5m，它的投影会以同样的速度扫过地面，而球自己挡住大半、只露边缘。
+	# 手持期间必须关掉球的投影，松手后还原（落回世界里的球影子有用）。
+	await _setup()
+	assert_gt(_ball_mesh(_ball).cast_shadow, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,
+		"球默认应投影，否则这个用例测不出东西")
+
+	_aim_at(_player, _ball.global_position)
+	assert_true(_player.try_grab())
+	assert_eq(_ball_mesh(_ball).cast_shadow, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,
+		"手持期间球不应投影")
+
+	_player.release()
+	assert_gt(_ball_mesh(_ball).cast_shadow, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,
+		"松手后应恢复球的投影")
+
+
+func test_held_ball_shadow_setting_does_not_leak_to_other_objects() -> void:
+	# 关投影只应作用于手上那个物体，不能顺手把场景里别的东西也关了
+	var block := StaticBody3D.new()
+	var mesh := MeshInstance3D.new()
+	mesh.mesh = BoxMesh.new()
+	block.add_child(mesh)
+	add_child_autofree(block)
+	var original: int = mesh.cast_shadow
+
+	await _setup()
+	_aim_at(_player, _ball.global_position)
+	assert_true(_player.try_grab())
+	_player.release()
+	assert_eq(mesh.cast_shadow, original, "场景里其它物体不该被改动")
 
 
 func test_held_ball_follow_reacts_in_the_render_phase() -> void:

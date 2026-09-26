@@ -20,6 +20,8 @@ extends CharacterBody3D
 @onready var _grab_ray: RayCast3D = $Camera3D/GrabRay
 
 var _held: RigidBody3D = null
+## 手持期间被临时关掉的投影（GeometryInstance3D -> 原 cast_shadow），松手时还原
+var _held_shadow_backup := {}
 
 func _ready() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -123,13 +125,33 @@ func try_grab() -> bool:
 	# 手持点随视线转动时会转到玩家身下/身后（视线垂直向下时约在下方 0.8m、身后 0.25m），
 	# 若不豁免这一对碰撞，玩家自己的 move_and_slide 会把穿插的球当成障碍物，把玩家顶开
 	_held.add_collision_exception_with(self)
+	_set_held_shadows(false)
 	# 注意这里不再把球瞬移到手持点：由 _follow_held 以 hold_follow_speed 把它收进手里
 	return true
+
+## 手持期间关掉球的投影（松手时还原）。
+## 球离眼睛只有约 0.5m，它投在地面/墙上的影子会以同样的速度跟着扫过去，而球本身又挡住了
+## 影子的大半、只露出边缘——在视野里就是"球周围/下方有一块深色残影跟着"（用户实测反馈）。
+## 第一人称手里的东西本来也不该给场景投这么大一块影子。
+func _set_held_shadows(restore: bool) -> void:
+	if restore:
+		for geometry in _held_shadow_backup:
+			if is_instance_valid(geometry):
+				geometry.cast_shadow = _held_shadow_backup[geometry]
+		_held_shadow_backup.clear()
+		return
+	if _held == null:
+		return
+	for child in _held.find_children("*", "GeometryInstance3D", true, false):
+		var geometry := child as GeometryInstance3D
+		_held_shadow_backup[geometry] = geometry.cast_shadow
+		geometry.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 ## 放下手持物体，并让它继承玩家当前速度（走路时撒手会顺势抛出）
 func release() -> void:
 	if _held == null:
 		return
+	_set_held_shadows(true)
 	_held.remove_collision_exception_with(self)
 	_held.freeze = false
 	_held.physics_interpolation_mode = Node3D.PHYSICS_INTERPOLATION_MODE_INHERIT
