@@ -75,6 +75,44 @@ func _hold_offset(player: CharacterBody3D) -> Vector3:
 	return player.get("hold_offset")
 
 
+## 球是"以固定速度跟向手持点"的，不再瞬移，所以不能只等固定帧数——等到位为止
+func _wait_until_in_hand(player: CharacterBody3D, ball: RigidBody3D, max_frames := 240) -> bool:
+	for i in max_frames:
+		if player.is_holding() and _camera_local(player, ball.global_position).distance_to(
+				_hold_offset(player)) < 0.005:
+			return true
+		await wait_physics_frames(1)
+	return false
+
+
+## 以固定 dt 显式驱动"转视角 + 跟随"（关掉真实 _process），返回最大滞后（m），结果可复现。
+## 这样可以精确模拟某个帧率下的表现，不受无头环境实际帧时间影响。
+func _turning_lag(omega_deg: float, frames: int) -> float:
+	await _setup()
+	_aim_at(_player, _ball.global_position)
+	Input.action_press("grab")
+	if not await _wait_until_in_hand(_player, _ball):
+		assert_true(false, "球没进手里，无法测跟随")
+		return -1.0
+	# 视角放平：手持点水平分量 0.8m，转视角的切向速度需求 = 0.8 × ω
+	(_player.get_node("Camera3D") as Camera3D).rotation.x = 0.0
+	if not await _wait_until_in_hand(_player, _ball):
+		assert_true(false, "视角放平后球没跟上")
+		return -1.0
+
+	_player.set_process(false)  # 只由下面显式驱动
+	var omega := deg_to_rad(omega_deg)
+	var dt := 1.0 / 60.0
+	var max_lag := 0.0
+	for i in frames:
+		await wait_physics_frames(1)
+		_player.rotate_y(omega * dt)
+		_player._follow_held(dt)
+		max_lag = maxf(max_lag, _ball.global_position.distance_to(_player.hold_point()))
+	print("      转视角 %.0f °/s（%d 帧 @60Hz）→ 最大滞后 %.4f m" % [omega_deg, frames, max_lag])
+	return max_lag
+
+
 func test_ball_is_in_grabbable_group() -> void:
 	await _setup()
 	assert_true(_ball.is_in_group(Ball.GROUP))
@@ -99,6 +137,65 @@ func test_ball_rests_on_floor_at_radius_height() -> void:
 	await _setup()
 	var radius := _ball_radius(_ball)
 	assert_almost_eq(_ball.global_position.y, radius, 0.03, "球应贴地停在半径高度")
+
+
+func test_hold_follow_is_a_fixed_speed_step() -> void:
+	# 跟随必须是"固定速度"：一步位移 = hold_follow_speed × delta，既不瞬移也不超调
+	await _setup()
+	_aim_at(_player, _ball.global_position)
+	assert_true(_player.try_grab())
+	var speed: float = _player.get("hold_follow_speed")
+	var target: Vector3 = _player.hold_point()
+
+	_ball.global_position = target + Vector3(5.0, 0.0, 0.0)  # 放到 5m 外，一步到不了
+	_player._follow_held(0.1)
+	assert_almost_eq(_ball.global_position.distance_to(target), 5.0 - speed * 0.1, 0.001,
+		"一步应恰好走 speed×delta")
+
+	# 剩余距离不足一步时应精确停在手持点上
+	_ball.global_position = target + Vector3(speed * 0.05, 0.0, 0.0)
+	_player._follow_held(0.1)
+	assert_almost_eq(_ball.global_position.distance_to(target), 0.0, 0.001, "不该越过手持点")
+
+
+func test_turning_view_does_not_teleport_held_ball() -> void:
+	# 用户反馈：拿起球转视角时球会瞬移（视角里有残影）。修复前 _update_hold 里是
+	# global_position = hold_point()，一帧内走完整段弧长；现在每帧位移被 hold_follow_speed 限制
+	await _setup()
+	_aim_at(_player, _ball.global_position)
+	Input.action_press("grab")
+	assert_true(await _wait_until_in_hand(_player, _ball), "按住左键应把球收进手里")
+
+	# 先把视角放平：俯角下手持点离玩家中轴只有 0.44m，转 180° 位移不够明显；
+	# 放平后手持点在身前 0.8m，转身 180° 会把球甩到身后 1.6m 处
+	var cam: Camera3D = _player.get_node("Camera3D")
+	cam.rotation.x = 0.0
+	assert_true(await _wait_until_in_hand(_player, _ball), "视角放平后球应跟上")
+
+	_player.rotate_y(PI)  # 原地转身 180°
+	var new_target: Vector3 = _player.hold_point()
+	var before := _ball.global_position.distance_to(new_target)
+	assert_gt(before, 1.0, "转身后手持点应明显远离球，否则这个用例测不出东西")
+
+	await wait_physics_frames(1)  # ≈2 个物理帧，限速下最多走约 0.5m
+	var after := _ball.global_position.distance_to(new_target)
+	assert_lt(after, before - 0.05, "球应朝手持点移动")
+	assert_gt(after, before * 0.25, "一帧内不该走完大半段（那就是瞬移）")
+	assert_true(await _wait_until_in_hand(_player, _ball), "球最终仍要跟到手持点")
+
+
+func test_held_ball_keeps_up_with_normal_view_turns() -> void:
+	# 360°/s（快速甩一下鼠标的量级）：手持点切向速度需求 = 0.8m × 6.28 rad/s ≈ 5.0 m/s，
+	# 远低于 hold_follow_speed=14，球应该跟得住，只在起始一帧落后一点
+	var lag := await _turning_lag(360.0, 60)
+	assert_lt(lag, 0.15, "正常速度转视角时球应紧跟手持点（实测最大滞后 %.3f m）" % lag)
+
+
+func test_held_ball_lags_on_extreme_flick_instead_of_teleporting() -> void:
+	# 1800°/s：切向速度需求 0.8 × 31.4 ≈ 25 m/s，超过 hold_follow_speed，球必然拖在后面。
+	# 这正是"固定速度"的证据：若是瞬移（global_position = hold_point），滞后会恒等于 0
+	var lag := await _turning_lag(1800.0, 30)
+	assert_gt(lag, 0.25, "极快甩视角时球应拖在后面而不是瞬移（实测最大滞后 %.3f m）" % lag)
 
 
 func test_try_grab_succeeds_when_aiming_at_ball() -> void:
@@ -129,8 +226,7 @@ func test_held_ball_sits_below_view_center() -> void:
 	await _setup()
 	_aim_at(_player, _ball.global_position)
 	Input.action_press("grab")
-	await wait_physics_frames(3)
-	assert_true(_player.is_holding(), "按住左键应抓起球")
+	assert_true(await _wait_until_in_hand(_player, _ball), "按住左键应把球收进手里")
 
 	var offset := _hold_offset(_player)
 	assert_almost_eq(offset.x, 0.0, 0.001, "手持点应在视线水平中央")
@@ -146,11 +242,11 @@ func test_held_ball_follows_view_direction() -> void:
 	await _setup()
 	_aim_at(_player, _ball.global_position)
 	Input.action_press("grab")
-	await wait_physics_frames(3)
+	assert_true(await _wait_until_in_hand(_player, _ball), "按住左键应把球收进手里")
 	var pos_before := _ball.global_position
 
 	_player.rotate_y(PI / 2.0)  # 原地转身 90°
-	await wait_physics_frames(3)
+	assert_true(await _wait_until_in_hand(_player, _ball), "转身后球应跟上新的手持点")
 
 	var offset := _hold_offset(_player)
 	var local := _camera_local(_player, _ball.global_position)
@@ -162,7 +258,7 @@ func test_held_ball_does_not_fall_while_held() -> void:
 	await _setup()
 	_aim_at(_player, _ball.global_position)
 	Input.action_press("grab")
-	await wait_physics_frames(3)
+	assert_true(await _wait_until_in_hand(_player, _ball), "按住左键应把球收进手里")
 	var y_after_grab := _ball.global_position.y
 	await wait_physics_frames(60)
 	assert_almost_eq(_ball.global_position.y, y_after_grab, 0.02, "手持期间不应下坠")
@@ -172,7 +268,7 @@ func test_release_drops_ball_and_resumes_physics() -> void:
 	await _setup()
 	_aim_at(_player, _ball.global_position)
 	Input.action_press("grab")
-	await wait_physics_frames(5)
+	assert_true(await _wait_until_in_hand(_player, _ball), "按住左键应把球收进手里")
 	var held_y := _ball.global_position.y
 
 	Input.action_release("grab")
