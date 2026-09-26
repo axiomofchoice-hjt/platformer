@@ -168,3 +168,27 @@ func test_grab_ball_in_level() -> void:
 	await wait_physics_frames(4)
 	assert_true(player.is_holding(), "在关卡里应能抓起球")
 	assert_true(ball.freeze)
+
+
+func test_looking_down_while_holding_does_not_push_player_back() -> void:
+	# 回归：低头时手持点绕相机会转到玩家身下/身后（视线垂直向下时约在下方 0.8m、
+	# 身后 0.25m），正好落进玩家胶囊体。此时冻结的球若仍与玩家碰撞，
+	# move_and_slide 会检测到穿插并把玩家顶开——实测被顶退 25m 并从地板挤下去 4.2m。
+	# 穿插深度随俯角变化，所以扫一遍俯角，别只测一个角度。
+	await _setup()
+	_aim_at(_player, _ball.global_position)
+	Input.action_press("grab")
+	await wait_physics_frames(3)
+	assert_true(_player.is_holding())
+
+	var cam: Camera3D = _player.get_node("Camera3D")
+	for pitch in [0.0, -0.5, -1.0, -1.4, -PI / 2.0]:
+		cam.rotation.x = pitch
+		var pos_before := _player.global_position
+		await wait_physics_frames(25)
+		var drift := _player.global_position - pos_before
+		assert_lt(Vector2(drift.x, drift.z).length(), 0.05,
+			"俯角 %.2f rad 时不应把玩家顶退（实测位移 %s）" % [pitch, str(drift)])
+		assert_lt(absf(drift.y), 0.05, "俯角 %.2f rad 时不应把玩家顶起/顶落" % pitch)
+	assert_true(_player.is_on_floor(), "玩家应仍站在地面上")
+	assert_true(_player.is_holding(), "全程应一直握着球")

@@ -66,6 +66,9 @@ func try_grab() -> bool:
 		return false
 	_held = collider as RigidBody3D
 	_held.freeze = true
+	# 手持点随视线转动时会转到玩家身下/身后（视线垂直向下时约在下方 0.8m、身后 0.25m），
+	# 若不豁免这一对碰撞，玩家自己的 move_and_slide 会把穿插的球当成障碍物，把玩家顶开
+	_held.add_collision_exception_with(self)
 	_held.global_position = hold_point()
 	return true
 
@@ -73,6 +76,7 @@ func try_grab() -> bool:
 func release() -> void:
 	if _held == null:
 		return
+	_held.remove_collision_exception_with(self)
 	_held.freeze = false
 	_held.linear_velocity = velocity
 	_held = null
