@@ -33,6 +33,8 @@ extends CharacterBody3D
 @onready var _grab_ray: RayCast3D = $Camera3D/GrabRay
 
 var _held: RigidBody3D = null
+## 当前被"可抓取"提示点亮的球（null = 没点亮任何球）
+var _highlighted: Ball = null
 ## 手持球在**相机坐标系**里的位置。目标存在局部空间，是"球不在画面里乱跑"的关键：
 ## 转视角/走动都不改变这个局部偏移，所以球在画面里的位置纹丝不动（残影就是它滑出来的）；
 ## 只有刚抓起那一瞬间（局部偏移还停在球原来所在的方向和距离上）才需要"按固定速度赶路"。
@@ -82,6 +84,7 @@ func _physics_process(delta: float) -> void:
 	_apply_bounce(impact_velocity)
 	_push_rigid_bodies(impact_velocity)
 	_handle_grab_click()
+	_update_grab_highlight()
 	# 手动插值的两个快照：这一物理帧结束时的位置成为"当前"，上一帧的成为"上一步"
 	_prev_physics_position = _curr_physics_position
 	_curr_physics_position = global_position
@@ -183,6 +186,26 @@ func try_grab() -> bool:
 	# 从这儿"飞"到手持点（这就是玩家要看到的"按固定速度移向目标位置"）
 	_held_local = _camera.global_transform.affine_inverse() * _held.global_position
 	return true
+
+## "可抓取"提示：准星指着可抓取的球、且它在抓取距离内（射线只走 grab_range）时，把那颗球提亮成
+## 同色系的浅色。被墙/玻璃挡住的球不会亮——射线先打到墙，压根没碰到球。
+## 手持期间一律不亮：手里的球不是抓取目标（它就在准星前面，射线本来也会打到它），
+## 而且它已经在玩家手上了，再提示"可以抓"就是错的。
+## 每物理帧跑一次，且紧跟在 _handle_grab_click() 之后：抓起/放下的当帧提示状态就跟着变。
+func _update_grab_highlight() -> void:
+	var target: Ball = null
+	if _held == null:
+		_grab_ray.force_raycast_update()
+		var collider := _grab_ray.get_collider() as Ball
+		if collider != null and collider.is_in_group(Ball.GROUP):
+			target = collider
+	if target == _highlighted:
+		return
+	if is_instance_valid(_highlighted):
+		_highlighted.set_highlighted(false)
+	_highlighted = target
+	if _highlighted != null:
+		_highlighted.set_highlighted(true)
 
 ## 手持期间关掉球的投影（松手时还原）。
 ## 球离眼睛只有约 0.5m，它投在地面/墙上的影子会以同样的速度跟着扫过去，而球本身又挡住了

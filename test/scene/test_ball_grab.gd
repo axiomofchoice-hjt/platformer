@@ -314,6 +314,66 @@ func test_try_grab_fails_when_aiming_at_nothing() -> void:
 	assert_false(_player.try_grab())
 
 
+# --- "可抓取"提亮提示（v0.2.22）------------------------------------------------
+
+## 球体材质当前的漫反射色（提亮改的就是它）
+func _ball_albedo() -> Color:
+	var mesh := _ball.get_node("MeshInstance3D") as MeshInstance3D
+	return (mesh.get_surface_override_material(0) as StandardMaterial3D).albedo_color
+
+
+func test_aiming_at_a_grabbable_ball_highlights_it() -> void:
+	await _setup()
+	assert_false(_ball.is_highlighted(), "一开始准星没对着球，不该亮")
+	_aim_at(_player, _ball.global_position)
+	await wait_physics_frames(2)
+	assert_true(_ball.is_highlighted(), "准星指着球、距离也在 grab_range 内，应给'可抓取'提示")
+	assert_true(_ball_albedo().is_equal_approx(_ball.base_color().lightened(Ball.HIGHLIGHT_LIGHTEN)),
+		"提示色应是原色的浅色（实测 %s vs 原色 %s）" % [_ball_albedo(), _ball.base_color()])
+
+
+func test_looking_away_clears_the_highlight() -> void:
+	await _setup()
+	_aim_at(_player, _ball.global_position)
+	await wait_physics_frames(2)
+	assert_true(_ball.is_highlighted(), "先确认提示开着")
+
+	_player.set_view_pitch(0.6)  # 抬头看天花板
+	await wait_physics_frames(2)
+	assert_false(_ball.is_highlighted(), "准星移开后提示应立刻消失")
+	assert_true(_ball_albedo().is_equal_approx(_ball.base_color()), "颜色应还原成原色")
+
+
+func test_out_of_range_ball_is_not_highlighted() -> void:
+	await _setup()
+	_ball.global_position = Vector3(0, _ball_radius(_ball) + 0.02, -6.0)  # 超过 grab_range=2.5
+	await wait_physics_frames(3)
+	_aim_at(_player, _ball.global_position)
+	await wait_physics_frames(2)
+	assert_false(_ball.is_highlighted(), "超出抓取距离的球不可抓，不该给提示")
+
+
+func test_ball_behind_a_wall_is_not_highlighted() -> void:
+	# 射线先打到墙就停住了，压根碰不到球——"看得见但够不着/被挡住"都不算可抓取
+	await _setup()
+	_make_block(Vector3(0, 1.0, -1.0), Vector3(2, 2, 0.5))
+	_ball.global_position = Vector3(0, _ball_radius(_ball) + 0.02, -2.0)
+	await wait_physics_frames(5)
+	_aim_at(_player, _ball.global_position)
+	await wait_physics_frames(2)
+	assert_false(_ball.is_highlighted(), "被墙挡住的球不可抓，不该给提示")
+
+
+func test_held_ball_is_not_highlighted() -> void:
+	# 球已经在手里就不再是"可抓取目标"，不该继续亮着（射线本来就打在它身上）
+	await _setup()
+	await _grab_ball()
+	await wait_physics_frames(3)
+	assert_true(_player.is_holding(), "先确认拿着球")
+	assert_false(_ball.is_highlighted(), "手持期间不该给'可抓取'提示")
+	assert_true(_ball_albedo().is_equal_approx(_ball.base_color()), "手持期间应是原色")
+
+
 ## 长按不再是交互方式：按一下拿起一次，一直按着不会反复切换，松开也不会自动放下（要再点一次）
 func test_release_button_does_not_drop_the_ball() -> void:
 	await _setup()

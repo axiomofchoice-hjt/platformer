@@ -9,10 +9,10 @@ extends GutTest
 const BallScene := preload("res://scenes/ball.tscn")
 
 
-func _make_ball() -> Ball:
+func _make_ball(pos := Vector3(0, 0.5, 0)) -> Ball:
 	var ball := BallScene.instantiate() as Ball
 	add_child_autofree(ball)
-	ball.global_position = Vector3(0, 0.5, 0)
+	ball.global_position = pos
 	return ball
 
 
@@ -37,3 +37,37 @@ func test_ball_is_in_the_grabbable_group_and_never_sleeps() -> void:
 	assert_true(ball.is_in_group(Ball.GROUP), "玩家靠这个组找可抓取物体")
 	# 睡眠刚体不积分重力、写 velocity 也唤不醒，是"放下后球悬在半空"的成因之一（GDD v0.2.18）
 	assert_false(ball.can_sleep, "球不该睡眠")
+
+
+# --- "可抓取"提亮提示 ---------------------------------------------------------
+
+func test_highlight_lightens_to_a_lighter_shade_of_the_same_color() -> void:
+	var ball := _make_ball()
+	var material := _surface_material(ball)
+	var base := ball.base_color()
+
+	ball.set_highlighted(true)
+	assert_true(ball.is_highlighted())
+	var expect := base.lightened(Ball.HIGHLIGHT_LIGHTEN)
+	assert_true(material.albedo_color.is_equal_approx(expect),
+		"提亮色应是原色的浅色 %s（实测 %s）" % [expect, material.albedo_color])
+	assert_gt(material.albedo_color.get_luminance(), base.get_luminance(), "提亮后必须更浅")
+	assert_true(material.emission.is_equal_approx(material.albedo_color),
+		"自发光颜色必须跟着本体走（场景里的不变量），否则提亮后自发光会留在原来的深色上")
+
+	ball.set_highlighted(false)
+	assert_false(ball.is_highlighted())
+	assert_true(material.albedo_color.is_equal_approx(base), "关掉提示要还原成原色")
+
+
+func test_highlight_is_idempotent_and_does_not_leak_to_another_ball() -> void:
+	var first := _make_ball(Vector3(0, 0.5, 0))
+	var second := _make_ball(Vector3(2, 0.5, 0))
+	var second_material := _surface_material(second)
+
+	first.set_highlighted(true)
+	first.set_highlighted(true)  # 每物理帧都会调一次，重复调用不该改变结果
+	assert_true(first.is_highlighted())
+	assert_false(second.is_highlighted(), "提亮只该作用在准星指着的那一颗球上")
+	assert_true(second_material.albedo_color.is_equal_approx(second.base_color()),
+		"另一颗球的颜色不该被改动（材质必须是每颗球独立的副本）")
