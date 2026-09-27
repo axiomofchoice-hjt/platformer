@@ -32,7 +32,7 @@ func test_yaw_rotates_movement_direction() -> void:
 	var player := _spawn_player()
 	player.rotate_y(-PI / 2.0)
 	Input.action_press("move_forward")
-	var dir: Vector2 = player.get_movement_input()
+	var dir: Vector2 = player.movement_direction()
 	assert_gt(dir.x, 0.9)
 	assert_almost_eq(dir.y, 0.0, 0.001)
 	await wait_physics_frames(10)

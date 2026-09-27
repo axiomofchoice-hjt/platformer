@@ -9,19 +9,16 @@ extends CharacterBody3D
 ## 沿视线抓取物体的最大距离
 @export var grab_range := 2.5
 ## 手持物体在相机坐标系中的位置：视角**右下角**（x 向右、y 向上、-z 向前）。
-## v0.2.4 的原值是 (0.38, -0.30, -0.8)，v0.2.5 曾改到视线正下方，v0.2.17 改回右下角，
-## v0.2.19 按用户"再往右下一点"外推到 (0.50, -0.30, -0.8)，v0.2.20 按"更下"再压到 y = -0.38。
+## 历次取值：v0.2.17 (0.38,-0.28,-0.8) → v0.2.19 (0.50,-0.30,-0.8) → v0.2.20 (0.50,-0.38,-0.8)，
+## 后两次是用户"再往右下一点 / 更下"的要求。
 ##
-## 精确轮廓（过原点的切平面与球面相切，见测试里的 _silhouette_bounds）实测：
-## 屏幕中心 (72.9%, 81.0%)，横向覆盖 58.7%~94.2% 屏宽，纵向覆盖 56.4%~115.6% 屏高。
-## 注意最后那个数：**球的下沿远在屏幕底边之外**（切掉约 15.6% 屏高，屏幕上只看得到球的上面约 3/4）。
-## 这不是调参失误，是几何必然：半径 0.3m 的球放在眼前 0.8m 处，角半径 asin(0.3/1.01)=17.2°，
-## 而垂直半视野只有 37.5°，球心最多下探到视轴下方约 20°；想"完整不被切"得把球心抬到屏幕 72% 高
-## （v0.2.19 变更记录里算过这笔账），那就不叫右下角了——所以往下的代价就是"切得更多"。
-## 旋钮刻度：y 每减 0.02，球心在屏幕上往下约 1.6% 屏高，同时也多切掉约 1.6% 屏高（0.02 是最小档）。
-## v0.2.17 记录里写的"还有 1.6% 屏高余量"是错的：那种算法把"球心夹角 + 角半径"当轮廓（方向圆锥的极值），
-## 比真实渲染的轮廓低 1~2 个百分点屏高。用例 test_held_ball_sits_in_the_bottom_right_corner_of_the_view
-## 用精确轮廓钉住这些数字。
+## 精确轮廓（过原点的切平面与球面相切，见 test_ball_grab.gd 的 _silhouette_bounds）实测：
+## 球心在屏幕 (72.9%, 81.0%)，横向覆盖 58.7%~94.2% 屏宽、纵向 56.4%~115.6% 屏高——下沿在屏幕
+## 底边之外约 15.6% 屏高（屏幕上只看得到球的上面约 3/4）。这是几何必然而非调参失误：半径 0.3m
+## 的球离眼睛 0.8m，角半径 17.2°，而垂直半视野只有 37.5°，球心最多下探到视轴下方约 20°；
+## 想"完整不被切"得把球心抬到屏幕 72% 高，那就不叫右下角了。
+## 旋钮刻度：y 每减 0.02，球心往下约 1.6% 屏高，同时也多切掉约 1.6% 屏高。
+## 用例 test_held_ball_sits_in_the_bottom_right_corner_of_the_view 钉住这些数字。
 @export var hold_offset := Vector3(0.50, -0.38, -0.8)
 ## 手持物体朝目标点移动的速度上限（m/s）。这是**球相对画面**的速度（目标在相机坐标系里），
 ## 也就是玩家真正看得见的速度；离目标远时（刚抓起）就是"以这个固定速度移过去"
@@ -40,8 +37,8 @@ var _held: RigidBody3D = null
 ## 转视角/走动都不改变这个局部偏移，所以球在画面里的位置纹丝不动（残影就是它滑出来的）；
 ## 只有刚抓起那一瞬间（局部偏移还停在球原来所在的方向和距离上）才需要"按固定速度赶路"。
 var _held_local := Vector3.ZERO
-## 手持期间被临时关掉的投影（GeometryInstance3D -> 原 cast_shadow），松手时还原
-var _held_shadow_backup := {}
+## 手持期间被临时关掉的投影（GeometryInstance3D.cast_shadow），松手时还原
+var _held_shadow_backup: Dictionary[GeometryInstance3D, int] = {}
 ## 视线俯角（相机绕 X 的角度），由鼠标即时输入
 var _pitch := 0.0
 ## 相机在玩家局部空间里的偏移（= 场景里的眼高 1.62m），_ready 时从场景读一次
@@ -72,7 +69,7 @@ func _physics_process(delta: float) -> void:
 	# 会漏掉一次重力，每次弹跳白赚 g*dt，把 95% 的损失补回来，收敛成永不停止的恒定弹跳。
 	velocity.y -= gravity * delta
 
-	var dir := get_movement_input()
+	var dir := movement_direction()
 	velocity.x = dir.x * move_speed
 	velocity.z = dir.y * move_speed
 
@@ -84,7 +81,7 @@ func _physics_process(delta: float) -> void:
 	move_and_slide()
 	_apply_bounce(impact_velocity)
 	_push_rigid_bodies(impact_velocity)
-	_update_hold()
+	_handle_grab_click()
 	# 手动插值的两个快照：这一物理帧结束时的位置成为"当前"，上一帧的成为"上一步"
 	_prev_physics_position = _curr_physics_position
 	_curr_physics_position = global_position
@@ -115,7 +112,7 @@ func _follow_held(delta: float) -> void:
 	if _held == null:
 		return
 	var to_target := hold_offset - _held_local
-	if to_target.length_squared() > 0.000001:
+	if not to_target.is_zero_approx():
 		var step := to_target * (1.0 - exp(-delta / maxf(hold_follow_lag, 0.001)))
 		var max_step := hold_follow_speed * delta
 		if step.length() > max_step:
@@ -143,9 +140,8 @@ func _push_rigid_bodies(pre_velocity: Vector3) -> void:
 			continue
 		already_pushed.append(body)
 		# 只在水平方向推，避免把物体压进地面或被行走时的法线抬起来
-		var push_dir := -collision.get_normal()
-		push_dir.y = 0.0
-		if push_dir.length_squared() < 0.0001:
+		var push_dir := Vector3(-collision.get_normal().x, 0.0, -collision.get_normal().z)
+		if push_dir.is_zero_approx():
 			continue
 		push_dir = push_dir.normalized()
 		var want := push_dir.dot(Vector3(pre_velocity.x, 0.0, pre_velocity.z))
@@ -161,7 +157,7 @@ func _push_rigid_bodies(pre_velocity: Vector3) -> void:
 
 ## 单击左键：拿起视线前方可抓取的刚体；再单击一次放下（不需要长按）。
 ## 这里只管"抓/放"的判定（射线查询放物理帧更合适），球跟向手持点是 _process 里逐帧做的
-func _update_hold() -> void:
+func _handle_grab_click() -> void:
 	if not Input.is_action_just_pressed("grab"):
 		return
 	if _held == null:
@@ -174,12 +170,10 @@ func try_grab() -> bool:
 	if _held != null:
 		return false
 	_grab_ray.force_raycast_update()
-	if not _grab_ray.is_colliding():
+	var collider := _grab_ray.get_collider() as RigidBody3D
+	if collider == null or not collider.is_in_group(Ball.GROUP):
 		return false
-	var collider := _grab_ray.get_collider()
-	if not (collider is Node) or not (collider as Node).is_in_group(Ball.GROUP):
-		return false
-	_held = collider as RigidBody3D
+	_held = collider
 	_held.freeze = true
 	# 手持期间位置由 _follow_held 每渲染帧直接设定：若让引擎的物理插值也参与，球会被渲染在
 	# "上一个物理帧"的位置上，快速转视角时会拖出一道残影
@@ -187,7 +181,7 @@ func try_grab() -> bool:
 	# 手持点随视线转动时会转到玩家身下/身后（视线垂直向下时约在下方 0.8m、身后 0.25m），
 	# 若不豁免这一对碰撞，玩家自己的 move_and_slide 会把穿插的球当成障碍物，把玩家顶开
 	_held.add_collision_exception_with(self)
-	_set_held_shadows(false)
+	_hide_held_shadows()
 	# 记住球此刻在相机坐标系里的位置：球不瞬移，由 _follow_held 以 hold_follow_speed
 	# 从这儿"飞"到手持点（这就是玩家要看到的"按固定速度移向目标位置"）
 	_held_local = _camera.global_transform.affine_inverse() * _held.global_position
@@ -197,13 +191,7 @@ func try_grab() -> bool:
 ## 球离眼睛只有约 0.5m，它投在地面/墙上的影子会以同样的速度跟着扫过去，而球本身又挡住了
 ## 影子的大半、只露出边缘——在视野里就是"球周围/下方有一块深色残影跟着"（用户实测反馈）。
 ## 第一人称手里的东西本来也不该给场景投这么大一块影子。
-func _set_held_shadows(restore: bool) -> void:
-	if restore:
-		for geometry in _held_shadow_backup:
-			if is_instance_valid(geometry):
-				geometry.cast_shadow = _held_shadow_backup[geometry]
-		_held_shadow_backup.clear()
-		return
+func _hide_held_shadows() -> void:
 	if _held == null:
 		return
 	for child in _held.find_children("*", "GeometryInstance3D", true, false):
@@ -211,11 +199,17 @@ func _set_held_shadows(restore: bool) -> void:
 		_held_shadow_backup[geometry] = geometry.cast_shadow
 		geometry.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
+func _restore_held_shadows() -> void:
+	for geometry in _held_shadow_backup:
+		if is_instance_valid(geometry):
+			geometry.cast_shadow = _held_shadow_backup[geometry]
+	_held_shadow_backup.clear()
+
 ## 放下手持物体，并让它继承玩家当前速度（走路时撒手会顺势抛出）
 func release() -> void:
 	if _held == null:
 		return
-	_set_held_shadows(true)
+	_restore_held_shadows()
 	_held.remove_collision_exception_with(self)
 	# 先把球从玩家胶囊体里挪出来，再解除冻结（否则会把它困在胶囊体里，见 _clear_of_player）
 	_held.global_position = _clear_of_player(_held.global_position, _held_radius())
@@ -239,44 +233,30 @@ func _held_radius() -> float:
 			return (shape as SphereShape3D).radius
 	return 0.3
 
-## 玩家胶囊体在世界空间里的轴线两端点 + 半径
-func _player_capsule() -> Array:
-	var shape_node := $CollisionShape3D as CollisionShape3D
-	var capsule := shape_node.shape as CapsuleShape3D
-	var center := shape_node.global_position
-	var half := maxf(capsule.height * 0.5 - capsule.radius, 0.0)
-	return [center + Vector3(0.0, -half, 0.0), center + Vector3(0.0, half, 0.0), capsule.radius]
-
 ## 把一个球从玩家胶囊体里挪出来（只沿水平方向推，竖直方向推会把它顶进地板/天花板）。
 ## 为什么必须做：手持点是相机坐标系里的右下 0.8m，低头时会转到玩家胶囊体内部；手持期间这一对
 ## 碰撞被豁免了，一放下豁免就取消，物理引擎只能靠穿透恢复把球挤出去——实测偶尔会把它整个困在
 ## 胶囊体里：球停在半空一动不动（用户报告的"放下时球悬空"，30 次重复能复现 2 次）。
 func _clear_of_player(sphere_pos: Vector3, sphere_radius: float) -> Vector3:
-	var capsule := _player_capsule()
-	var closest: Vector3 = Geometry3D.get_closest_point_to_segment(
-		sphere_pos, capsule[0] as Vector3, capsule[1] as Vector3)
-	var need: float = (capsule[2] as float) + sphere_radius + 0.02
-	var away := sphere_pos - closest
-	if away.length() >= need:
+	var shape_node := $CollisionShape3D as CollisionShape3D
+	var capsule := shape_node.shape as CapsuleShape3D
+	var center := shape_node.global_position
+	var half := maxf(capsule.height * 0.5 - capsule.radius, 0.0)
+	var closest := Geometry3D.get_closest_point_to_segment(
+		sphere_pos, center + Vector3(0.0, -half, 0.0), center + Vector3(0.0, half, 0.0))
+	var need := capsule.radius + sphere_radius + 0.02
+	if sphere_pos.distance_to(closest) >= need:
 		return sphere_pos
-	var dir := Vector3.ZERO
-	if away.length() > 0.001:
-		dir = Vector3(away.x, 0.0, away.z)
-	if dir.length() < 0.001:
-		dir = Vector3(-_camera.global_transform.basis.z.x, 0.0, -_camera.global_transform.basis.z.z)
-	if dir.length() < 0.001:
-		dir = Vector3.FORWARD
-	return closest + dir.normalized() * need
+	# 朝远离胶囊体的水平方向推；球正好在轴线上时（水平分量为 0）退到相机的水平朝向前方
+	var away := Vector3(sphere_pos.x - closest.x, 0.0, sphere_pos.z - closest.z)
+	if away.is_zero_approx():
+		away = Vector3(-_camera.global_transform.basis.z.x, 0.0, -_camera.global_transform.basis.z.z)
+	if away.is_zero_approx():
+		away = Vector3.FORWARD
+	return closest + away.normalized() * need
 
 func is_holding() -> bool:
 	return _held != null
-
-func held_body() -> RigidBody3D:
-	return _held
-
-## 手持球此刻在相机坐标系里的位置（正常时收敛到 hold_offset）
-func held_local_offset() -> Vector3:
-	return _held_local
 
 ## 手持球此刻离手持点多远（m）：局部空间里的偏差，也是它在画面里"没到位"多少
 func held_local_deviation() -> float:
@@ -301,7 +281,8 @@ func _apply_bounce(impact_velocity: Vector3) -> void:
 				velocity = collider.reflect_velocity(impact_velocity, normal)
 				return
 
-func get_movement_input() -> Vector2:
+## 本帧的移动输入，转成世界空间的水平方向（x = 世界 x，y = 世界 z）
+func movement_direction() -> Vector2:
 	var input_vec := Input.get_vector("move_left", "move_right", "move_back", "move_forward")
 	var basis := global_transform.basis
 	var dir := basis.x * input_vec.x + -basis.z * input_vec.y
