@@ -29,6 +29,13 @@ extends CharacterBody3D
 ## 推动撞到的刚体的强度（1.0 = 一帧内让物体达到玩家的推动速度）
 @export_range(0.0, 1.0, 0.05) var push_gain := 1.0
 
+## 精确放置时落点沿表面法线多让开的距离（m）。球半径 0.3m，4cm 在画面上看不出来；
+## 留这点空隙是必要的：物理引擎判定"接触"带一个 Shape3D.margin 的余量（默认 0.04），
+## 正好贴住会被重叠检测判成碰撞，那样所有贴面放置都会失败。
+const PLACE_CLEARANCE := 0.04
+## 把球挪出玩家胶囊体时留的余量（放下/放置都用它，见 _clear_of_player）
+const CAPSULE_CLEARANCE := 0.02
+
 @onready var _camera: Camera3D = $Camera3D
 @onready var _grab_ray: RayCast3D = $Camera3D/GrabRay
 
@@ -155,7 +162,7 @@ func _push_rigid_bodies(pre_velocity: Vector3) -> void:
 		# 数学上等同于中心冲量，实测也没有改善，故保持中心冲量。
 		body.apply_central_impulse(push_dir * body.mass * delta_v * push_gain)
 
-## 单击左键：拿起视线前方可抓取的刚体；再单击一次放下（不需要长按）。
+## 单击左键：空手时拿起视线前方可抓取的刚体；已经在手里时**精确放置**（放到准星所指的表面上）。
 ## 这里只管"抓/放"的判定（射线查询放物理帧更合适），球跟向手持点是 _process 里逐帧做的
 func _handle_grab_click() -> void:
 	if not Input.is_action_just_pressed("grab"):
@@ -163,7 +170,7 @@ func _handle_grab_click() -> void:
 	if _held == null:
 		try_grab()
 	else:
-		release()
+		try_place()
 
 ## 沿视线找可抓取刚体并抓起；成功返回 true
 func try_grab() -> bool:
@@ -181,11 +188,51 @@ func try_grab() -> bool:
 	# 手持点随视线转动时会转到玩家身下/身后（视线垂直向下时约在下方 0.8m、身后 0.25m），
 	# 若不豁免这一对碰撞，玩家自己的 move_and_slide 会把穿插的球当成障碍物，把玩家顶开
 	_held.add_collision_exception_with(self)
+	# 手里的球不该挡住放置射线（它在准星右下角，正常打不到，但转视角时可能扫过射线）
+	_grab_ray.add_exception(_held)
 	_hide_held_shadows()
 	# 记住球此刻在相机坐标系里的位置：球不瞬移，由 _follow_held 以 hold_follow_speed
 	# 从这儿"飞"到手持点（这就是玩家要看到的"按固定速度移向目标位置"）
 	_held_local = _camera.global_transform.affine_inverse() * _held.global_position
 	return true
+
+## 把球**精确放置**到准星所指的障碍表面上：落点 = 视线与障碍的交点 + 表面法线 × 球半径
+## （球正好贴住那个面，再让开一点间隙 PLACE_CLEARANCE，免得一放下就触发穿透恢复）。
+## 三条前提，任一条不满足就什么都不做——球继续留在手里，玩家可以再瞄一次：
+##   ① 视线在交互距离内打到东西（射线长度就是 grab_range，打空 = 太远或对着空气）；
+##   ② 落点处的球不与任何碰撞体重叠（用略小的球做形状查询，见 _is_place_spot_clear）；
+##   ③ 落点不与玩家自己重叠（低头放脚下就是这样）。
+func try_place() -> bool:
+	if _held == null:
+		return false
+	_grab_ray.force_raycast_update()
+	if not _grab_ray.is_colliding():
+		return false
+	var radius := _held_radius()
+	var target := _grab_ray.get_collision_point() \
+		+ _grab_ray.get_collision_normal() * (radius + PLACE_CLEARANCE)
+	if not _is_place_spot_clear(target, radius):
+		return false
+	# 静止落下：放置不继承玩家速度（走路时放下的球应该待在原地，而不是被甩出去）
+	_detach(target, Vector3.ZERO)
+	return true
+
+## 落点是否放得下球：查询球比实际球小一点（PLACE_CLEARANCE）——落点是"正好贴住"目标表面的，
+## 而物理引擎判定接触带一个 Shape3D.margin 的余量（默认 0.04），不缩小的话所有贴面放置都会被
+## 判成重叠。玩家单独用胶囊体算法判（_capsule_gap 是精确的，不吃 margin）。
+func _is_place_spot_clear(center: Vector3, radius: float) -> bool:
+	var sphere := SphereShape3D.new()
+	sphere.radius = maxf(radius - PLACE_CLEARANCE, 0.05)
+	sphere.margin = 0.0
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = sphere
+	query.transform = Transform3D(Basis(), center)
+	query.collision_mask = 3           # 地形层 1 + 球层 2（玩家单独判，见下）
+	query.collide_with_areas = false
+	query.exclude = [get_rid(), _held.get_rid()]
+	if not get_world_3d().direct_space_state.intersect_shape(query, 1).is_empty():
+		return false
+	return _capsule_gap(center, radius) >= 0.0
 
 ## "可抓取"提示：准星指着可抓取的球、且它在抓取距离内（射线只走 grab_range）时，把那颗球提亮成
 ## 同色系的浅色。被墙/玻璃挡住的球不会亮——射线先打到墙，压根没碰到球。
@@ -229,17 +276,22 @@ func _restore_held_shadows() -> void:
 func release() -> void:
 	if _held == null:
 		return
+	_detach(_held.global_position, velocity)
+
+## 解除手持：把球摆到 position、以 launch_velocity 交给物理，并清掉手持期间的所有临时状态。
+## 位置要先挪出玩家胶囊体（否则会把它困在里面，见 _clear_of_player）。
+func _detach(position: Vector3, launch_velocity: Vector3) -> void:
 	_restore_held_shadows()
 	_held.remove_collision_exception_with(self)
-	# 先把球从玩家胶囊体里挪出来，再解除冻结（否则会把它困在胶囊体里，见 _clear_of_player）
-	_held.global_position = _clear_of_player(_held.global_position, _held_radius())
+	_grab_ray.remove_exception(_held)
+	_held.global_position = _clear_of_player(position, _held_radius())
 	_held.freeze = false
 	# 显式唤醒：睡眠刚体不积分重力，写 linear_velocity 也不会唤醒它（见 Ball.can_sleep 的说明）
 	_held.sleeping = false
 	_held.physics_interpolation_mode = Node3D.PHYSICS_INTERPOLATION_MODE_INHERIT
 	# 位置是我们逐帧直接设的，不重置插值的话放手瞬间会从上一个物理帧位置插过来（看着像往回弹）
 	_held.reset_physics_interpolation()
-	_held.linear_velocity = velocity
+	_held.linear_velocity = launch_velocity
 	_held = null
 	_held_local = Vector3.ZERO
 
@@ -253,20 +305,32 @@ func _held_radius() -> float:
 			return (shape as SphereShape3D).radius
 	return 0.3
 
+## 玩家胶囊体在世界空间里的轴线两端点
+func _capsule_axis() -> Array[Vector3]:
+	var shape_node := $CollisionShape3D as CollisionShape3D
+	var capsule := shape_node.shape as CapsuleShape3D
+	var center := shape_node.global_position
+	var half := maxf(capsule.height * 0.5 - capsule.radius, 0.0)
+	return [center + Vector3(0.0, -half, 0.0), center + Vector3(0.0, half, 0.0)]
+
+## 球心 center、半径 radius 时，球面与玩家胶囊体之间的间隙（负值 = 两者重叠）
+func _capsule_gap(center: Vector3, radius: float) -> float:
+	var axis := _capsule_axis()
+	var capsule_radius := ($CollisionShape3D.shape as CapsuleShape3D).radius
+	var closest := Geometry3D.get_closest_point_to_segment(center, axis[0], axis[1])
+	return center.distance_to(closest) - (capsule_radius + radius)
+
 ## 把一个球从玩家胶囊体里挪出来（只沿水平方向推，竖直方向推会把它顶进地板/天花板）。
 ## 为什么必须做：手持点是相机坐标系里的右下 0.8m，低头时会转到玩家胶囊体内部；手持期间这一对
 ## 碰撞被豁免了，一放下豁免就取消，物理引擎只能靠穿透恢复把球挤出去——实测偶尔会把它整个困在
 ## 胶囊体里：球停在半空一动不动（用户报告的"放下时球悬空"，30 次重复能复现 2 次）。
 func _clear_of_player(sphere_pos: Vector3, sphere_radius: float) -> Vector3:
-	var shape_node := $CollisionShape3D as CollisionShape3D
-	var capsule := shape_node.shape as CapsuleShape3D
-	var center := shape_node.global_position
-	var half := maxf(capsule.height * 0.5 - capsule.radius, 0.0)
-	var closest := Geometry3D.get_closest_point_to_segment(
-		sphere_pos, center + Vector3(0.0, -half, 0.0), center + Vector3(0.0, half, 0.0))
-	var need := capsule.radius + sphere_radius + 0.02
-	if sphere_pos.distance_to(closest) >= need:
+	if _capsule_gap(sphere_pos, sphere_radius) >= CAPSULE_CLEARANCE:
 		return sphere_pos
+	var axis := _capsule_axis()
+	var capsule_radius := ($CollisionShape3D.shape as CapsuleShape3D).radius
+	var closest := Geometry3D.get_closest_point_to_segment(sphere_pos, axis[0], axis[1])
+	var need := capsule_radius + sphere_radius + CAPSULE_CLEARANCE
 	# 朝远离胶囊体的水平方向推；球正好在轴线上时（水平分量为 0）退到相机的水平朝向前方
 	var away := Vector3(sphere_pos.x - closest.x, 0.0, sphere_pos.z - closest.z)
 	if away.is_zero_approx():

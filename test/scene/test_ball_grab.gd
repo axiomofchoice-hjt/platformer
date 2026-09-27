@@ -58,8 +58,9 @@ func _grab_ball() -> void:
 	assert_true(await _wait_until_in_hand(_player, _ball), "单击左键应把球拿起来")
 
 
-## 再单击一次 = 放下（v0.2.17 起是单击切换，长按不放下）
-func _click_grab() -> void:
+## 再单击一次左键。空手时是拿起、手里有球时是精确放置（条件不满足就什么都不做），
+## 所以这里只是制造一次新的"按下"事件，语义由用例自己判断。
+func _click_again() -> void:
 	Input.action_release("grab")
 	Input.action_press("grab")
 
@@ -374,8 +375,8 @@ func test_held_ball_is_not_highlighted() -> void:
 	assert_true(_ball_albedo().is_equal_approx(_ball.base_color()), "手持期间应是原色")
 
 
-## 长按不再是交互方式：按一下拿起一次，一直按着不会反复切换，松开也不会自动放下（要再点一次）
-func test_release_button_does_not_drop_the_ball() -> void:
+## 单击才是交互方式：按一下拿起/放置一次，一直按着不会反复触发，松开本身也不触发任何事
+func test_holding_the_button_does_not_repeat_the_action() -> void:
 	await _setup()
 	_aim_at(_player, _ball.global_position)
 	Input.action_press("grab")
@@ -383,11 +384,11 @@ func test_release_button_does_not_drop_the_ball() -> void:
 	assert_true(_player.is_holding(), "按一下就该把球拿起来")
 
 	await wait_physics_frames(30)  # 一直按着
-	assert_true(_player.is_holding(), "长按期间不该被放下")
+	assert_true(_player.is_holding(), "长按期间不该反复触发（抓起/放置都是单击语义）")
 
 	Input.action_release("grab")  # 松开
 	await wait_physics_frames(5)
-	assert_true(_player.is_holding(), "松开左键本身不该放下——要再单击一次才放下")
+	assert_true(_player.is_holding(), "松开左键本身不该做任何事——要再单击一次才放置")
 
 
 # --- 球在画面里的位置 ---------------------------------------------------------
@@ -573,9 +574,10 @@ func test_release_drops_ball_and_resumes_physics() -> void:
 	await _grab_ball()
 	var held_y := _ball.global_position.y
 
-	_click_grab()  # 再单击一次才放下（v0.2.17 起不再是长按）
+	# 左键现在在手持时是"精确放置"，所以这里直接调放下原语（它就是 _detach 的入口）
+	_player.release()
 	await wait_physics_frames(3)
-	assert_false(_player.is_holding(), "再单击一次应放下")
+	assert_false(_player.is_holding(), "release() 应把球放出去")
 	assert_false(_ball.freeze, "放下后应恢复物理模拟")
 
 	await wait_physics_frames(60)
@@ -600,7 +602,7 @@ func test_release_does_not_leave_the_ball_asleep_in_midair() -> void:
 	var drop_pos := _ball.global_position
 	assert_gt(drop_pos.y, 1.0, "放下点应在空中（实测 y=%.2f）" % drop_pos.y)
 
-	_click_grab()
+	_player.release()
 	await wait_physics_frames(2)
 	assert_false(_player.is_holding(), "应已放下")
 	print("      放下瞬间 sleeping=%s freeze=%s linear_velocity=%s" % [
@@ -612,8 +614,9 @@ func test_release_does_not_leave_the_ball_asleep_in_midair() -> void:
 		"放下后球应落到地面（放下时 y=%.2f，3 秒后 y=%.3f）" % [drop_pos.y, _ball.global_position.y])
 
 
-## 按某种姿势拿起球、再单击放下，等 4 秒后返回球静止时的高度（每个姿势必须是独立用例，
-## 因为 _setup 加进来的东西要到用例结束才会被 autofree 掉，同一个用例里连跑多组会互相抢射线）
+## 按某种姿势拿起球、再原地松手放下，等 4 秒后返回球静止时的高度（每个姿势必须是独立用例，
+## 因为 _setup 加进来的东西要到用例结束才会被 autofree 掉，同一个用例里连跑多组会互相抢射线）。
+## 走的是 release() 原语（左键在手持时已经是"精确放置"，见文件末尾那一节）。
 func _release_in_pose(scenario: String) -> float:
 	await _grab_ball()
 	match scenario:
@@ -626,7 +629,7 @@ func _release_in_pose(scenario: String) -> float:
 		"looking_down":
 			_player.set_view_pitch(-1.4)
 			await wait_physics_frames(20)
-	_click_grab()
+	_player.release()
 	await wait_physics_frames(2)
 	assert_false(_player.is_holding(), "%s: 应已放下" % scenario)
 	assert_false(_ball.freeze, "%s: 放下后必须解除冻结" % scenario)
@@ -711,7 +714,7 @@ func test_release_while_looking_straight_down_does_not_leave_a_floating_ball() -
 	await _setup()
 	await _grab_and_look_down()
 
-	_click_grab()
+	_player.release()
 	await wait_physics_frames(3)
 	assert_false(_player.is_holding(), "应已放下")
 
@@ -722,6 +725,99 @@ func test_release_while_looking_straight_down_does_not_leave_a_floating_ball() -
 	var supported := not _ball.get_world_3d().direct_space_state.intersect_ray(query).is_empty()
 	assert_true(supported or absf(resting.y - _ball_radius(_ball)) < 0.06,
 		"放下后球应落地（实测 y=%.3f 有支撑=%s）" % [resting.y, supported])
+
+
+# --- 精确放置（手持时单击左键）------------------------------------------------
+
+## 先拿起球（夹具内部会把视角对准球），再把俯角摆到想测的角度。
+## 顺序不能反：_grab_ball 里的 _aim_at 会覆盖俯角。
+func _grab_and_pitch(pitch: float) -> void:
+	await _grab_ball()
+	_player.set_view_pitch(pitch)
+	await wait_physics_frames(2)
+
+
+func test_clicking_while_holding_places_the_ball_on_the_floor_ahead() -> void:
+	# 视线压低 45°：落点 = 射线与地面的交点 + 法线（向上）× 球半径，球正好贴在地面上
+	await _setup()
+	await _grab_and_pitch(deg_to_rad(-45.0))
+	var eye_y := (_player.get_node("Camera3D") as Camera3D).global_position.y
+
+	_click_again()
+	await wait_physics_frames(2)
+	assert_false(_player.is_holding(), "手持时单击左键应把球放到准星所指的表面上")
+	assert_false(_ball.freeze, "放置后应恢复物理")
+	assert_almost_eq(_ball.global_position.y, _ball_radius(_ball) + 0.04, 0.05,
+		"球心应停在「地面 + 球半径 + 余量」处（实测 y=%.3f）" % _ball.global_position.y)
+	assert_almost_eq(_ball.global_position.z, -eye_y, 0.25,
+		"45° 俯角下射线水平前进约一个眼高（实测 z=%.2f，眼高 %.2f）" % [_ball.global_position.z, eye_y])
+
+	await wait_physics_frames(60)
+	assert_almost_eq(_ball.global_position.y, _ball_radius(_ball), 0.06, "放置后球应在地面上静止")
+
+
+func test_clicking_while_holding_places_the_ball_against_a_wall() -> void:
+	# 正前方的墙（近侧墙面 z = -1.75）：水平视线打在墙上，球心离墙面一个球半径
+	await _setup()
+	_make_block(Vector3(0, 2.0, -2.0), Vector3(4, 4, 0.5))
+	await wait_physics_frames(2)
+	await _grab_and_pitch(0.0)
+	var eye_y := (_player.get_node("Camera3D") as Camera3D).global_position.y
+
+	_click_again()
+	await wait_physics_frames(2)
+	assert_false(_player.is_holding(), "墙上也该能放")
+	assert_almost_eq(_ball.global_position.z, -1.75 + _ball_radius(_ball) + 0.04, 0.06,
+		"球心应离墙面一个球半径（实测 z=%.3f）" % _ball.global_position.z)
+	assert_almost_eq(_ball.global_position.y, eye_y, 0.1,
+		"落点应正对视线（实测 y=%.2f，眼高 %.2f）" % [_ball.global_position.y, eye_y])
+
+
+func test_place_does_nothing_when_the_view_hits_nothing_in_range() -> void:
+	# 抬头看天：射线打空 → 前提①不满足 → 球留在手里（不是"放失败就把球丢了"）
+	await _setup()
+	await _grab_and_pitch(0.6)
+	_click_again()
+	await wait_physics_frames(2)
+	assert_true(_player.is_holding(), "视线打空时不该把球放出去")
+	assert_true(_ball.freeze, "球应仍被冻结在手里")
+
+
+func test_place_does_nothing_when_the_spot_is_occupied() -> void:
+	# 前提②：落点处的球不能和别的物体重叠。这里瞄准地板、但落点紧贴一堵墙的墙根，
+	# 球心离墙只有 1cm，放下去会嵌进墙里 → 不该放
+	await _setup()
+	await _grab_ball()
+	_make_block(Vector3(0, 2.0, -1.1), Vector3(4, 4, 1))  # 近侧墙面 z = -0.6
+	_player.set_view_pitch(deg_to_rad(-70.0))              # 射线打在地板上 z ≈ -0.59
+	await wait_physics_frames(2)
+
+	_click_again()
+	await wait_physics_frames(2)
+	assert_true(_player.is_holding(), "落点会嵌进墙里时不该把球放出去")
+
+
+func test_place_does_nothing_when_the_ball_would_overlap_the_player() -> void:
+	# 前提③：低头看自己脚下——落点就在玩家胶囊体里，不该放（否则球会卡在腿里）
+	await _setup()
+	await _grab_and_pitch(deg_to_rad(-89.0))
+	_click_again()
+	await wait_physics_frames(2)
+	assert_true(_player.is_holding(), "落点在玩家胶囊体里时不该把球放出去")
+
+
+func test_placed_ball_is_awake_and_rests_on_the_ground() -> void:
+	# 放置走的是同一个 _detach：球必须醒着交回物理，否则会挂在半空（v0.2.18 的回归点）
+	await _setup(Vector3(80, 1, 80))
+	await wait_physics_frames(60)  # 让球在地面上静止一会儿
+	await _grab_and_pitch(deg_to_rad(-45.0))
+
+	_click_again()
+	await wait_physics_frames(2)
+	assert_false(_player.is_holding(), "应已放置")
+	assert_false(_ball.sleeping, "放置后必须醒着")
+	await wait_physics_frames(120)
+	assert_almost_eq(_ball.global_position.y, _ball_radius(_ball), 0.06, "放置后球应贴在地面上")
 
 
 # --- 关卡里的球 ---------------------------------------------------------------
