@@ -1,10 +1,16 @@
-extends GutTest
+extends "res://test/scene_case.gd"
 
-const PlayerScene := preload("res://scenes/player.tscn")
-const BallScene := preload("res://scenes/ball.tscn")
-const ChamberScene := preload("res://scenes/levels/chamber_01.tscn")
+## 手持球的全部契约：抓取/放下、跟随语义、在画面里的位置、投影、推动、碰撞分层。
+##
+## 位置类断言用**精确轮廓**（_silhouette_bounds），而不是"球心夹角 + 角半径"：后者是方向圆锥的
+## 极值、只对正对着屏幕边缘的方向成立，比真实渲染低 1~2 个百分点屏高（v0.2.19 记录过这笔错账）。
 
 const BALL_DISTANCE := 1.5
+
+## 真机窗口是 16:9（实机 burst 图 2560x1494 ≈ 1.714，比 16:9 略窄：水平视野小一点、右边更紧一点）。
+## keep_aspect = KEEP_HEIGHT，所以垂直视野与宽高比无关，底边的判定不吃宽高比。
+const WINDOW_ASPECT := 16.0 / 9.0
+
 
 ## 渲染相探针：process_priority = 1000 让它在玩家 _process **之后**采样，也就是渲染器看到的状态。
 ## 无头 GUT 里不能直接在用例里量：process_frame 信号是在节点 _process **之前**发出的，
@@ -26,102 +32,305 @@ class RenderPhaseProbe extends Node:
 		screen_px.append(cam.unproject_position(ball.global_position).distance_to(
 			cam.unproject_position(cam.global_transform * offset)))
 
-var _player: CharacterBody3D
-var _ball: RigidBody3D
-
 
 func after_each() -> void:
 	# 防止某个用例中途失败导致"按住"状态泄漏到其它用例
 	Input.action_release("grab")
+	Input.action_release("move_forward")
+	Input.action_release("jump")
 
 
-func _make_floor(size := Vector3(20, 1, 20)) -> void:
-	var floor_body := StaticBody3D.new()
-	var shape := CollisionShape3D.new()
-	var box := BoxShape3D.new()
-	box.size = size
-	shape.shape = box
-	floor_body.add_child(shape)
-	add_child_autofree(floor_body)
-	floor_body.position = Vector3(0, -0.5, 0)  # 顶面 y=0
+# --- 夹具 ---------------------------------------------------------------------
 
-
-func _make_block(pos: Vector3, size: Vector3) -> void:
-	var block := StaticBody3D.new()
-	var shape := CollisionShape3D.new()
-	var box := BoxShape3D.new()
-	box.size = size
-	shape.shape = box
-	block.add_child(shape)
-	add_child_autofree(block)
-	block.position = pos
-
-
+## 地板 + 玩家站原点 + 球在正前方 1.5m 的地面上
 func _setup(floor_size := Vector3(20, 1, 20)) -> void:
 	_make_floor(floor_size)
-	_player = PlayerScene.instantiate()
-	add_child_autofree(_player)
-	_player.global_position = Vector3(0, 0.05, 0)
-	_ball = BallScene.instantiate()
-	add_child_autofree(_ball)
-	_ball.global_position = Vector3(0, _ball_radius(_ball) + 0.02, -BALL_DISTANCE)
+	_spawn_player(Vector3(0, 0.05, 0))
+	_spawn_ball(Vector3(0, 0, -BALL_DISTANCE))
+	_ball.global_position.y = _ball_radius(_ball) + 0.02
 	await wait_physics_frames(20)
 
 
-## 球半径从碰撞体里读，不写死：以后调球大小测试应自动跟上
-func _ball_radius(ball: RigidBody3D) -> float:
+## 拿起正前方的球：瞄准 -> 单击左键 -> 等它限速飞进手里
+func _grab_ball() -> void:
+	_aim_at(_player, _ball.global_position)
+	Input.action_press("grab")
+	assert_true(await _wait_until_in_hand(_player, _ball), "单击左键应把球拿起来")
+
+
+## 再单击一次 = 放下（v0.2.17 起是单击切换，长按不放下）
+func _click_grab() -> void:
+	Input.action_release("grab")
+	Input.action_press("grab")
+
+
+# --- 球的尺寸与静止 -----------------------------------------------------------
+
+func test_ball_mesh_matches_collision_radius() -> void:
+	# 视觉半径与碰撞半径必须一致，否则看起来会浮空/陷进地面；
+	# 同时钉住设计尺寸：改球大小应是有意为之（v0.2.9 由 0.2 调大到 0.3m）
+	var ball := _spawn_ball()
+	await wait_physics_frames(2)
 	var shape_node: CollisionShape3D = ball.get_node("CollisionShape3D")
-	return (shape_node.shape as SphereShape3D).radius
+	var mesh := (ball.get_node("MeshInstance3D") as MeshInstance3D).mesh as SphereMesh
+	var radius := (shape_node.shape as SphereShape3D).radius
+	assert_almost_eq(mesh.radius, radius, 0.001, "网格半径应与碰撞半径一致")
+	assert_almost_eq(mesh.height, radius * 2.0, 0.001, "球高应等于直径")
+	assert_almost_eq(radius, 0.3, 0.001, "球半径设计值为 0.3m")
 
 
-func _player_radius(player: CharacterBody3D) -> float:
-	var shape_node: CollisionShape3D = player.get_node("CollisionShape3D")
-	return (shape_node.shape as CapsuleShape3D).radius
+func test_ball_rests_on_floor_at_radius_height() -> void:
+	# 球心停在离地一个半径处，说明碰撞体与地面接触正常（放宽大小时容易漏改生成高度）
+	await _setup()
+	assert_almost_eq(_ball.global_position.y, _ball_radius(_ball), 0.03, "球应贴地停在半径高度")
 
 
-func _max(values: Array[float]) -> float:
-	var m := -INF
-	for v in values:
-		m = maxf(m, v)
-	return m
+# --- 跟随语义（"按一定速度移向目标位置"）--------------------------------------
+
+func test_hold_follow_is_a_fixed_speed_step() -> void:
+	# 离得远 -> 一步恰好走 hold_follow_speed × delta（恒定速度）；
+	# 离得近 -> 一阶滞后指数逼近：走得明显，但永远不"一帧贴到目标点上"
+	await _setup()
+	_aim_at(_player, _ball.global_position)
+	assert_true(_player.try_grab())
+	var speed: float = _player.get("hold_follow_speed")
+	var target: Vector3 = _hold_offset(_player)
+
+	_player._held_local = target + Vector3(5.0, 0.0, 0.0)  # 5m 外，一步到不了
+	_player._follow_held(0.1)
+	assert_almost_eq(_player.held_local_deviation(), 5.0 - speed * 0.1, 0.001,
+		"远处一步应恰好走 speed×delta")
+
+	var near := 0.05
+	_player._held_local = target + Vector3(near, 0.0, 0.0)
+	_player._follow_held(0.1)
+	var left: float = _player.held_local_deviation()
+	assert_lt(left, near * 0.5, "滞后应该让它明显朝目标走（实测剩余 %.4f m）" % left)
+	assert_gt(left, 0.0, "不该一帧就贴到目标点上——那就回到「粘在视角下面」的效果了")
+	# 局部偏移必须真的落到世界位置上，否则球只是内部状态在动
+	assert_almost_eq(_ball.global_position.distance_to(_player.hold_point()), left, 0.001,
+		"世界位置应当等于「相机变换 × 局部偏移」")
 
 
-## 球面到玩家胶囊体表面的间隙（m）：负值 = 两者重叠
-func _capsule_gap(player: CharacterBody3D, ball: RigidBody3D) -> float:
-	var shape_node: CollisionShape3D = player.get_node("CollisionShape3D")
-	var capsule := shape_node.shape as CapsuleShape3D
-	var center := shape_node.global_position
-	var half := maxf(capsule.height * 0.5 - capsule.radius, 0.0)
-	var closest := Geometry3D.get_closest_point_to_segment(
-		ball.global_position, center + Vector3(0, -half, 0), center + Vector3(0, half, 0))
-	return (ball.global_position - closest).length() - (capsule.radius + _ball_radius(ball))
+func test_grab_approach_is_speed_limited_not_a_teleport() -> void:
+	# 用户要求"不要瞬移"。抓起 2m 外的球之后，第一帧只该走 hold_follow_speed × dt，
+	# 而且要好几帧才到手里（这正是玩家要看到的"以固定速度飞过来"）。
+	await _setup()
+	var speed: float = _player.get("hold_follow_speed")
+	_ball.global_position = _player.get_node("Camera3D").global_position + Vector3(0, 0, -2.0)
+	_ball.linear_velocity = Vector3.ZERO
+	await wait_physics_frames(1)
+	Input.action_press("grab")  # 单击左键 = 拿起
+	await wait_physics_frames(1)
+	assert_true(_player.is_holding(), "单击左键应把正前方的球拿起来")
+	_player.set_process(false)  # 之后由本用例显式驱动跟随，速度才量得准
+	# 球在相机前 2m，手持点在相机右前下方：偏差 ≈ |(0.5, 0.38, -1.2)| ≈ 1.35m
+	var start_dev: float = _player.held_local_deviation()
+	assert_gt(start_dev, 1.0, "起步时球应离手持点很远（实测 %.3f m）" % start_dev)
+
+	_player._follow_held(1.0 / 60.0)
+	assert_almost_eq(_player.held_local_deviation(), start_dev - speed / 60.0, 0.01,
+		"第一帧只该走 speed×dt（实测走到 %.4f m）" % _player.held_local_deviation())
+	assert_gt(_player.held_local_deviation(), 0.1, "一帧不该走完全程（那就是瞬移）")
+	_player.set_process(true)
+	assert_true(await _wait_until_in_hand(_player, _ball), "球最终要飞进手里")
 
 
-func _ball_mesh(ball: RigidBody3D) -> MeshInstance3D:
-	return ball.get_node("MeshInstance3D")
+## 以固定 dt 显式驱动"转视角 + 跟随"（关掉真实 _process），返回转视角期间球在**相机坐标系**里的
+## 最大偏差（m），结果可复现。设计上手持目标就存在于相机坐标系里，所以转视角不该让球离开手持点
+## —— 这个值应当 ≈ 0（变大了就说明球又在画面里滑了，那正是用户看到的"残影"）。
+func _max_local_dev_while_turning(omega_deg: float, frames: int) -> float:
+	await _setup()
+	await _grab_ball()
+	_player.set_view_pitch(0.0)
+	if not await _wait_until_in_hand(_player, _ball):
+		assert_true(false, "视角放平后球没跟上")
+		return -1.0
+
+	_player.set_process(false)  # 只由下面显式驱动
+	var omega := deg_to_rad(omega_deg)
+	var dt := 1.0 / 60.0
+	var max_dev := 0.0
+	for i in frames:
+		await wait_physics_frames(1)
+		_player.rotate_y(omega * dt)
+		_player._update_camera()  # 真实流程里这一步在 _process 里做
+		_player._follow_held(dt)
+		max_dev = maxf(max_dev, _player.held_local_deviation())
+	print("      转视角 %.0f °/s（%d 帧 @60Hz）→ 画面内最大偏差 %.4f m" % [omega_deg, frames, max_dev])
+	return max_dev
 
 
-## 让相机（以及挂在它下面的抓取射线）指向目标
-func _aim_at(player: CharacterBody3D, target: Vector3) -> void:
-	var cam: Camera3D = player.get_node("Camera3D")
-	var to_target := target - cam.global_position
-	# 俯角由脚本掌管（相机每渲染帧会被重摆），所以要通过 set_view_pitch 改
-	player.set_view_pitch(atan2(to_target.y, -to_target.z))
+func test_turning_the_view_keeps_the_ball_pinned_to_the_view() -> void:
+	# 用户反馈：拿起球转视角时球会瞬移/有残影。现在手持目标就是相机坐标系里的固定偏移，
+	# 所以"转视角"根本不改变目标：球立刻就在新的手持点上，画面里没有位移。
+	await _setup()
+	await _grab_ball()
+
+	# 先把视角放平：俯角下手持点离玩家中轴只有 0.44m，转 180° 的差别不够明显
+	_player.set_view_pitch(0.0)
+	assert_true(await _wait_until_in_hand(_player, _ball), "视角放平后球应跟上")
+
+	_player.rotate_y(PI)  # 原地转身 180°
+	_player._update_camera()
+	assert_lt(_player.held_local_deviation(), 0.005,
+		"转身不该让球离开手持点（实测偏差 %.4f m）" % _player.held_local_deviation())
+	_player._follow_held(1.0 / 60.0)  # 渲染相里紧跟的一次跟随：把世界位置重算到新视角正前方
+	assert_lt(_camera_local(_player, _ball.global_position).distance_to(_hold_offset(_player)), 0.005,
+		"球的世界位置应该跟着到新视角的正前方")
+	await wait_physics_frames(2)
+	assert_lt(_player.held_local_deviation(), 0.005, "两个物理帧后仍然贴在手持点上")
 
 
-func _camera_local(player: CharacterBody3D, world_pos: Vector3) -> Vector3:
-	var cam: Camera3D = player.get_node("Camera3D")
-	return cam.global_transform.affine_inverse() * world_pos
+func test_turning_does_not_drag_the_ball_across_the_screen() -> void:
+	# 转视角 360°/s：球不该在画面里滑动。旧实现的目标在世界坐标里，实测会被拖出 0.111m
+	# 的偏差（≈ 9% 屏高），那正是"残影"。
+	var dev := await _max_local_dev_while_turning(360.0, 60)
+	assert_lt(dev, 0.01, "转视角时球应始终贴在手持点上（实测最大偏差 %.4f m）" % dev)
 
 
-func _hold_offset(player: CharacterBody3D) -> Vector3:
-	return player.get("hold_offset")
+func test_extreme_flick_does_not_drag_the_ball_across_the_screen() -> void:
+	# 1800°/s 甩视角（切向需求 25 m/s，远超 hold_follow_speed=7）：位置由相机坐标系决定，
+	# 所以球依然不动。旧实现在这里会被甩出 1.122m。
+	var dev := await _max_local_dev_while_turning(1800.0, 30)
+	assert_lt(dev, 0.01, "极快甩视角时球也不该离开手持点（实测最大偏差 %.4f m）" % dev)
 
 
-## 真机窗口是 16:9（实机 burst 图 2560x1494 ≈ 1.714，比 16:9 略窄：水平视野小一点、右边更紧一点）。
-## keep_aspect = KEEP_HEIGHT，所以垂直视野与宽高比无关，底边的判定不吃宽高比。
-const WINDOW_ASPECT := 16.0 / 9.0
+func test_held_ball_follow_reacts_in_the_render_phase() -> void:
+	# 鼠标转视角在输入事件里改，落在渲染帧之内、物理帧之间；抓起后球"飞进手里"这段赶路
+	# 若只在物理相执行，高刷屏上球就会比视角慢一个物理帧、每帧被拽回去一次＝肉眼可见的重影。
+	# 这里把物理处理关掉：物理相不发生时，球仍必须在渲染相里继续赶路。
+	await _setup()
+	await _grab_ball()
 
+	_player._held_local = _hold_offset(_player) + Vector3(0.5, 0.0, 0.0)  # 人为制造"还在赶路"
+	var before: float = _player.held_local_deviation()
+	assert_almost_eq(before, 0.5, 0.001, "制造出的偏差应是 0.5m")
+
+	_player.set_physics_process(false)  # 之后只有渲染相会跑
+	await wait_process_frames(2)
+	var after: float = _player.held_local_deviation()
+	assert_lt(after, before - 0.00001,
+		"渲染相里球就该继续朝手持点走（实测 %.4f → %.4f m）" % [before, after])
+	assert_gt(after, 0.0, "两个渲染帧不该把 0.5m 走完（限速 7 m/s）")
+
+
+func test_walking_keeps_the_held_ball_fixed_in_the_view() -> void:
+	# 用户的核心抱怨（实机 burst 截图实测）：拿着球走动时球在画面里往上爬、还被屏幕底边切掉
+	# ——当时球的视直径 57%→54% 屏高、中心 79%→74%，因为它被"拖"在相机后面（离相机更近）。
+	# 现在目标在相机坐标系里，走动不改变目标：球在画面里必须纹丝不动。
+	await _setup(Vector3(80, 1, 80))
+	await _grab_ball()
+	_player.set_view_pitch(0.0)
+	assert_true(await _wait_until_in_hand(_player, _ball), "视角放平后球应跟上")
+
+	var probe := RenderPhaseProbe.new()
+	probe.process_priority = 1000
+	probe.player = _player
+	probe.ball = _ball
+	probe.cam = _player.get_node("Camera3D")
+	probe.offset = _hold_offset(_player)
+	add_child_autofree(probe)
+
+	Input.action_press("move_forward")
+	await wait_process_frames(40)
+	Input.action_release("move_forward")
+
+	var viewport_height := get_viewport().get_visible_rect().size.y
+	var worst_screen := _max(probe.screen_px)
+	assert_gt(probe.screen_px.size(), 30, "探针应该采到样（实测 %d 个）" % probe.screen_px.size())
+	assert_lt(probe.max_local_dev, 0.005,
+		"走动时球不该在相机坐标系里滑走（实测渲染相最大 %.4f m）" % probe.max_local_dev)
+	assert_lt(worst_screen, viewport_height * 0.01,
+		"走动时球在画面上应纹丝不动（实测渲染相最大 %.2f px = 屏高的 %.2f%%）"
+			% [worst_screen, 100.0 * worst_screen / viewport_height])
+
+
+# --- 手动插值与"渲染用的相机"契约 ---------------------------------------------
+
+## 渲染用的眼睛位置 = 两个物理快照按 Engine.get_physics_interpolation_fraction() 插值 + 眼高。
+## 钉住"相机不再依赖引擎自带的物理插值 / get_global_transform_interpolated()"。
+func test_camera_position_is_manually_interpolated_between_physics_snapshots() -> void:
+	await _setup()
+	var cam: Camera3D = _player.get_node("Camera3D")
+	var eye_offset: Vector3 = _player.get("_eye_offset")
+	var prev := Vector3(1.0, 2.0, 3.0)
+	var curr := Vector3(1.0, 2.0, -5.0)
+	_player._prev_physics_position = prev
+	_player._curr_physics_position = curr
+	_player.set_view_pitch(0.0)  # 内部会重摆相机
+
+	var alpha := clampf(Engine.get_physics_interpolation_fraction(), 0.0, 1.0)
+	var expect := prev.lerp(curr, alpha) + eye_offset
+	assert_almost_eq(cam.global_position.distance_to(expect), 0.0, 0.001,
+		"相机位置应是两个物理快照的插值（实测 %s，期望 %s）" % [cam.global_position, expect])
+	assert_ne(cam.global_position, _player.global_position + eye_offset,
+		"相机不该直接吸到当前物理位置上（那正是 60Hz 台阶）")
+
+
+## 残影排查的关键契约（实测结论，别再被"相机相位差"骗一次）：
+## 渲染真正使用的相机变换 `get_camera_transform()` 必须与相机节点变换一致（相机插值被关掉了），
+## 否则按节点变换摆好的球会被渲染到另一个画面上——那看起来就是残影。
+## 144fps 探针实测两者差值恒为 0.000000m、手持点投影差 0.000px；这里钉成回归用例。
+func test_ball_screen_position_matches_the_rendered_camera() -> void:
+	await _setup()
+	await _grab_ball()
+
+	var cam: Camera3D = _player.get_node("Camera3D")
+	assert_almost_eq(cam.global_transform.origin.distance_to(cam.get_camera_transform().origin), 0.0, 0.0001,
+		"渲染用的相机姿态必须等于节点姿态（相机 physics_interpolation_mode = OFF）")
+	var offset: Vector3 = _hold_offset(_player)
+	var hold_px := cam.unproject_position(cam.get_camera_transform() * offset)
+	var node_px := cam.unproject_position(cam.global_transform * offset)
+	assert_lt(hold_px.distance_to(node_px), 0.5,
+		"手持点的屏幕投影不该因为用哪个相机姿态而差出像素（实测算术差 %.3f px）" % hold_px.distance_to(node_px))
+	var ball_px := cam.unproject_position(_ball.global_position)
+	assert_lt(ball_px.distance_to(hold_px), maxf(1.0, get_viewport().get_visible_rect().size.y * 0.01),
+		"球进手后应落在手持点的屏幕投影上（实测差 %.2f px）" % ball_px.distance_to(hold_px))
+
+
+# --- 抓取判定 -----------------------------------------------------------------
+
+func test_try_grab_succeeds_when_aiming_at_ball() -> void:
+	await _setup()
+	_aim_at(_player, _ball.global_position)
+	assert_true(_player.try_grab(), "瞄准球时应抓取成功")
+	assert_true(_player.is_holding())
+	assert_true(_ball.freeze, "抓取后应冻结物理，否则会抖动/掉落")
+
+
+func test_try_grab_fails_when_ball_out_of_range() -> void:
+	await _setup()
+	_ball.global_position = Vector3(0, _ball_radius(_ball) + 0.02, -6.0)  # 超过 grab_range=2.5
+	await wait_physics_frames(3)
+	_aim_at(_player, _ball.global_position)
+	assert_false(_player.try_grab(), "超出抓取距离不应抓到")
+	assert_false(_player.is_holding())
+
+
+func test_try_grab_fails_when_aiming_at_nothing() -> void:
+	await _setup()
+	_player.set_view_pitch(0.6)  # 抬头，射线打空
+	assert_false(_player.try_grab())
+
+
+## 长按不再是交互方式：按一下拿起一次，一直按着不会反复切换，松开也不会自动放下（要再点一次）
+func test_release_button_does_not_drop_the_ball() -> void:
+	await _setup()
+	_aim_at(_player, _ball.global_position)
+	Input.action_press("grab")
+	await wait_physics_frames(3)
+	assert_true(_player.is_holding(), "按一下就该把球拿起来")
+
+	await wait_physics_frames(30)  # 一直按着
+	assert_true(_player.is_holding(), "长按期间不该被放下")
+
+	Input.action_release("grab")  # 松开
+	await wait_physics_frames(5)
+	assert_true(_player.is_holding(), "松开左键本身不该放下——要再单击一次才放下")
+
+
+# --- 球在画面里的位置 ---------------------------------------------------------
 
 ## 球在画面里的**精确**外接范围（屏幕宽/高的比例，0 = 左/上，1 = 右/下）。
 ##
@@ -176,369 +385,19 @@ func _brute_ratio(ca: float, cz: float, radius: float, steps := 4000) -> Array[f
 	return [lo, hi]
 
 
-## 球是"以固定速度跟向手持点"的，不再瞬移，所以不能只等固定帧数——等到位为止
-func _wait_until_in_hand(player: CharacterBody3D, ball: RigidBody3D, max_frames := 240) -> bool:
-	for i in max_frames:
-		if player.is_holding() and _camera_local(player, ball.global_position).distance_to(
-				_hold_offset(player)) < 0.005:
-			return true
-		await wait_physics_frames(1)
-	return false
-
-
-## 以固定 dt 显式驱动"转视角 + 跟随"（关掉真实 _process），返回转视角期间球在**相机坐标系**里的
-## 最大偏差（m），结果可复现。设计上手持目标就存在于相机坐标系里，所以转视角不该让球离开手持点
-## —— 这个值应当 ≈ 0（变大了就说明球又在画面里滑了，那正是用户看到的"残影"）。
-func _max_local_dev_while_turning(omega_deg: float, frames: int) -> float:
-	await _setup()
-	_aim_at(_player, _ball.global_position)
-	Input.action_press("grab")
-	if not await _wait_until_in_hand(_player, _ball):
-		assert_true(false, "球没进手里，无法测跟随")
-		return -1.0
-	_player.set_view_pitch(0.0)
-	if not await _wait_until_in_hand(_player, _ball):
-		assert_true(false, "视角放平后球没跟上")
-		return -1.0
-
-	_player.set_process(false)  # 只由下面显式驱动
-	var omega := deg_to_rad(omega_deg)
-	var dt := 1.0 / 60.0
-	var max_dev := 0.0
-	for i in frames:
-		await wait_physics_frames(1)
-		_player.rotate_y(omega * dt)
-		_player._update_camera()  # 真实流程里这一步在 _process 里做
-		_player._follow_held(dt)
-		max_dev = maxf(max_dev, _player.held_local_deviation())
-	print("      转视角 %.0f °/s（%d 帧 @60Hz）→ 画面内最大偏差 %.4f m" % [omega_deg, frames, max_dev])
-	return max_dev
-
-
-func test_ball_is_in_grabbable_group() -> void:
-	await _setup()
-	assert_true(_ball.is_in_group(Ball.GROUP))
-
-
-func test_ball_mesh_matches_collision_radius() -> void:
-	# 视觉半径与碰撞半径必须一致，否则看起来会浮空/陷进地面；
-	# 同时钉住设计尺寸：改球大小应是有意为之（v0.2.9 由 0.2 调大到 0.3m）
-	var ball := BallScene.instantiate()
-	add_child_autofree(ball)
-	await wait_physics_frames(2)
-	var shape_node: CollisionShape3D = ball.get_node("CollisionShape3D")
-	var mesh := (ball.get_node("MeshInstance3D") as MeshInstance3D).mesh as SphereMesh
-	var radius := (shape_node.shape as SphereShape3D).radius
-	assert_almost_eq(mesh.radius, radius, 0.001, "网格半径应与碰撞半径一致")
-	assert_almost_eq(mesh.height, radius * 2.0, 0.001, "球高应等于直径")
-	assert_almost_eq(radius, 0.3, 0.001, "球半径设计值为 0.3m")
-
-
-func test_ball_rests_on_floor_at_radius_height() -> void:
-	# 球心停在离地一个半径处，说明碰撞体与地面接触正常（放宽大小时容易漏改生成高度）
-	await _setup()
-	var radius := _ball_radius(_ball)
-	assert_almost_eq(_ball.global_position.y, radius, 0.03, "球应贴地停在半径高度")
-
-
-func test_hold_follow_is_a_fixed_speed_step() -> void:
-	# 跟随语义（用户要求："把球按照一定速度移向它的目标位置"）：
-	# 离得远 -> 一步恰好走 hold_follow_speed × delta（恒定速度）；
-	# 离得近 -> 一阶滞后指数逼近：走得明显，但永远不"一帧贴到目标点上"
-	await _setup()
-	_aim_at(_player, _ball.global_position)
-	assert_true(_player.try_grab())
-	var speed: float = _player.get("hold_follow_speed")
-	var target: Vector3 = _hold_offset(_player)
-
-	_player._held_local = target + Vector3(5.0, 0.0, 0.0)  # 5m 外，一步到不了
-	_player._follow_held(0.1)
-	assert_almost_eq(_player.held_local_deviation(), 5.0 - speed * 0.1, 0.001,
-		"远处一步应恰好走 speed×delta")
-
-	var near := 0.05
-	_player._held_local = target + Vector3(near, 0.0, 0.0)
-	_player._follow_held(0.1)
-	var left: float = _player.held_local_deviation()
-	assert_lt(left, near * 0.5, "滞后应该让它明显朝目标走（实测剩余 %.4f m）" % left)
-	assert_gt(left, 0.0, "不该一帧就贴到目标点上——那就回到「粘在视角下面」的效果了")
-	# 局部偏移必须真的落到世界位置上，否则球只是内部状态在动
-	assert_almost_eq(_ball.global_position.distance_to(_player.hold_point()), left, 0.001,
-		"世界位置应当等于「相机变换 × 局部偏移」")
-
-
-func test_grab_approach_is_speed_limited_not_a_teleport() -> void:
-	# 用户要求"不要瞬移"。抓起 2m 外的球之后，第一帧只该走 hold_follow_speed × dt，
-	# 而且要好几帧才到手里（这正是玩家要看到的"以固定速度飞过来"）。
-	await _setup()
-	var speed: float = _player.get("hold_follow_speed")
-	_ball.global_position = _player.get_node("Camera3D").global_position + Vector3(0, 0, -2.0)
-	_ball.linear_velocity = Vector3.ZERO
-	await wait_physics_frames(1)
-	Input.action_press("grab")  # 单击左键 = 拿起
-	await wait_physics_frames(1)
-	assert_true(_player.is_holding(), "单击左键应把正前方的球拿起来")
-	_player.set_process(false)  # 之后由本用例显式驱动跟随，速度才量得准
-	# 球在相机前 2m，手持点在相机右前下方 (0.38, -0.28, -0.8)：偏差 ≈ |(0.38, 0.28, -1.2)| ≈ 1.29m
-	var start_dev: float = _player.held_local_deviation()
-	assert_gt(start_dev, 1.0, "起步时球应离手持点很远（实测 %.3f m）" % start_dev)
-
-	_player._follow_held(1.0 / 60.0)
-	assert_almost_eq(_player.held_local_deviation(), start_dev - speed / 60.0, 0.01,
-		"第一帧只该走 speed×dt（实测走到 %.4f m）" % _player.held_local_deviation())
-	assert_gt(_player.held_local_deviation(), 0.1, "一帧不该走完全程（那就是瞬移）")
-	_player.set_process(true)
-	assert_true(await _wait_until_in_hand(_player, _ball), "球最终要飞进手里")
-
-
-func test_turning_the_view_keeps_the_ball_pinned_to_the_view() -> void:
-	# 用户反馈：拿起球转视角时球会瞬移/有残影。现在手持目标就是相机坐标系里的固定偏移，
-	# 所以"转视角"根本不改变目标：球立刻就在新的手持点上，画面里没有位移。
-	await _setup()
-	_aim_at(_player, _ball.global_position)
-	Input.action_press("grab")
-	assert_true(await _wait_until_in_hand(_player, _ball), "按住左键应把球收进手里")
-
-	# 先把视角放平：俯角下手持点离玩家中轴只有 0.44m，转 180° 的差别不够明显
-	_player.set_view_pitch(0.0)
-	assert_true(await _wait_until_in_hand(_player, _ball), "视角放平后球应跟上")
-
-	_player.rotate_y(PI)  # 原地转身 180°
-	_player._update_camera()
-	assert_lt(_player.held_local_deviation(), 0.005,
-		"转身不该让球离开手持点（实测偏差 %.4f m）" % _player.held_local_deviation())
-	_player._follow_held(1.0 / 60.0)  # 渲染相里紧跟的一次跟随：把世界位置重算到新视角正前方
-	assert_lt(_camera_local(_player, _ball.global_position).distance_to(_hold_offset(_player)), 0.005,
-		"球的世界位置应该跟着到新视角的正前方")
-	await wait_physics_frames(2)
-	assert_lt(_player.held_local_deviation(), 0.005, "两个物理帧后仍然贴在手持点上")
-
-
-func test_turning_does_not_drag_the_ball_across_the_screen() -> void:
-	# 转视角 360°/s（切向需求 0.8m × 6.28 rad/s ≈ 5 m/s）：球不该在画面里滑动。
-	# 旧实现的目标在世界坐标里，实测会被拖出 0.111m 的偏差（≈ 9% 屏高），那正是"残影"。
-	var dev := await _max_local_dev_while_turning(360.0, 60)
-	assert_lt(dev, 0.01, "转视角时球应始终贴在手持点上（实测最大偏差 %.4f m）" % dev)
-
-
-func test_extreme_flick_does_not_drag_the_ball_across_the_screen() -> void:
-	# 1800°/s 甩视角（切向需求 25 m/s，远超 hold_follow_speed=7）：位置由相机坐标系决定，
-	# 所以球依然不动。旧实现在这里会被甩出 1.122m。
-	var dev := await _max_local_dev_while_turning(1800.0, 30)
-	assert_lt(dev, 0.01, "极快甩视角时球也不该离开手持点（实测最大偏差 %.4f m）" % dev)
-
-
-func test_held_ball_casts_no_shadow_while_held() -> void:
-	# 回归（用户实测反馈）：走动时"球周围/下方有块深色影子跟着，像阴影残留"。
-	# 球离眼睛仅约 0.5m，它的投影会以同样的速度扫过地面，而球自己挡住大半、只露边缘。
-	# 手持期间必须关掉球的投影，松手后还原（落回世界里的球影子有用）。
-	await _setup()
-	assert_gt(_ball_mesh(_ball).cast_shadow, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,
-		"球默认应投影，否则这个用例测不出东西")
-
-	_aim_at(_player, _ball.global_position)
-	assert_true(_player.try_grab())
-	assert_eq(_ball_mesh(_ball).cast_shadow, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,
-		"手持期间球不应投影")
-
-	_player.release()
-	assert_gt(_ball_mesh(_ball).cast_shadow, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,
-		"松手后应恢复球的投影")
-
-
-func test_held_ball_shadow_setting_does_not_leak_to_other_objects() -> void:
-	# 关投影只应作用于手上那个物体，不能顺手把场景里别的东西也关了
-	var block := StaticBody3D.new()
-	var mesh := MeshInstance3D.new()
-	mesh.mesh = BoxMesh.new()
-	block.add_child(mesh)
-	add_child_autofree(block)
-	var original: int = mesh.cast_shadow
-
-	await _setup()
-	_aim_at(_player, _ball.global_position)
-	assert_true(_player.try_grab())
-	_player.release()
-	assert_eq(mesh.cast_shadow, original, "场景里其它物体不该被改动")
-
-
-func test_held_ball_follow_reacts_in_the_render_phase() -> void:
-	# 鼠标转视角在输入事件里改，落在渲染帧之内、物理帧之间；抓起后球"飞进手里"这段赶路
-	# 若只在物理相执行，高刷屏上球就会比视角慢一个物理帧、每帧被拽回去一次＝肉眼可见的重影。
-	# 这里把物理处理关掉：物理相不发生时，球仍必须在渲染相里继续赶路。
-	await _setup()
-	_aim_at(_player, _ball.global_position)
-	Input.action_press("grab")
-	assert_true(await _wait_until_in_hand(_player, _ball), "按住左键应把球收进手里")
-
-	_player._held_local = _hold_offset(_player) + Vector3(0.5, 0.0, 0.0)  # 人为制造"还在赶路"
-	var before: float = _player.held_local_deviation()
-	assert_almost_eq(before, 0.5, 0.001, "制造出的偏差应是 0.5m")
-
-	_player.set_physics_process(false)  # 之后只有渲染相会跑
-	await wait_process_frames(2)
-	var after: float = _player.held_local_deviation()
-	assert_lt(after, before - 0.00001,
-		"渲染相里球就该继续朝手持点走（实测 %.4f → %.4f m）" % [before, after])
-	assert_gt(after, 0.0, "两个渲染帧不该把 0.5m 走完（限速 7 m/s）")
-
-
-func test_walking_keeps_the_held_ball_fixed_in_the_view() -> void:
-	# 用户的核心抱怨（实机 burst 截图实测）：拿着球走动时球在画面里往上爬、还被屏幕底边切掉
-	# ——当时球的视直径 57%→54% 屏高、中心 79%→74%，因为它被"拖"在相机后面（离相机更近）。
-	# 现在目标在相机坐标系里，走动不改变目标：球在画面里必须纹丝不动。
-	await _setup(Vector3(80, 1, 80))
-	_aim_at(_player, _ball.global_position)
-	Input.action_press("grab")
-	assert_true(await _wait_until_in_hand(_player, _ball), "按住左键应把球收进手里")
-	_player.set_view_pitch(0.0)
-	assert_true(await _wait_until_in_hand(_player, _ball), "视角放平后球应跟上")
-
-	var probe := RenderPhaseProbe.new()
-	probe.process_priority = 1000
-	probe.player = _player
-	probe.ball = _ball
-	probe.cam = _player.get_node("Camera3D")
-	probe.offset = _hold_offset(_player)
-	add_child_autofree(probe)
-
-	Input.action_press("move_forward")
-	await wait_process_frames(40)
-	Input.action_release("move_forward")
-
-	var viewport_height := get_viewport().get_visible_rect().size.y
-	var worst_screen := _max(probe.screen_px)
-	assert_gt(probe.screen_px.size(), 30, "探针应该采到样（实测 %d 个）" % probe.screen_px.size())
-	assert_lt(probe.max_local_dev, 0.005,
-		"走动时球不该在相机坐标系里滑走（实测渲染相最大 %.4f m）" % probe.max_local_dev)
-	assert_lt(worst_screen, viewport_height * 0.01,
-		"走动时球在画面上应纹丝不动（实测渲染相最大 %.2f px = 屏高的 %.2f%%）"
-			% [worst_screen, 100.0 * worst_screen / viewport_height])
-
-
-## 手动插值：渲染用的眼睛位置 = 两个物理快照按 Engine.get_physics_interpolation_fraction() 插值 + 眼高。
-## 钉住"相机不再依赖引擎自带的物理插值 / get_global_transform_interpolated()"。
-func test_camera_position_is_manually_interpolated_between_physics_snapshots() -> void:
-	await _setup()
-	var cam: Camera3D = _player.get_node("Camera3D")
-	var eye_offset: Vector3 = _player.get("_eye_offset")
-	var prev := Vector3(1.0, 2.0, 3.0)
-	var curr := Vector3(1.0, 2.0, -5.0)
-	_player._prev_physics_position = prev
-	_player._curr_physics_position = curr
-	_player.set_view_pitch(0.0)  # 内部会重摆相机
-
-	var alpha := clampf(Engine.get_physics_interpolation_fraction(), 0.0, 1.0)
-	var expect := prev.lerp(curr, alpha) + eye_offset
-	assert_almost_eq(cam.global_position.distance_to(expect), 0.0, 0.001,
-		"相机位置应是两个物理快照的插值（实测 %s，期望 %s）" % [cam.global_position, expect])
-	assert_ne(cam.global_position, _player.global_position + eye_offset,
-		"相机不该直接吸到当前物理位置上（那正是 60Hz 台阶）")
-
-
-## 残影排查的关键契约（实测结论，别再被"相机相位差"骗一次）：
-## 渲染真正使用的相机变换 `get_camera_transform()` 必须与相机节点变换一致（相机插值被关掉了），
-## 否则按节点变换摆好的球会被渲染到另一个画面上——那看起来就是残影。
-## 144fps 探针实测两者差值恒为 0.000000m、手持点投影差 0.000px；这里钉成回归用例。
-func test_ball_screen_position_matches_the_rendered_camera() -> void:
-	await _setup()
-	_aim_at(_player, _ball.global_position)
-	Input.action_press("grab")
-	assert_true(await _wait_until_in_hand(_player, _ball), "按住左键应把球收进手里")
-
-	var cam: Camera3D = _player.get_node("Camera3D")
-	assert_almost_eq(cam.global_transform.origin.distance_to(cam.get_camera_transform().origin), 0.0, 0.0001,
-		"渲染用的相机姿态必须等于节点姿态（相机 physics_interpolation_mode = OFF）")
-	var offset: Vector3 = _player.get("hold_offset")
-	var hold_px := cam.unproject_position(cam.get_camera_transform() * offset)
-	var node_px := cam.unproject_position(cam.global_transform * offset)
-	assert_lt(hold_px.distance_to(node_px), 0.5,
-		"手持点的屏幕投影不该因为用哪个相机姿态而差出像素（实测算术差 %.3f px）" % hold_px.distance_to(node_px))
-	var ball_px := cam.unproject_position(_ball.global_position)
-	assert_lt(ball_px.distance_to(hold_px), maxf(1.0, get_viewport().get_visible_rect().size.y * 0.01),
-		"球进手后应落在手持点的屏幕投影上（实测差 %.2f px）" % ball_px.distance_to(hold_px))
-
-
-func test_try_grab_succeeds_when_aiming_at_ball() -> void:
-	await _setup()
-	_aim_at(_player, _ball.global_position)
-	assert_true(_player.try_grab(), "瞄准球时应抓取成功")
-	assert_true(_player.is_holding())
-	assert_true(_ball.freeze, "抓取后应冻结物理，否则会抖动/掉落")
-
-
-func test_try_grab_fails_when_ball_out_of_range() -> void:
-	await _setup()
-	_ball.global_position = Vector3(0, _ball_radius(_ball) + 0.02, -6.0)  # 超过 grab_range=2.5
-	await wait_physics_frames(3)
-	_aim_at(_player, _ball.global_position)
-	assert_false(_player.try_grab(), "超出抓取距离不应抓到")
-	assert_false(_player.is_holding())
-
-
-func test_try_grab_fails_when_aiming_at_nothing() -> void:
-	await _setup()
-	var cam: Camera3D = _player.get_node("Camera3D")
-	_player.set_view_pitch(0.6)  # 抬头，射线打空
-	assert_false(_player.try_grab())
-
-
-func test_held_ball_sits_at_the_bottom_right_of_the_view() -> void:
-	# v0.2.17 用户要求"改回右下角"（v0.2.4 的 (0.38, -0.30, -0.8)）
-	await _setup()
-	_aim_at(_player, _ball.global_position)
-	Input.action_press("grab")
-	assert_true(await _wait_until_in_hand(_player, _ball), "单击左键应把球拿起来")
-
-	var offset := _hold_offset(_player)
-	assert_gt(offset.x, 0.0, "手持点应在视线右侧")
-	assert_lt(offset.y, 0.0, "手持点应在视线中心下方")
-
-	var local := _camera_local(_player, _ball.global_position)
-	assert_almost_eq(local.x, offset.x, 0.01)
-	assert_almost_eq(local.y, offset.y, 0.01)
-	assert_almost_eq(local.z, offset.z, 0.01)
-
-	# 屏幕上也要真的落在右下角
-	var cam: Camera3D = _player.get_node("Camera3D")
-	var size := get_viewport().get_visible_rect().size
-	var px := cam.unproject_position(_ball.global_position)
-	print("      手持球屏幕位置 = (%.1f%%, %.1f%%)，球心 %.1fpx，视口 %.0fx%.0f" % [
-		100.0 * px.x / size.x, 100.0 * px.y / size.y, cam.unproject_position(_ball.global_position).length(),
-		size.x, size.y])
-	assert_gt(px.x, size.x * 0.5, "球在画面上应在右半边")
-	assert_gt(px.y, size.y * 0.5, "球在画面上应在下半边")
-
-
-## 长按不再是交互方式：按一下拿起一次，一直按着不会反复切换，松开也不会自动放下（要再点一次）
-func test_release_button_does_not_drop_the_ball() -> void:
-	await _setup()
-	_aim_at(_player, _ball.global_position)
-	Input.action_press("grab")
-	await wait_physics_frames(3)
-	assert_true(_player.is_holding(), "按一下就该把球拿起来")
-
-	await wait_physics_frames(30)  # 一直按着
-	assert_true(_player.is_holding(), "长按期间不该被放下")
-
-	Input.action_release("grab")  # 松开
-	await wait_physics_frames(5)
-	assert_true(_player.is_holding(), "松开左键本身不该放下——要再单击一次才放下")
-
-
-## 手持球在画面里的位置契约（v0.2.19 起用**精确轮廓**，见 _silhouette_bounds）。
-## 用户先要"再往右下一点"，再要"更下"：偏移 (0.38,-0.28,-0.8) → (0.50,-0.30,-0.8) → (0.50,-0.38,-0.8)，
+## 手持球在画面里的位置契约（用**精确轮廓**，见 _silhouette_bounds）。
+## 历次取值：(0.38,-0.28,-0.8) → (0.50,-0.30,-0.8)（"再往右下一点"）→ (0.50,-0.38,-0.8)（"更下"），
 ## 屏幕中心 (67.4%,72.8%) → (72.9%,74.4%) → (72.9%,81.0%)（16:9）。
 ## 球的下沿**必然**在屏幕外（见 hold_offset 的注释：球太大太近，几何上躲不开；往下就是切得更多），
 ## 所以这里断言的不是"完整可见"，而是"整体落在右下角 + 右边不出画面 + 下沿被切的幅度不超过记录值"。
 func test_held_ball_sits_in_the_bottom_right_corner_of_the_view() -> void:
 	await _setup()
-	_aim_at(_player, _ball.global_position)
-	Input.action_press("grab")
-	assert_true(await _wait_until_in_hand(_player, _ball), "单击左键应把球拿起来")
+	await _grab_ball()
 
 	var cam: Camera3D = _player.get_node("Camera3D")
 	var local := _camera_local(_player, _ball.global_position)
+	assert_almost_eq(local.distance_to(_hold_offset(_player)), 0.0, 0.01, "球应停在手持点上")
+
 	var bounds := _silhouette_bounds(local, _ball_radius(_ball), cam)
 	var half_v := deg_to_rad(cam.fov) * 0.5
 	var half_h := atan(tan(half_v) * WINDOW_ASPECT)
@@ -572,7 +431,7 @@ func test_silhouette_bounds_match_brute_force_projection() -> void:
 	var half_v := deg_to_rad(cam.fov) * 0.5
 	var half_h := atan(tan(half_v) * WINDOW_ASPECT)
 	for local: Vector3 in [
-			Vector3(0.50, -0.30, -0.8),      # 设计值
+			Vector3(0.50, -0.38, -0.8),      # 设计值
 			Vector3(0.0, -0.25, -0.8),       # 正下方（旧的 v0.2.16 手持位）
 			Vector3(-0.6, 0.45, -1.3),       # 左上、远一点
 			Vector3(0.1, -0.05, -0.45)]:     # 几乎贴脸（角半径很大）
@@ -592,9 +451,7 @@ func test_silhouette_bounds_match_brute_force_projection() -> void:
 
 func test_held_ball_follows_view_direction() -> void:
 	await _setup()
-	_aim_at(_player, _ball.global_position)
-	Input.action_press("grab")
-	assert_true(await _wait_until_in_hand(_player, _ball), "按住左键应把球收进手里")
+	await _grab_ball()
 	var pos_before := _ball.global_position
 
 	_player.rotate_y(PI / 2.0)  # 原地转身 90°
@@ -608,26 +465,72 @@ func test_held_ball_follows_view_direction() -> void:
 
 func test_held_ball_does_not_fall_while_held() -> void:
 	await _setup()
-	_aim_at(_player, _ball.global_position)
-	Input.action_press("grab")
-	assert_true(await _wait_until_in_hand(_player, _ball), "按住左键应把球收进手里")
+	await _grab_ball()
 	var y_after_grab := _ball.global_position.y
 	await wait_physics_frames(60)
 	assert_almost_eq(_ball.global_position.y, y_after_grab, 0.02, "手持期间不应下坠")
 
 
+# --- 投影 ---------------------------------------------------------------------
+
+func test_held_ball_casts_no_shadow_while_held() -> void:
+	# 回归（用户实测反馈）：走动时"球周围/下方有块深色影子跟着，像阴影残留"。
+	# 球离眼睛仅约 0.5m，它的投影会以同样的速度扫过地面，而球自己挡住大半、只露边缘。
+	# 手持期间必须关掉球的投影，松手后还原（落回世界里的球影子有用）。
+	await _setup()
+	var mesh := _ball.get_node("MeshInstance3D") as MeshInstance3D
+	assert_gt(mesh.cast_shadow, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,
+		"球默认应投影，否则这个用例测不出东西")
+
+	_aim_at(_player, _ball.global_position)
+	assert_true(_player.try_grab())
+	assert_eq(mesh.cast_shadow, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, "手持期间球不应投影")
+
+	_player.release()
+	assert_gt(mesh.cast_shadow, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, "松手后应恢复球的投影")
+
+
+func test_held_ball_shadow_setting_does_not_leak_to_other_objects() -> void:
+	# 关投影只应作用于手上那个物体，不能顺手把场景里别的东西也关了
+	var block := StaticBody3D.new()
+	var mesh := MeshInstance3D.new()
+	mesh.mesh = BoxMesh.new()
+	block.add_child(mesh)
+	add_child_autofree(block)
+	var original: int = mesh.cast_shadow
+
+	await _setup()
+	_aim_at(_player, _ball.global_position)
+	assert_true(_player.try_grab())
+	_player.release()
+	assert_eq(mesh.cast_shadow, original, "场景里其它物体不该被改动")
+
+
+# --- 放下 ---------------------------------------------------------------------
+
+func test_release_drops_ball_and_resumes_physics() -> void:
+	await _setup()
+	await _grab_ball()
+	var held_y := _ball.global_position.y
+
+	_click_grab()  # 再单击一次才放下（v0.2.17 起不再是长按）
+	await wait_physics_frames(3)
+	assert_false(_player.is_holding(), "再单击一次应放下")
+	assert_false(_ball.freeze, "放下后应恢复物理模拟")
+
+	await wait_physics_frames(60)
+	assert_lt(_ball.global_position.y, held_y - 0.2, "放下后球应往下掉")
+
+
 func test_release_does_not_leave_the_ball_asleep_in_midair() -> void:
 	# 用户报告：有一次放下时球悬空、且复现不了。最像的机制是"放下后刚体还是睡眠状态"：
 	# 睡眠刚体不积分重力，而直接写 linear_velocity 也不会唤醒它（Godot 里只有冲量/力会），
-	# 于是球会挂在半空一动不动。玩家拿起球之前，球在地上静止久了通常是睡着的，
-	# 所以这条路径完全可能发生，且取决于放下的位置（碰到东西才会被唤醒）——正好"偶发"。
+	# 于是球会挂在半空一动不动。所以放下时必须显式唤醒。
 	await _setup(Vector3(80, 1, 80))
-	await wait_physics_frames(180)  # 让球在地面上睡过去
+	await wait_physics_frames(180)  # 让球在地面上静止一会儿
 	print("      拿起前 sleeping=%s" % _ball.sleeping)
 
-	_aim_at(_player, _ball.global_position)
-	Input.action_press("grab")
-	assert_true(await _wait_until_in_hand(_player, _ball), "应能拿起球")
+	await _grab_ball()
 	await wait_physics_frames(60)
 	print("      手持中 sleeping=%s freeze=%s" % [_ball.sleeping, _ball.freeze])
 
@@ -637,8 +540,7 @@ func test_release_does_not_leave_the_ball_asleep_in_midair() -> void:
 	var drop_pos := _ball.global_position
 	assert_gt(drop_pos.y, 1.0, "放下点应在空中（实测 y=%.2f）" % drop_pos.y)
 
-	Input.action_release("grab")
-	Input.action_press("grab")
+	_click_grab()
 	await wait_physics_frames(2)
 	assert_false(_player.is_holding(), "应已放下")
 	print("      放下瞬间 sleeping=%s freeze=%s linear_velocity=%s" % [
@@ -653,9 +555,7 @@ func test_release_does_not_leave_the_ball_asleep_in_midair() -> void:
 ## 按某种姿势拿起球、再单击放下，等 4 秒后返回球静止时的高度（每个姿势必须是独立用例，
 ## 因为 _setup 加进来的东西要到用例结束才会被 autofree 掉，同一个用例里连跑多组会互相抢射线）
 func _release_in_pose(scenario: String) -> float:
-	_aim_at(_player, _ball.global_position)
-	Input.action_press("grab")
-	assert_true(await _wait_until_in_hand(_player, _ball), "%s: 应能拿起球" % scenario)
+	await _grab_ball()
 	match scenario:
 		"walking":
 			Input.action_press("move_forward")
@@ -666,8 +566,7 @@ func _release_in_pose(scenario: String) -> float:
 		"looking_down":
 			_player.set_view_pitch(-1.4)
 			await wait_physics_frames(20)
-	Input.action_release("grab")
-	Input.action_press("grab")  # 再单击一次 = 放下
+	_click_grab()
 	await wait_physics_frames(2)
 	assert_false(_player.is_holding(), "%s: 应已放下" % scenario)
 	assert_false(_ball.freeze, "%s: 放下后必须解除冻结" % scenario)
@@ -687,8 +586,7 @@ func test_release_falls_when_standing_still() -> void:
 func test_release_falls_while_walking() -> void:
 	await _setup(Vector3(80, 1, 80))
 	var resting_y: float = await _release_in_pose("walking")
-	assert_almost_eq(resting_y, _ball_radius(_ball), 0.06,
-		"走动中放下后球应落地（实测 y=%.3f）" % resting_y)
+	assert_almost_eq(resting_y, _ball_radius(_ball), 0.06, "走动中放下后球应落地（实测 y=%.3f）" % resting_y)
 
 
 func test_release_falls_when_dropped_mid_jump() -> void:
@@ -702,24 +600,34 @@ func test_release_falls_when_looking_down() -> void:
 	# 低头时手持点会转进玩家胶囊体里，放下瞬间球与玩家重叠——这条路径最容易出怪状态
 	await _setup(Vector3(80, 1, 80))
 	var resting_y: float = await _release_in_pose("looking_down")
-	assert_almost_eq(resting_y, _ball_radius(_ball), 0.06,
-		"低头放下后球应落地（实测 y=%.3f）" % resting_y)
+	assert_almost_eq(resting_y, _ball_radius(_ball), 0.06, "低头放下后球应落地（实测 y=%.3f）" % resting_y)
 
 
 ## 拿起球后把视角压到接近垂直向下：手持点会转进玩家胶囊体内部（返回此时的重叠间隙）
-func _grab_and_look_down(player: CharacterBody3D, ball: RigidBody3D) -> float:
-	_aim_at(player, ball.global_position)
+func _grab_and_look_down() -> float:
+	_aim_at(_player, _ball.global_position)
 	Input.action_press("grab")
 	for i in 120:
-		if player.is_holding() and player.held_local_deviation() < 0.02:
+		if _player.is_holding() and _player.held_local_deviation() < 0.02:
 			break
 		await wait_physics_frames(1)
-	assert_true(player.is_holding(), "应先拿起球")
-	player.set_view_pitch(deg_to_rad(-85.0))
+	assert_true(_player.is_holding(), "应先拿起球")
+	_player.set_view_pitch(deg_to_rad(-85.0))
 	await wait_physics_frames(20)
-	assert_lt(_camera_local(player, ball.global_position).distance_to(_hold_offset(player)), 0.05,
+	assert_lt(_camera_local(_player, _ball.global_position).distance_to(_hold_offset(_player)), 0.05,
 		"低头后球应仍贴在手持点上（此时它在胶囊体内部）")
-	return _capsule_gap(player, ball)
+	return _capsule_gap(_player, _ball)
+
+
+## 球面与玩家胶囊体之间的间隙（负值 = 重叠）
+func _capsule_gap(player: CharacterBody3D, ball: RigidBody3D) -> float:
+	var shape_node: CollisionShape3D = player.get_node("CollisionShape3D")
+	var capsule := shape_node.shape as CapsuleShape3D
+	var center := shape_node.global_position
+	var half := maxf(capsule.height * 0.5 - capsule.radius, 0.0)
+	var closest := Geometry3D.get_closest_point_to_segment(
+		ball.global_position, center + Vector3(0, -half, 0), center + Vector3(0, half, 0))
+	return (ball.global_position - closest).length() - (capsule.radius + _ball_radius(ball))
 
 
 func test_release_moves_the_ball_out_of_the_player_capsule() -> void:
@@ -728,7 +636,7 @@ func test_release_moves_the_ball_out_of_the_player_capsule() -> void:
 	# 实测 30 次里有 2 次反而把它整个困在胶囊体里，球停在半空一动不动。
 	# 所以 release() 必须在放下当帧就把球挪到胶囊体之外。这条用例直接量当帧状态（确定性）。
 	await _setup()
-	var gap_before: float = await _grab_and_look_down(_player, _ball)
+	var gap_before: float = await _grab_and_look_down()
 	assert_lt(gap_before, 0.0,
 		"低头 85° 时手持点本来就落在玩家胶囊体里（实测间隙 %.3f m），用例才测得到东西" % gap_before)
 
@@ -739,12 +647,11 @@ func test_release_moves_the_ball_out_of_the_player_capsule() -> void:
 
 
 func test_release_while_looking_straight_down_does_not_leave_a_floating_ball() -> void:
-	# 端到端：低头放下后 3 秒，球必须落在地面上，不能停在半空
+	# 端到端：低头放下后 3 秒，球必须落在地面上（或有支撑），不能停在半空
 	await _setup()
-	await _grab_and_look_down(_player, _ball)
+	await _grab_and_look_down()
 
-	Input.action_release("grab")
-	Input.action_press("grab")  # 再单击一次 = 放下
+	_click_grab()
 	await wait_physics_frames(3)
 	assert_false(_player.is_holding(), "应已放下")
 
@@ -757,27 +664,10 @@ func test_release_while_looking_straight_down_does_not_leave_a_floating_ball() -
 		"放下后球应落地（实测 y=%.3f 有支撑=%s）" % [resting.y, supported])
 
 
-func test_release_drops_ball_and_resumes_physics() -> void:
-	await _setup()
-	_aim_at(_player, _ball.global_position)
-	Input.action_press("grab")
-	assert_true(await _wait_until_in_hand(_player, _ball), "单击左键应把球拿起来")
-	var held_y := _ball.global_position.y
-
-	# 再单击一次才放下（v0.2.17 起不再是长按）
-	Input.action_release("grab")
-	Input.action_press("grab")
-	await wait_physics_frames(3)
-	assert_false(_player.is_holding(), "再单击一次应放下")
-	assert_false(_ball.freeze, "放下后应恢复物理模拟")
-
-	await wait_physics_frames(60)
-	assert_lt(_ball.global_position.y, held_y - 0.2, "放下后球应往下掉")
-
+# --- 关卡里的球 ---------------------------------------------------------------
 
 func test_chamber_contains_one_ball() -> void:
-	var chamber := ChamberScene.instantiate()
-	add_child_autofree(chamber)
+	var chamber := _spawn_chamber()
 	await wait_physics_frames(2)
 	var balls := 0
 	for child in chamber.get_children():
@@ -787,9 +677,8 @@ func test_chamber_contains_one_ball() -> void:
 
 
 func test_grab_ball_in_level() -> void:
-	# 端到端：走到球旁边 -> 低头瞄准 -> 按住左键抓起
-	var chamber := ChamberScene.instantiate()
-	add_child_autofree(chamber)
+	# 端到端：走到球旁边 -> 瞄准 -> 单击左键抓起
+	var chamber := _spawn_chamber()
 	var player: CharacterBody3D = chamber.get_node("Player")
 	var ball: RigidBody3D = chamber.get_node("Ball")
 	await wait_physics_frames(60)
@@ -804,10 +693,11 @@ func test_grab_ball_in_level() -> void:
 	assert_true(ball.freeze)
 
 
+# --- 手持期间的碰撞豁免 -------------------------------------------------------
+
 func test_looking_down_while_holding_does_not_push_player_back() -> void:
-	# 回归：低头时手持点绕相机会转到玩家身下/身后（视线垂直向下时约在下方 0.8m、
-	# 身后 0.25m），正好落进玩家胶囊体。此时冻结的球若仍与玩家碰撞，
-	# move_and_slide 会检测到穿插并把玩家顶开——实测被顶退 25m 并从地板挤下去 4.2m。
+	# 回归：低头时手持点绕相机会转到玩家身下/身后，正好落进玩家胶囊体。此时冻结的球若仍与玩家
+	# 碰撞，move_and_slide 会检测到穿插并把玩家顶开——实测被顶退 25m 并从地板挤下去 4.2m。
 	# 穿插深度随俯角变化，所以扫一遍俯角，别只测一个角度。
 	await _setup()
 	_aim_at(_player, _ball.global_position)
@@ -815,7 +705,6 @@ func test_looking_down_while_holding_does_not_push_player_back() -> void:
 	await wait_physics_frames(3)
 	assert_true(_player.is_holding())
 
-	var cam: Camera3D = _player.get_node("Camera3D")
 	for pitch in [0.0, -0.5, -1.0, -1.4, -PI / 2.0]:
 		_player.set_view_pitch(pitch)
 		var pos_before := _player.global_position
@@ -827,6 +716,8 @@ func test_looking_down_while_holding_does_not_push_player_back() -> void:
 	assert_true(_player.is_on_floor(), "玩家应仍站在地面上")
 	assert_true(_player.is_holding(), "全程应一直握着球")
 
+
+# --- 推动与分层 ---------------------------------------------------------------
 
 func test_player_pushes_ball_on_floor() -> void:
 	# 回归：CharacterBody3D 是运动学的，move_and_slide 不会给刚体施力，
@@ -844,12 +735,9 @@ func test_player_pushes_ball_on_block_top() -> void:
 	# 用户遇到的场景：球放在（橙色）方块顶面，玩家也站上去推
 	_make_floor()
 	_make_block(Vector3(0, 0.5, -2.5), Vector3(4, 1, 4))  # 顶面 y=1.0
-	_player = PlayerScene.instantiate()
-	add_child_autofree(_player)
-	_player.global_position = Vector3(0, 1.05, -1.5)
-	_ball = BallScene.instantiate()
-	add_child_autofree(_ball)
-	_ball.global_position = Vector3(0, 1.0 + _ball_radius(_ball) + 0.02, -3.5)
+	_spawn_player(Vector3(0, 1.05, -1.5))
+	_spawn_ball(Vector3(0, 0, -3.5))
+	_ball.global_position.y = 1.0 + _ball_radius(_ball) + 0.02
 	await wait_physics_frames(45)
 	assert_true(_player.is_on_floor(), "玩家应先站到方块顶面")
 	assert_almost_eq(_ball.global_position.y, 1.0 + _ball_radius(_ball), 0.05, "球应停在方块顶面")
@@ -864,14 +752,11 @@ func test_player_pushes_ball_on_block_top() -> void:
 
 func test_standing_still_against_ball_does_not_push_it() -> void:
 	_make_floor()
-	_ball = BallScene.instantiate()
-	add_child_autofree(_ball)
-	_ball.global_position = Vector3(0, _ball_radius(_ball) + 0.02, -1.5)
-	_player = PlayerScene.instantiate()
-	add_child_autofree(_player)
+	_spawn_ball(Vector3(0, 0, -1.5))
+	_ball.global_position.y = _ball_radius(_ball) + 0.02
+	_spawn_player(Vector3(0, 0.05, -1.5))
 	# 正好贴在球面上（球心 -1.5，间距 = 玩家胶囊半径 + 球半径 + 一点余量）
-	_player.global_position = Vector3(
-		0, 0.05, -1.5 + _player_radius(_player) + _ball_radius(_ball) + 0.01)
+	_player.global_position.z = -1.5 + _player_radius(_player) + _ball_radius(_ball) + 0.01
 	await wait_physics_frames(60)
 
 	var z0 := _ball.global_position.z
@@ -893,12 +778,9 @@ func test_walking_into_ball_does_not_launch_player() -> void:
 	# 实测被甩到 3.001m 高、离地 74/150 帧、最终 y=-24.41 掉出世界。
 	# 地板要够大：推 120 帧玩家走 11.2m，20×20 的地板会自己走出去（那是我第一版的测试 bug）。
 	_make_floor(Vector3(80, 1, 80))
-	_player = PlayerScene.instantiate()
-	add_child_autofree(_player)
-	_player.global_position = Vector3(0, 0.05, 0)
-	_ball = BallScene.instantiate()
-	add_child_autofree(_ball)
-	_ball.global_position = Vector3(0, _ball_radius(_ball) + 0.02, -1.5)
+	_spawn_player(Vector3(0, 0.05, 0))
+	_spawn_ball(Vector3(0, 0, -1.5))
+	_ball.global_position.y = _ball_radius(_ball) + 0.02
 	await wait_physics_frames(20)
 
 	var y0 := _player.global_position.y

@@ -1,11 +1,10 @@
-extends GutTest
+extends "res://test/scene_case.gd"
 
-const ChamberScene := preload("res://scenes/levels/chamber_01.tscn")
+## 关卡（chamber_01）的生成结果契约：地形、光照、玻璃、可站立平台。
 
 
 func test_chamber_generates_terrain_bodies() -> void:
-	var chamber := ChamberScene.instantiate()
-	add_child_autofree(chamber)
+	var chamber := _spawn_chamber()
 	await wait_physics_frames(2)
 	var bodies := 0
 	for child in chamber.get_children():
@@ -15,16 +14,13 @@ func test_chamber_generates_terrain_bodies() -> void:
 
 
 func test_floor_exists_and_player_stands_on_it() -> void:
-	var chamber := ChamberScene.instantiate()
-	add_child_autofree(chamber)
-	var player: CharacterBody3D = chamber.get_node("Player")
+	_spawn_chamber_with_player()
 	await wait_physics_frames(40)
-	assert_true(player.is_on_floor())
+	assert_true(_player.is_on_floor())
 
 
 func test_chamber_has_interior_lights() -> void:
-	var chamber := ChamberScene.instantiate()
-	add_child_autofree(chamber)
+	var chamber := _spawn_chamber()
 	await wait_physics_frames(2)
 	var omnis := 0
 	var shadows := 0
@@ -38,21 +34,18 @@ func test_chamber_has_interior_lights() -> void:
 
 
 func test_jumpable_platform_top_is_reachable() -> void:
-	var chamber := ChamberScene.instantiate()
-	add_child_autofree(chamber)
-	var player: CharacterBody3D = chamber.get_node("Player")
+	_spawn_chamber_with_player()
 	await wait_physics_frames(5)
-	player.global_position = Vector3(4, 1.2, 0)
-	player.velocity = Vector3.ZERO
+	_player.global_position = Vector3(4, 1.2, 0)
+	_player.velocity = Vector3.ZERO
 	await wait_physics_frames(30)
-	assert_lt(absf(player.global_position.y - 1.0), 0.1)
-	assert_true(player.is_on_floor())
+	assert_lt(absf(_player.global_position.y - 1.0), 0.1)
+	assert_true(_player.is_on_floor())
 
 
 func test_glass_is_clear_and_casts_no_shadow() -> void:
 	# 玻璃要够透明，且不能投实心阴影——投阴影会把它挡住的画面压暗，看起来像不透明
-	var chamber := ChamberScene.instantiate()
-	add_child_autofree(chamber)
+	var chamber := _spawn_chamber()
 	await wait_physics_frames(2)
 	var glass := 0
 	for child in chamber.get_children():

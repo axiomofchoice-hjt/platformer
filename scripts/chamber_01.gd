@@ -25,7 +25,7 @@ const LIGHT_CORNERS: Array[Vector3] = [
 	Vector3(6.5, 6.8, 6.5),
 ]
 
-var _materials := {}
+var _materials: Dictionary[String, StandardMaterial3D] = {}
 var _block_index := 0
 var _shot_index := 0
 

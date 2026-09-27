@@ -132,11 +132,8 @@ func _push_rigid_bodies(pre_velocity: Vector3) -> void:
 	var already_pushed: Array[RigidBody3D] = []
 	for i in get_slide_collision_count():
 		var collision := get_slide_collision(i)
-		var collider := collision.get_collider()
-		if not (collider is RigidBody3D):
-			continue
-		var body := collider as RigidBody3D
-		if body == _held or body in already_pushed:
+		var body := collision.get_collider() as RigidBody3D
+		if body == null or body == _held or body in already_pushed:
 			continue
 		already_pushed.append(body)
 		# 只在水平方向推，避免把物体压进地面或被行走时的法线抬起来

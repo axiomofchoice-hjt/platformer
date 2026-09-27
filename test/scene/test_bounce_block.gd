@@ -1,7 +1,4 @@
-extends GutTest
-
-const PlayerScene := preload("res://scenes/player.tscn")
-const ChamberScene := preload("res://scenes/levels/chamber_01.tscn")
+extends "res://test/scene_case.gd"
 
 const PAD_TOP := 0.0
 const DROP_HEIGHT := 4.0
@@ -23,17 +20,11 @@ func _make_pad(bounce: bool) -> StaticBody3D:
 
 
 func _make_player() -> CharacterBody3D:
-	var player: CharacterBody3D = PlayerScene.instantiate()
-	add_child_autofree(player)
-	player.global_position = Vector3(0, DROP_HEIGHT, 0)
-	return player
+	return _spawn_player(Vector3(0, DROP_HEIGHT, 0))
 
 
 func _make_player_at(height: float) -> CharacterBody3D:
-	var player: CharacterBody3D = PlayerScene.instantiate()
-	add_child_autofree(player)
-	player.global_position = Vector3(0, height, 0)
-	return player
+	return _spawn_player(Vector3(0, height, 0))
 
 
 func _velocity_y(body: Node3D) -> float:
@@ -132,8 +123,7 @@ func test_impact_from_4m_bounces_back_at_about_95_percent() -> void:
 
 
 func test_chamber_contains_bounce_pads() -> void:
-	var chamber := ChamberScene.instantiate()
-	add_child_autofree(chamber)
+	var chamber := _spawn_chamber()
 	await wait_physics_frames(2)
 	var pads := 0
 	for child in chamber.get_children():
@@ -144,8 +134,7 @@ func test_chamber_contains_bounce_pads() -> void:
 
 func test_player_bounces_on_level_pad() -> void:
 	# 端到端：直接落到关卡里那块方块上（中心 0,0.15,-6，顶面 y=0.3）
-	var chamber := ChamberScene.instantiate()
-	add_child_autofree(chamber)
+	var chamber := _spawn_chamber()
 	var player: CharacterBody3D = chamber.get_node("Player")
 	await wait_physics_frames(2)
 	player.global_position = Vector3(0, DROP_HEIGHT, -6)

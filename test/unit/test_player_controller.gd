@@ -1,13 +1,6 @@
-extends GutTest
+extends "res://test/scene_case.gd"
 
-const PlayerScene := preload("res://scenes/player.tscn")
-
-
-func _spawn_player() -> CharacterBody3D:
-	var player := PlayerScene.instantiate()
-	add_child_autofree(player)
-	player.global_position = Vector3.ZERO
-	return player
+## 玩家控制器的单元用例：移动方向、跳跃、重力、视角、相机高度。
 
 
 func test_forward_moves_negative_z() -> void:
@@ -41,17 +34,10 @@ func test_yaw_rotates_movement_direction() -> void:
 
 
 func test_jump_applies_velocity() -> void:
-	var player := _spawn_player()
-	var floor_body := StaticBody3D.new()
-	var shape := CollisionShape3D.new()
-	var box := BoxShape3D.new()
-	box.size = Vector3(10, 1, 10)
-	shape.shape = box
-	floor_body.add_child(shape)
-	add_child_autofree(floor_body)
-	floor_body.position = Vector3(0, -1, 0)
-	player.position = Vector3(0, -0.5, 0)
+	_make_floor(Vector3(10, 1, 10))
+	var player := _spawn_player(Vector3(0, 0.05, 0))
 	await wait_physics_frames(10)
+	assert_true(player.is_on_floor(), "先站到地板上，跳跃才测得到东西")
 	Input.action_press("jump")
 	await wait_physics_frames(1)
 	Input.action_release("jump")
@@ -59,15 +45,13 @@ func test_jump_applies_velocity() -> void:
 
 
 func test_gravity_applies() -> void:
-	var player := _spawn_player()
-	player.global_position = Vector3(0, 5, 0)
+	var player := _spawn_player(Vector3(0, 5, 0))
 	await wait_physics_frames(5)
 	assert_lt(player.global_position.y, 5.0)
 
 
 func test_camera_is_child_at_eye_height() -> void:
-	var player := _spawn_player()
-	player.global_position = Vector3(3, 0, -2)
+	var player := _spawn_player(Vector3(3, 0, -2))
 	var cam: Camera3D = player.get_node("Camera3D")
 	assert_not_null(cam)
 	assert_almost_eq(cam.global_position.y, 1.62, 0.01)
@@ -82,12 +66,12 @@ func test_pitch_clamped() -> void:
 	player.apply_mouse_look(Vector2(0, -1000))
 	assert_gte(player.view_pitch(), -PI / 2.0 - 0.001)
 	# 相机是在渲染帧里被摆到该俯角的（位置取插值后的玩家位置，朝向用即时输入）
-	assert_true(await wait_for_frame(player, 8), "等待相机跟上俯角超时")
+	assert_true(await _wait_for_camera_pitch(player, 8), "等待相机跟上俯角超时")
 	var cam: Camera3D = player.get_node("Camera3D")
 	assert_almost_eq(cam.rotation.x, player.view_pitch(), 0.01, "相机俯角应等于 view_pitch")
 
 
-func wait_for_frame(player: CharacterBody3D, max_frames: int) -> bool:
+func _wait_for_camera_pitch(player: CharacterBody3D, max_frames: int) -> bool:
 	for i in max_frames:
 		await wait_process_frames(1)
 		var cam: Camera3D = player.get_node("Camera3D")
