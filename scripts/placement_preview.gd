@@ -1,12 +1,21 @@
 class_name PlacementPreview
 extends Node3D
 
-## 「这里可以放球」的预览框：**三个互相垂直的大圆**组成的线框球，画在球的落点上。
+## 「这里可以放球」的预览框：**多个大圆**组成的线框球，画在球的落点上。
 ## 只在手持球、且落点合法时显示——判定与 player_controller.try_place() 共用同一个
-## _placement_target()，所以"看到框"和"按下去一定放得下去"永远是同一件事。
+## _placement_target()，所以「看到框」和「按下去一定放得下去」永远是同一件事。
 ##
 ## 环只建一次（单位半径），靠节点缩放适配球的半径：球半径 0.3m → 环半径 0.3m、环管约 6mm。
 
+## 大圆的法线方向（一个方向一个圆）：3 个坐标轴 + 6 个「立方体面对角线」方向，一共 9 个大圆。
+## 相邻法线的夹角在 45°~60° 之间，比只有 3 个正交圆均匀、密得多（v0.2.25 用户要求「再多一些大圆」）。
+## 想更密就继续往这个列表里加方向（比如 4 条体对角线 (±1,±1,±1)/√3 → 13 个圆）。
+const CIRCLE_NORMALS: Array[Vector3] = [
+	Vector3(1, 0, 0), Vector3(0, 1, 0), Vector3(0, 0, 1),
+	Vector3(1, 1, 0), Vector3(1, -1, 0),
+	Vector3(1, 0, 1), Vector3(1, 0, -1),
+	Vector3(0, 1, 1), Vector3(0, 1, -1),
+]
 ## 环管粗细（占半径的比例）：0.02 × 0.3m ≈ 6mm
 const RING_THICKNESS := 0.02
 const RING_SEGMENTS := 64
@@ -21,12 +30,17 @@ func _init() -> void:
 	material.albedo_color = COLOR
 	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	material.cull_mode = BaseMaterial3D.CULL_DISABLED
-	# TorusMesh 默认躺在 XZ 平面上（实测顶点包围盒 x/z = ±1、y = ±环管半径），
-	# 所以绕 X 与绕 Z 各转 90°，就得到 XZ / XY / YZ 三个两两垂直的大圆
-	_add_ring(material, Basis.IDENTITY)
-	_add_ring(material, Basis(Vector3.RIGHT, PI / 2.0))
-	_add_ring(material, Basis(Vector3.BACK, PI / 2.0))
+	for normal in CIRCLE_NORMALS:
+		_add_ring(material, _basis_with_normal(normal))
 	visible = false
+
+
+## 让 TorusMesh（默认躺在 XZ 平面上，法线 = 局部 Y）躺到 normal 所指定的平面上
+static func _basis_with_normal(normal: Vector3) -> Basis:
+	var y_axis := normal.normalized()
+	var reference := Vector3.RIGHT if absf(y_axis.dot(Vector3.UP)) > 0.9 else Vector3.UP
+	var x_axis := reference.cross(y_axis).normalized()
+	return Basis(x_axis, y_axis, x_axis.cross(y_axis))
 
 
 func _add_ring(material: Material, basis: Basis) -> void:
@@ -50,7 +64,7 @@ func show_at(position: Vector3, radius: float) -> void:
 	visible = true
 
 
-## 三个环所在的平面法线（互相垂直才算"三个方向的大圆"）
+## 各个大圆所在平面的法线（每个方向一个）
 func plane_normals() -> Array[Vector3]:
 	var normals: Array[Vector3] = []
 	for ring in get_children():

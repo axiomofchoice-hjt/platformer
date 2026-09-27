@@ -812,17 +812,21 @@ func _preview() -> PlacementPreview:
 	return _player.get_node("PlacementPreview") as PlacementPreview
 
 
-func test_preview_is_a_three_ring_frame_in_three_directions() -> void:
+func test_preview_is_a_frame_of_many_great_circles() -> void:
 	await _setup()
 	var preview := _preview()
 	assert_not_null(preview, "玩家场景里应挂着放置预览")
-	assert_eq(preview.get_child_count(), 3, "球框架应由 3 个大圆组成")
+	assert_eq(preview.get_child_count(), PlacementPreview.CIRCLE_NORMALS.size(),
+		"球框架的大圆个数应与设计一致")
+	assert_gte(preview.get_child_count(), 8, "大圆要多到一眼看出是个球（v0.2.25 用户要求多一些）")
+
 	var normals := preview.plane_normals()
-	assert_eq(normals.size(), 3)
 	for i in normals.size():
+		assert_almost_eq(normals[i].length(), 1.0, 0.0001, "第 %d 个法线应是单位向量" % i)
 		for j in range(i + 1, normals.size()):
-			assert_almost_eq(absf(normals[i].dot(normals[j])), 0.0, 0.0001,
-				"第 %d、%d 个大圆必须互相垂直（实测点积 %.4f）" % [i, j, normals[i].dot(normals[j])])
+			# 法线方向平行 = 两个大圆重合，那就白建了
+			assert_lt(absf(normals[i].dot(normals[j])), 0.999,
+				"第 %d、%d 个大圆不该重合/平行（实测 |点积| %.4f）" % [i, j, absf(normals[i].dot(normals[j]))])
 
 
 func test_preview_shows_at_the_landing_spot_while_holding() -> void:
