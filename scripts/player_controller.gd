@@ -42,6 +42,8 @@ const CAPSULE_CLEARANCE := 0.02
 var _held: RigidBody3D = null
 ## 当前被"可抓取"提示点亮的球（null = 没点亮任何球）
 var _highlighted: Ball = null
+## 落点预览（"球框架"）
+var _place_preview: PlacementPreview
 ## 手持球在**相机坐标系**里的位置。目标存在局部空间，是"球不在画面里乱跑"的关键：
 ## 转视角/走动都不改变这个局部偏移，所以球在画面里的位置纹丝不动（残影就是它滑出来的）；
 ## 只有刚抓起那一瞬间（局部偏移还停在球原来所在的方向和距离上）才需要"按固定速度赶路"。
@@ -68,6 +70,11 @@ func _ready() -> void:
 	# 射线起点在玩家胶囊体内部，必须排除自己
 	_grab_ray.add_exception(self)
 	_grab_ray.target_position = Vector3(0, 0, -grab_range)
+	# 放置预览（三个方向的大圆）挂在世界坐标下：top_level 让它不受玩家/相机变换影响
+	_place_preview = PlacementPreview.new()
+	_place_preview.name = "PlacementPreview"
+	_place_preview.top_level = true
+	add_child(_place_preview)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
@@ -102,6 +109,7 @@ func _physics_process(delta: float) -> void:
 func _process(delta: float) -> void:
 	_update_camera()
 	_follow_held(delta)
+	_update_place_preview()
 
 ## 相机位置**手动插值**：物理 60Hz、渲染 144Hz，取两个物理快照按
 ## Engine.get_physics_interpolation_fraction() 插值，视野就是连续的（不再是 0,0,0,0.0938 的台阶）。
@@ -198,24 +206,41 @@ func try_grab() -> bool:
 
 ## 把球**精确放置**到准星所指的障碍表面上：落点 = 视线与障碍的交点 + 表面法线 × 球半径
 ## （球正好贴住那个面，再让开一点间隙 PLACE_CLEARANCE，免得一放下就触发穿透恢复）。
-## 三条前提，任一条不满足就什么都不做——球继续留在手里，玩家可以再瞄一次：
-##   ① 视线在交互距离内打到东西（射线长度就是 grab_range，打空 = 太远或对着空气）；
-##   ② 落点处的球不与任何碰撞体重叠（用略小的球做形状查询，见 _is_place_spot_clear）；
-##   ③ 落点不与玩家自己重叠（低头放脚下就是这样）。
+## 落点不合法时什么都不做——球继续留在手里，玩家可以再瞄一次。
 func try_place() -> bool:
-	if _held == null:
-		return false
-	_grab_ray.force_raycast_update()
-	if not _grab_ray.is_colliding():
-		return false
-	var radius := _held_radius()
-	var target := _grab_ray.get_collision_point() \
-		+ _grab_ray.get_collision_normal() * (radius + PLACE_CLEARANCE)
-	if not _is_place_spot_clear(target, radius):
+	var target := _placement_target()
+	if not target.is_finite():
 		return false
 	# 静止落下：放置不继承玩家速度（走路时放下的球应该待在原地，而不是被甩出去）
 	_detach(target, Vector3.ZERO)
 	return true
+
+## 当前手持球的合法落点。三条前提缺一不可，任一条不满足就返回 Vector3.INF
+## （用 Vector3.is_finite() 判——这也是"看不到框 = 按下去什么都不会发生"的依据）：
+##   ① 视线在交互距离内打到东西（射线长度就是 grab_range，打空 = 太远或对着空气）；
+##   ② 落点处的球不与任何碰撞体重叠（用略小的球做形状查询，见 _is_place_spot_clear）；
+##   ③ 落点不与玩家自己重叠（低头放脚下就是这样）。
+func _placement_target() -> Vector3:
+	if _held == null:
+		return Vector3.INF
+	_grab_ray.force_raycast_update()
+	if not _grab_ray.is_colliding():
+		return Vector3.INF
+	var radius := _held_radius()
+	var target := _grab_ray.get_collision_point() \
+		+ _grab_ray.get_collision_normal() * (radius + PLACE_CLEARANCE)
+	if not _is_place_spot_clear(target, radius):
+		return Vector3.INF
+	return target
+
+## 放置预览：落点合法时在落点画一个"球框架"（三个方向的大圆），空手或落点不合法时收起来。
+## 判定与 try_place 共用 _placement_target()，所以玩家看到框就一定放得下去、看不到就一定没反应。
+func _update_place_preview() -> void:
+	var target := _placement_target()
+	if target.is_finite():
+		_place_preview.show_at(target, _held_radius())
+	else:
+		_place_preview.visible = false
 
 ## 落点是否放得下球：查询球比实际球小一点（PLACE_CLEARANCE）——落点是"正好贴住"目标表面的，
 ## 而物理引擎判定接触带一个 Shape3D.margin 的余量（默认 0.04），不缩小的话所有贴面放置都会被

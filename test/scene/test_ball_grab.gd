@@ -806,6 +806,59 @@ func test_place_does_nothing_when_the_ball_would_overlap_the_player() -> void:
 	assert_true(_player.is_holding(), "落点在玩家胶囊体里时不该把球放出去")
 
 
+# --- 放置预览（"球框架"：三个方向的大圆）--------------------------------------
+
+func _preview() -> PlacementPreview:
+	return _player.get_node("PlacementPreview") as PlacementPreview
+
+
+func test_preview_is_a_three_ring_frame_in_three_directions() -> void:
+	await _setup()
+	var preview := _preview()
+	assert_not_null(preview, "玩家场景里应挂着放置预览")
+	assert_eq(preview.get_child_count(), 3, "球框架应由 3 个大圆组成")
+	var normals := preview.plane_normals()
+	assert_eq(normals.size(), 3)
+	for i in normals.size():
+		for j in range(i + 1, normals.size()):
+			assert_almost_eq(absf(normals[i].dot(normals[j])), 0.0, 0.0001,
+				"第 %d、%d 个大圆必须互相垂直（实测点积 %.4f）" % [i, j, normals[i].dot(normals[j])])
+
+
+func test_preview_shows_at_the_landing_spot_while_holding() -> void:
+	await _setup()
+	await _grab_and_pitch(deg_to_rad(-45.0))
+	var preview := _preview()
+	assert_true(preview.visible, "落点合法时应该显示球框架")
+	assert_almost_eq(preview.scale.x, _ball_radius(_ball), 0.001, "框的半径应等于球半径")
+	var frame_pos := preview.global_position
+
+	# 框架的位置就是球真正落下去的位置
+	_click_again()
+	await wait_physics_frames(2)
+	assert_false(_player.is_holding(), "应已放置")
+	assert_almost_eq(_ball.global_position.distance_to(frame_pos), 0.0, 0.02,
+		"球应该落在框里（框 %s，球 %s）" % [frame_pos, _ball.global_position])
+	assert_false(preview.visible, "放下后手里没球了，框架应消失")
+
+
+func test_preview_hides_when_the_landing_spot_is_invalid() -> void:
+	await _setup()
+	await _grab_and_pitch(0.6)          # 打空
+	assert_false(_preview().visible, "视线打空时不该显示球框架")
+
+	await _grab_and_pitch(deg_to_rad(-89.0))  # 落点在玩家胶囊体里
+	assert_false(_preview().visible, "落点和玩家重叠时不该显示球框架")
+
+
+func test_preview_hides_when_not_holding() -> void:
+	await _setup()
+	assert_false(_preview().visible, "空手时不该显示球框架")
+	_aim_at(_player, _ball.global_position)
+	await wait_physics_frames(2)
+	assert_false(_preview().visible, "只是瞄准球（还没拿起来）时也不该显示球框架")
+
+
 func test_placed_ball_is_awake_and_rests_on_the_ground() -> void:
 	# 放置走的是同一个 _detach：球必须醒着交回物理，否则会挂在半空（v0.2.18 的回归点）
 	await _setup(Vector3(80, 1, 80))
