@@ -7,15 +7,13 @@ extends Node3D
 ##
 ## 环只建一次（单位半径），靠节点缩放适配球的半径：球半径 0.3m → 环半径 0.3m、环管约 6mm。
 
-## 大圆的法线方向（一个方向一个圆）：3 个坐标轴 + 6 个「立方体面对角线」方向，一共 9 个大圆。
-## 相邻法线的夹角在 45°~60° 之间，比只有 3 个正交圆均匀、密得多（v0.2.25 用户要求「再多一些大圆」）。
-## 想更密就继续往这个列表里加方向（比如 4 条体对角线 (±1,±1,±1)/√3 → 13 个圆）。
-const CIRCLE_NORMALS: Array[Vector3] = [
-	Vector3(1, 0, 0), Vector3(0, 1, 0), Vector3(0, 0, 1),
-	Vector3(1, 1, 0), Vector3(1, -1, 0),
-	Vector3(1, 0, 1), Vector3(1, 0, -1),
-	Vector3(0, 1, 1), Vector3(0, 1, -1),
-]
+## 大圆分成两类，跟地球仪一样：1 条**赤道** + MERIDIAN_COUNT 条**经线**（过南北极）。
+## 赤道的平面法线 = ±Y；经线的平面过 Y 轴，所以其法线垂直于 Y、只落在 XZ 平面上。
+## 经线的法线绕 Y 每 180°/N 转一条就够——法线 n 与 -n 是同一个平面，转半圈正好走完所有经线。
+## v0.2.25 试过 9 个圆（额外加了 4 个斜的「面对角线」圆）太挤，v0.2.26 按用户要求只留经线和赤道。
+## 想加减经线只改 MERIDIAN_COUNT（4 → 每 45° 一条，共 5 个圆）。
+const MERIDIAN_COUNT := 4
+const EQUATOR_NORMAL := Vector3(0.0, 1.0, 0.0)
 ## 环管粗细（占半径的比例）：0.02 × 0.3m ≈ 6mm
 const RING_THICKNESS := 0.02
 const RING_SEGMENTS := 64
@@ -30,9 +28,18 @@ func _init() -> void:
 	material.albedo_color = COLOR
 	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	material.cull_mode = BaseMaterial3D.CULL_DISABLED
-	for normal in CIRCLE_NORMALS:
+	for normal in circle_normals():
 		_add_ring(material, _basis_with_normal(normal))
 	visible = false
+
+
+## 所有大圆的平面法线：第 0 个是赤道，其余 MERIDIAN_COUNT 个是等夹角的经线
+static func circle_normals() -> Array[Vector3]:
+	var normals: Array[Vector3] = [EQUATOR_NORMAL]
+	for i in MERIDIAN_COUNT:
+		var angle := PI * float(i) / float(MERIDIAN_COUNT)
+		normals.append(Vector3(cos(angle), 0.0, sin(angle)).normalized())
+	return normals
 
 
 ## 让 TorusMesh（默认躺在 XZ 平面上，法线 = 局部 Y）躺到 normal 所指定的平面上

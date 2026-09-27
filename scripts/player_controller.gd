@@ -70,7 +70,7 @@ func _ready() -> void:
 	# 射线起点在玩家胶囊体内部，必须排除自己
 	_grab_ray.add_exception(self)
 	_grab_ray.target_position = Vector3(0, 0, -grab_range)
-	# 放置预览（三个方向的大圆）挂在世界坐标下：top_level 让它不受玩家/相机变换影响
+	# 放置预览（经线 + 赤道的线框球）挂在世界坐标下：top_level 让它不受玩家/相机变换影响
 	_place_preview = PlacementPreview.new()
 	_place_preview.name = "PlacementPreview"
 	_place_preview.top_level = true
@@ -233,7 +233,7 @@ func _placement_target() -> Vector3:
 		return Vector3.INF
 	return target
 
-## 放置预览：落点合法时在落点画一个"球框架"（三个方向的大圆），空手或落点不合法时收起来。
+## 放置预览：落点合法时在落点画一个「球框架」（经线 + 赤道），空手或落点不合法时收起来。
 ## 判定与 try_place 共用 _placement_target()，所以玩家看到框就一定放得下去、看不到就一定没反应。
 func _update_place_preview() -> void:
 	var target := _placement_target()

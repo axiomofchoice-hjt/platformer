@@ -806,27 +806,39 @@ func test_place_does_nothing_when_the_ball_would_overlap_the_player() -> void:
 	assert_true(_player.is_holding(), "落点在玩家胶囊体里时不该把球放出去")
 
 
-# --- 放置预览（"球框架"：三个方向的大圆）--------------------------------------
+# --- 放置预览（"球框架"：经线 + 赤道）------------------------------------------
 
 func _preview() -> PlacementPreview:
 	return _player.get_node("PlacementPreview") as PlacementPreview
 
 
-func test_preview_is_a_frame_of_many_great_circles() -> void:
+func test_preview_is_an_equator_plus_meridians() -> void:
 	await _setup()
 	var preview := _preview()
 	assert_not_null(preview, "玩家场景里应挂着放置预览")
-	assert_eq(preview.get_child_count(), PlacementPreview.CIRCLE_NORMALS.size(),
-		"球框架的大圆个数应与设计一致")
-	assert_gte(preview.get_child_count(), 8, "大圆要多到一眼看出是个球（v0.2.25 用户要求多一些）")
+	assert_eq(preview.get_child_count(), PlacementPreview.MERIDIAN_COUNT + 1,
+		"球框架 = 1 条赤道 + MERIDIAN_COUNT 条经线")
 
 	var normals := preview.plane_normals()
+	var equator_count := 0
+	var meridian_count := 0
 	for i in normals.size():
 		assert_almost_eq(normals[i].length(), 1.0, 0.0001, "第 %d 个法线应是单位向量" % i)
+		# 赤道：平面法线跟 Y 轴平行；经线：平面过 Y 轴 ⇒ 法线跟 Y 轴垂直。
+		# 两者之外就是 v0.2.25 那种"斜的"大圆，用户嫌挤，不该再出现。
+		var along_y := absf(normals[i].dot(Vector3.UP))
+		if is_equal_approx(along_y, 1.0):
+			equator_count += 1
+		else:
+			assert_almost_eq(along_y, 0.0, 0.0001,
+				"第 %d 个大圆既不是赤道也不是经线（法线与 Y 轴夹角不对）" % i)
+			meridian_count += 1
 		for j in range(i + 1, normals.size()):
 			# 法线方向平行 = 两个大圆重合，那就白建了
 			assert_lt(absf(normals[i].dot(normals[j])), 0.999,
 				"第 %d、%d 个大圆不该重合/平行（实测 |点积| %.4f）" % [i, j, absf(normals[i].dot(normals[j]))])
+	assert_eq(equator_count, 1, "赤道应只有 1 条")
+	assert_eq(meridian_count, PlacementPreview.MERIDIAN_COUNT, "经线条数应与设计一致")
 
 
 func test_preview_shows_at_the_landing_spot_while_holding() -> void:
