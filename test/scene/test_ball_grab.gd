@@ -118,6 +118,64 @@ func _hold_offset(player: CharacterBody3D) -> Vector3:
 	return player.get("hold_offset")
 
 
+## 真机窗口是 16:9（实机 burst 图 2560x1494 ≈ 1.714，比 16:9 略窄：水平视野小一点、右边更紧一点）。
+## keep_aspect = KEEP_HEIGHT，所以垂直视野与宽高比无关，底边的判定不吃宽高比。
+const WINDOW_ASPECT := 16.0 / 9.0
+
+
+## 球在画面里的**精确**外接范围（屏幕宽/高的比例，0 = 左/上，1 = 右/下）。
+##
+## 球心在相机坐标 local（z<0 在身前）、半径 radius 时，轮廓是"过原点的切平面"与球面相切的那一圈。
+## 上/下沿要极值化 y/(-z)（屏幕 y 比例 = 0.5 - 0.5·(y/(-z))/tan(半视野)），它的等值线是过原点、
+## 斜率 k 的直线 py + k·pz = 0；与圆 (py-cy)²+(pz-cz)²=r² 相切即 |cy + k·cz| / √(1+k²) = r，
+## 解出 k 的两个根，切点就是圆心到直线的垂足。左/右沿同理，换成 (x,z) 平面。
+##
+## 为什么不用"球心与视线的夹角 + asin(r/d)"：那是**方向圆锥**的极值，只对正对着屏幕边缘的方向成立；
+## 透视下离相机更近的那半边会投得更低，实测差 1~2 个百分点屏高。v0.2.19 就是因此发现旧用例
+## 一直在放过一个下沿切到 104.7% 屏高的球（旧算法算成 98%，"还有 1.6% 余量"）。
+func _silhouette_bounds(local: Vector3, radius: float, cam: Camera3D) -> Dictionary:
+	var half_v := deg_to_rad(cam.fov) * 0.5
+	var half_h := atan(tan(half_v) * WINDOW_ASPECT)
+	var ys := _tangent_ratios(local.y, local.z, radius)   # y/(-z) 的 [最小, 最大]
+	var xs := _tangent_ratios(local.x, local.z, radius)   # x/(-z) 的 [最小, 最大]
+	return {
+		"left": 0.5 + 0.5 * xs[0] / tan(half_h),
+		"right": 0.5 + 0.5 * xs[1] / tan(half_h),
+		"top": 0.5 - 0.5 * ys[1] / tan(half_v),
+		"bottom": 0.5 - 0.5 * ys[0] / tan(half_v),
+	}
+
+
+## 极值化 a/(-z)：过原点直线 pa + k·pz = 0 与圆 (pa-ca)²+(pz-cz)²=r² 相切，
+## 返回两个切点上的 a/(-z)（从小到大）。ca、cz 是球心在 (a,z) 平面里的坐标。
+func _tangent_ratios(ca: float, cz: float, radius: float) -> Array[float]:
+	var coef := cz * cz - radius * radius
+	var disc := radius * sqrt(maxf(ca * ca + cz * cz - radius * radius, 0.0))
+	var ks: Array[float] = [(-ca * cz + disc) / coef, (-ca * cz - disc) / coef]
+	var out: Array[float] = []
+	for k: float in ks:
+		var t := -(ca + k * cz) / (1.0 + k * k)   # 圆心到直线的垂足
+		out.append((ca + t) / -(cz + t * k))
+	out.sort()
+	return out
+
+
+## 暴力对照：在圆 (pa-ca)²+(pz-cz)²=r² 上采样求 a/(-z) 的极值（和 _tangent_ratios 走完全不同的算法）
+func _brute_ratio(ca: float, cz: float, radius: float, steps := 4000) -> Array[float]:
+	var lo := INF
+	var hi := -INF
+	for i in steps + 1:
+		var angle := TAU * i / steps
+		var pa := ca + radius * cos(angle)
+		var pz := cz + radius * sin(angle)
+		if pz >= -0.000001:
+			continue
+		var ratio := pa / -pz
+		lo = minf(lo, ratio)
+		hi = maxf(hi, ratio)
+	return [lo, hi]
+
+
 ## 球是"以固定速度跟向手持点"的，不再瞬移，所以不能只等固定帧数——等到位为止
 func _wait_until_in_hand(player: CharacterBody3D, ball: RigidBody3D, max_frames := 240) -> bool:
 	for i in max_frames:
@@ -468,10 +526,12 @@ func test_release_button_does_not_drop_the_ball() -> void:
 	assert_true(_player.is_holding(), "松开左键本身不该放下——要再单击一次才放下")
 
 
-## 手持球必须完整地在画面里：右下角最容易顶到屏幕边缘。
-## 无头视口是 64x64 正方形（水平视野比真机 16:9 窄得多），所以不按测试视口像素判断，
-## 而是按相机角度 + 真机 16:9 的水平视野算：球的轮廓是绕视线方向、张角 asin(r/d) 的圆锥。
-func test_held_ball_is_fully_inside_the_view() -> void:
+## 手持球在画面里的位置契约（v0.2.19 起用**精确轮廓**，见 _silhouette_bounds）。
+## 用户要求"再往右下一点"：偏移从 (0.38,-0.28,-0.8) 外推到 (0.50,-0.30,-0.8)，
+## 屏幕中心 (67.4%,72.8%) → (72.9%,74.4%)（16:9）。
+## 球的下沿**本来就**在屏幕外（见 hold_offset 的注释：几何必然，无法靠调参避免），
+## 所以这里断言的不是"完整可见"，而是"整体落在右下角 + 右边不出画面 + 下沿被切的幅度不超过记录值"。
+func test_held_ball_sits_in_the_bottom_right_corner_of_the_view() -> void:
 	await _setup()
 	_aim_at(_player, _ball.global_position)
 	Input.action_press("grab")
@@ -479,17 +539,55 @@ func test_held_ball_is_fully_inside_the_view() -> void:
 
 	var cam: Camera3D = _player.get_node("Camera3D")
 	var local := _camera_local(_player, _ball.global_position)
-	var distance := local.length()
-	var theta := asin(_ball_radius(_ball) / distance)      # 球的角半径
-	var half_v := deg_to_rad(cam.fov) * 0.5                 # 垂直半视野（keep_aspect = KEEP_HEIGHT）
-	var half_h := atan(tan(half_v) * 16.0 / 9.0)            # 真机 16:9 的水平半视野
-	var h_angle := absf(atan2(local.x, -local.z))
-	var v_angle := absf(atan2(local.y, sqrt(local.x * local.x + local.z * local.z)))
-	print("      球角半径 %.2f°；水平 %.2f°+θ vs %.2f°；垂直 %.2f°+θ vs %.2f°（16:9）" % [
-		rad_to_deg(theta), rad_to_deg(h_angle), rad_to_deg(half_h),
-		rad_to_deg(v_angle), rad_to_deg(half_v)])
-	assert_lt(h_angle + theta, half_h - 0.0087, "球的右边缘不该出画面（留 0.5° 余量）")
-	assert_lt(v_angle + theta, half_v - 0.0087, "球的下边缘不该出画面（留 0.5° 余量）")
+	var bounds := _silhouette_bounds(local, _ball_radius(_ball), cam)
+	var half_v := deg_to_rad(cam.fov) * 0.5
+	var half_h := atan(tan(half_v) * WINDOW_ASPECT)
+	var center := Vector2(
+		0.5 + 0.5 * (local.x / -local.z) / tan(half_h),
+		0.5 - 0.5 * (local.y / -local.z) / tan(half_v))
+	print("      球轮廓 屏 x[%.1f%%, %.1f%%] y[%.1f%%, %.1f%%]、球心 (%.1f%%, %.1f%%)（16:9，下沿出屏 %.1f%% 屏高）" % [
+		100.0 * bounds.left, 100.0 * bounds.right, 100.0 * bounds.top, 100.0 * bounds.bottom,
+		100.0 * center.x, 100.0 * center.y, 100.0 * (bounds.bottom - 1.0)])
+
+	# 位置：整体在右下角，且不挡住画面中心的准星
+	assert_gt(center.x, 0.70, "球心的水平位置应在画面右侧 70% 之外")
+	assert_gt(center.y, 0.73, "球心的垂直位置应在画面下方 73% 之外")
+	assert_gt(bounds.left, 0.55, "球应整体在右半边（不要把准星挡上）")
+	assert_gt(bounds.top, 0.49, "球的上沿应基本落在画面中线以下（实测 49.9%，越过中线 0.1%）")
+
+	# 右边缘必须留在画面内（真机窗口比 16:9 略窄，16:9 只是下限）
+	assert_lt(bounds.right, 0.97, "球的右边缘不该出画面（实测到屏幕 %.1f%% 宽）" % (100.0 * bounds.right))
+
+	# 下边缘：它必然越界（球太近太大），只约束"越界幅度"——v0.2.19 实测 106.9%
+	assert_gt(bounds.bottom, 1.0, "球的下沿应该压在屏幕底边上，这才叫右下角")
+	assert_lt(bounds.bottom, 1.09, "下沿出屏幅度不该超过记录值 106.9%%（实测 %.1f%%）" % (100.0 * bounds.bottom))
+
+
+## _silhouette_bounds / _tangent_ratios 是手推的解析解（二次方程 + 垂足），容易被符号坑掉；
+## 这里用"在球面圆上暴力采样求极值"这条完全不同的路径对照，两者必须一致到 0.1% 屏高以内。
+func test_silhouette_bounds_match_brute_force_projection() -> void:
+	await _setup()
+	var cam: Camera3D = _player.get_node("Camera3D")
+	var radius := _ball_radius(_ball)
+	var half_v := deg_to_rad(cam.fov) * 0.5
+	var half_h := atan(tan(half_v) * WINDOW_ASPECT)
+	for local: Vector3 in [
+			Vector3(0.50, -0.30, -0.8),      # 设计值
+			Vector3(0.0, -0.25, -0.8),       # 正下方（旧的 v0.2.16 手持位）
+			Vector3(-0.6, 0.45, -1.3),       # 左上、远一点
+			Vector3(0.1, -0.05, -0.45)]:     # 几乎贴脸（角半径很大）
+		var bounds := _silhouette_bounds(local, radius, cam)
+		var by := _brute_ratio(local.y, local.z, radius)
+		var bx := _brute_ratio(local.x, local.z, radius)
+		var brute := {
+			"left": 0.5 + 0.5 * bx[0] / tan(half_h),
+			"right": 0.5 + 0.5 * bx[1] / tan(half_h),
+			"top": 0.5 - 0.5 * by[1] / tan(half_v),
+			"bottom": 0.5 - 0.5 * by[0] / tan(half_v),
+		}
+		for key: String in brute:
+			assert_almost_eq(bounds[key], brute[key], 0.001,
+				"local=%s 的 %s 沿：解析解 %.5f vs 暴力采样 %.5f" % [local, key, bounds[key], brute[key]])
 
 
 func test_held_ball_follows_view_direction() -> void:
