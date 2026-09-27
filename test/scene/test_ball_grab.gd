@@ -302,7 +302,7 @@ func test_try_grab_succeeds_when_aiming_at_ball() -> void:
 
 func test_try_grab_fails_when_ball_out_of_range() -> void:
 	await _setup()
-	_ball.global_position = Vector3(0, _ball_radius(_ball) + 0.02, -6.0)  # 超过 grab_range=2.5
+	_ball.global_position = Vector3(0, _ball_radius(_ball) + 0.02, -6.0)  # 远超出 grab_range
 	await wait_physics_frames(3)
 	_aim_at(_player, _ball.global_position)
 	assert_false(_player.try_grab(), "超出抓取距离不应抓到")
@@ -313,6 +313,52 @@ func test_try_grab_fails_when_aiming_at_nothing() -> void:
 	await _setup()
 	_player.set_view_pitch(0.6)  # 抬头，射线打空
 	assert_false(_player.try_grab())
+
+
+# --- 可拾取/可放置距离 = grab_range（v0.2.28）-----------------------------------
+
+## 把「球心到相机的距离」换算成「球放在地板上时该离玩家多远」：
+## 相机比球心高 dy，所以 水平距离² + dy² = 球心距离²。
+## 用例一律按 grab_range 这个常量算位置，以后调距离不用改成用例里的魔数。
+func _horizontal_distance_for(center_distance: float) -> float:
+	var cam := _player.get_node("Camera3D") as Camera3D
+	var dy := cam.global_position.y - _ball.global_position.y
+	return sqrt(maxf(center_distance * center_distance - dy * dy, 0.01))
+
+
+func test_grab_reaches_all_the_way_to_grab_range() -> void:
+	# 「可拾取距离」就是 grab_range（射线长度就是它）。这条用例把边界钉在常量上：
+	# 球心比 grab_range 近 0.5m 时必须能抓（球面沿射线还要近一个半径）
+	await _setup()
+	var reach: float = _player.grab_range
+	var center_distance := reach - 0.5
+	_ball.global_position = Vector3(0, _ball_radius(_ball) + 0.02,
+		-_horizontal_distance_for(center_distance))
+	await wait_physics_frames(3)
+	_aim_at(_player, _ball.global_position)
+	await wait_physics_frames(2)
+
+	var actual: float = (_ball.global_position
+		- (_player.get_node("Camera3D") as Camera3D).global_position).length()
+	assert_true(_ball.is_highlighted(), "够得着的球应给'可抓取'提示（球心距 %.2fm）" % actual)
+	assert_true(_player.try_grab(), "球心距 %.2fm（grab_range %.2fm）应抓得到" % [actual, reach])
+
+
+func test_grab_fails_just_outside_grab_range() -> void:
+	# 另一侧：球心比 grab_range 远 0.7m（球面沿射线还远 0.4m）→ 射线够不着，既不该提亮也不该抓到
+	await _setup()
+	var reach: float = _player.grab_range
+	var center_distance := reach + 0.7
+	_ball.global_position = Vector3(0, _ball_radius(_ball) + 0.02,
+		-_horizontal_distance_for(center_distance))
+	await wait_physics_frames(3)
+	_aim_at(_player, _ball.global_position)
+	await wait_physics_frames(2)
+
+	var actual: float = (_ball.global_position
+		- (_player.get_node("Camera3D") as Camera3D).global_position).length()
+	assert_false(_ball.is_highlighted(), "超出 grab_range 的球不该给提示（球心距 %.2fm）" % actual)
+	assert_false(_player.try_grab(), "球心距 %.2fm（grab_range %.2fm）不该抓得到" % [actual, reach])
 
 
 # --- "可抓取"提亮提示（v0.2.22）------------------------------------------------
@@ -347,7 +393,7 @@ func test_looking_away_clears_the_highlight() -> void:
 
 func test_out_of_range_ball_is_not_highlighted() -> void:
 	await _setup()
-	_ball.global_position = Vector3(0, _ball_radius(_ball) + 0.02, -6.0)  # 超过 grab_range=2.5
+	_ball.global_position = Vector3(0, _ball_radius(_ball) + 0.02, -6.0)  # 远超出 grab_range
 	await wait_physics_frames(3)
 	_aim_at(_player, _ball.global_position)
 	await wait_physics_frames(2)
@@ -771,6 +817,25 @@ func test_clicking_while_holding_places_the_ball_against_a_wall() -> void:
 		"球心应离墙面一个球半径（实测 z=%.3f）" % _ball.global_position.z)
 	assert_almost_eq(_ball.global_position.y, eye_y, 0.1,
 		"落点应正对视线（实测 y=%.2f，眼高 %.2f）" % [_ball.global_position.y, eye_y])
+
+
+func test_placing_reaches_far_surfaces_within_grab_range() -> void:
+	# 「可放置距离」与「可拾取距离」是同一个 grab_range（放置直接复用抓取射线）。
+	# 正前方立一堵远墙（近侧面离相机 grab_range - 1m），水平视线打上去，球应贴到那个面上
+	await _setup()
+	var reach: float = _player.grab_range
+	var wall_front := -(reach - 1.0)
+	_make_block(Vector3(0, 2.0, wall_front - 0.25), Vector3(4, 4, 0.5))
+	await wait_physics_frames(2)
+	await _grab_and_pitch(0.0)
+	assert_true(_preview().visible,
+		"%.2fm 处的墙面在 grab_range %.2fm 之内，应显示预览框" % [-wall_front, reach])
+
+	_click_again()
+	await wait_physics_frames(2)
+	assert_false(_player.is_holding(), "grab_range 内的远处墙面也应放得下去")
+	assert_almost_eq(_ball.global_position.z, wall_front + _ball_radius(_ball) + 0.04, 0.06,
+		"球心应离远墙面一个球半径（实测 z=%.3f）" % _ball.global_position.z)
 
 
 func test_place_does_nothing_when_the_view_hits_nothing_in_range() -> void:

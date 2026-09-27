@@ -6,8 +6,9 @@ extends CharacterBody3D
 @export var jump_velocity := 7.8
 @export var gravity := 24.0
 @export var mouse_sensitivity := 0.002
-## 沿视线抓取物体的最大距离
-@export var grab_range := 2.5
+## 沿视线交互的最大距离：抓取射线（GrabRay）的长度就是它，所以「能拿起」「能放置」「给不给
+## 可抓取提示」三件事共用这一个数——射线打得到 = 够得着。v0.2.28 按用户要求由 2.5m 调大到 4.0m。
+@export var grab_range := 4.0
 ## 手持物体在相机坐标系中的位置：视角**右下角**（x 向右、y 向上、-z 向前）。
 ## 历次取值：v0.2.17 (0.38,-0.28,-0.8) → v0.2.19 (0.50,-0.30,-0.8) → v0.2.20 (0.50,-0.38,-0.8)，
 ## 后两次是用户"再往右下一点 / 更下"的要求。
