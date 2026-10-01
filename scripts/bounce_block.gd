@@ -10,8 +10,8 @@ extends StaticBody3D
 ##   恢复系数**相加**再夹到 1：两边都写非零值会叠到 1.0 变成完全弹性，物体在方块上永远弹不停
 ##   （v0.2.29 修的 bug——球自带 0.5 + 方块 0.95 = 1.45 → 1.0）。
 ##   白盒表面那一侧用的是 chamber_01.gd 的 TERRAIN_BOUNCE。
-
-const GROUP := "bounce_block"
+##
+## 谁是弹跳方块由 `is BounceBlock` 判定（v0.2.31 删掉了没人查询的 "bounce_block" 组）。
 
 @export_range(0.0, 1.0, 0.01) var bounce_factor := 0.95
 
@@ -22,7 +22,6 @@ const GROUP := "bounce_block"
 
 
 func _ready() -> void:
-	add_to_group(GROUP)
 	var material := PhysicsMaterial.new()
 	material.bounce = bounce_factor
 	material.friction = 1.0

@@ -185,13 +185,10 @@ func _build_lights() -> void:
 
 # --- 截图（临时排查用，无头环境看不到画面）-------------------------------------
 
+## F12：把当前画面存成 exe 同目录的 platformer_shot_N.png；那里写不了就退到 user://
 func _save_screenshot() -> void:
 	_shot_index += 1
-	await _save_frame("platformer_shot_%d.png" % _shot_index)
-
-
-## 把当前画面存成 png：先试 exe 同目录，失败再退到 user://
-func _save_frame(file_name: String) -> void:
+	var file_name := "platformer_shot_%d.png" % _shot_index
 	await RenderingServer.frame_post_draw
 	var texture := get_viewport().get_texture()
 	if texture == null:

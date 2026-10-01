@@ -92,11 +92,6 @@ func test_ball_restitution_is_zero_so_surfaces_own_the_bounce() -> void:
 	assert_gt(ball.physics_material_override.friction, 0.0, "球仍需要摩擦")
 
 
-func test_block_joins_bounce_group() -> void:
-	var block := _make_block()
-	assert_true(block.is_in_group(BounceBlock.GROUP))
-
-
 func test_small_impact_does_not_bounce() -> void:
 	# 站在方块上时每帧只有 g*dt≈0.53m/s 的法向速度，不应触发反弹
 	var block := _make_block()

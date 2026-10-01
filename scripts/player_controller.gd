@@ -181,15 +181,25 @@ func _handle_grab_click() -> void:
 	else:
 		try_place()
 
+## 准星此刻指着的可抓取球（没有就是 null）。
+## 射线长度就是 grab_range，所以"打得到"与"够得着"本来就是同一件事；被墙/玻璃挡住时射线先
+## 打到墙，这里自然是 null。try_grab 与 _update_grab_highlight 共用它——"什么算可抓取"只有
+## 这一处定义，两边的判定不会各自漂。
+func _grabbable_under_crosshair() -> Ball:
+	_grab_ray.force_raycast_update()
+	var ball := _grab_ray.get_collider() as Ball
+	if ball != null and ball.is_in_group(Ball.GROUP):
+		return ball
+	return null
+
 ## 沿视线找可抓取刚体并抓起；成功返回 true
 func try_grab() -> bool:
 	if _held != null:
 		return false
-	_grab_ray.force_raycast_update()
-	var collider := _grab_ray.get_collider() as RigidBody3D
-	if collider == null or not collider.is_in_group(Ball.GROUP):
+	var ball := _grabbable_under_crosshair()
+	if ball == null:
 		return false
-	_held = collider
+	_held = ball
 	_held.freeze = true
 	# 手持期间位置由 _follow_held 每渲染帧直接设定：若让引擎的物理插值也参与，球会被渲染在
 	# "上一个物理帧"的位置上，快速转视角时会拖出一道残影
@@ -266,12 +276,7 @@ func _is_place_spot_clear(center: Vector3, radius: float) -> bool:
 ## 而且它已经在玩家手上了，再提示"可以抓"就是错的。
 ## 每物理帧跑一次，且紧跟在 _handle_grab_click() 之后：抓起/放下的当帧提示状态就跟着变。
 func _update_grab_highlight() -> void:
-	var target: Ball = null
-	if _held == null:
-		_grab_ray.force_raycast_update()
-		var collider := _grab_ray.get_collider() as Ball
-		if collider != null and collider.is_in_group(Ball.GROUP):
-			target = collider
+	var target := _grabbable_under_crosshair() if _held == null else null
 	if target == _highlighted:
 		return
 	if is_instance_valid(_highlighted):
