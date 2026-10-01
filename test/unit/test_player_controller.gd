@@ -94,3 +94,41 @@ func test_jump_height_matches_design_target() -> void:
 	var gravity: float = player.get("gravity")
 	var jump_velocity: float = player.get("jump_velocity")
 	assert_almost_eq(jump_velocity * jump_velocity / (2.0 * gravity), 1.25, 0.03)
+
+
+func test_jump_apex_is_physics_rate_independent() -> void:
+	# 半隐式欧拉下"逐帧采样到的最高点"是 v²/2g + v·Δt/2，所以起跳初速要先减掉 gravity·Δt/2。
+	# 这里直接验证这条离散公式在 30~240Hz 上给出同一个跳高。不切物理频率、不跑物理帧，
+	# 所以也不会受"运行中改 Engine.physics_ticks_per_second"的干扰。
+	var player := _spawn_player()
+	var gravity: float = player.get("gravity")
+	var rates: Array[float] = [30.0, 60.0, 120.0, 144.0, 240.0]
+	for hz in rates:
+		var dt := 1.0 / hz
+		var v: float = player.jump_speed(dt)
+		var apex := v * v / (2.0 * gravity) + v * dt * 0.5
+		assert_almost_eq(apex, 1.25, 0.03,
+			"%d Hz 下采样到的跳高应与其他频率一致（实测 %.4f）" % [int(hz), apex])
+
+
+func test_measured_jump_apex_matches_the_design_target() -> void:
+	# 端到端：真的跳一次、逐帧取最高点。v0.2.29 之前这里是 1.3341m（60Hz），
+	# 而 jump_velocity 对应的设计值是 v²/2g ≈ 1.2675m——闭式解那条用例抓不到这个偏差；
+	# 关卡又会把物理频率设成显示器刷新率，于是偏差还随显示器变（30Hz 屏 1.4006m、
+	# 240Hz 屏 1.2845m）。补偿之后 30~240Hz 实测 1.2673~1.2684m。
+	_make_floor(Vector3(10, 1, 10))
+	var player := _spawn_player(Vector3(0, 0.05, 0))
+	await wait_physics_frames(10)
+	assert_true(player.is_on_floor(), "先站到地板上，跳跃才测得到东西")
+	var start := player.global_position.y
+	Input.action_press("jump")
+	await wait_physics_frames(1)
+	Input.action_release("jump")
+	var apex := start
+	for i in 300:
+		await wait_physics_frames(1)
+		apex = maxf(apex, player.global_position.y)
+		if i > 30 and player.is_on_floor():
+			break
+	assert_almost_eq(apex - start, 1.25, 0.04,
+		"实跳最高点应接近设计值（实测 %.4f，补偿前是 1.3341）" % (apex - start))

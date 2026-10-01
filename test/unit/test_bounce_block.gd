@@ -64,6 +64,34 @@ func test_physics_material_bounces_rigid_bodies() -> void:
 	assert_almost_eq(block.physics_material_override.bounce, 0.95, 0.001)
 
 
+func test_ball_and_pad_restitution_combine_to_bounce_factor() -> void:
+	# Godot 的恢复系数是碰撞双方**相加**再夹到 1（实测：刚体 0.4 ⊕ 方块 0.3 → 0.70，
+	# 取最大值的规则会得到 0.40）。所以"球撞方块"的有效恢复系数 = 两者之和，
+	# 两边都写非零值就会叠到 1.0 变成完全弹性——v0.2.29 修的"球在方块上永远弹不停"。
+	var block := _make_block()
+	var ball := preload("res://scenes/ball.tscn").instantiate() as RigidBody3D
+	add_child_autofree(ball)
+	var ball_bounce := 0.0
+	if ball.physics_material_override != null:
+		ball_bounce = ball.physics_material_override.bounce
+	var combined := ball_bounce + block.physics_material_override.bounce
+	assert_lt(combined, 1.0, "球与方块的恢复系数之和必须 < 1.0，否则被夹成完全弹性（实测 %.2f）" % combined)
+	assert_almost_eq(combined, block.bounce_factor, 0.001,
+		"球撞方块的有效恢复系数应正好等于 bounce_factor（球自身 %.2f ⊕ 方块 %.2f）" % [
+			ball_bounce, block.physics_material_override.bounce])
+
+
+func test_ball_restitution_is_zero_so_surfaces_own_the_bounce() -> void:
+	# 弹性统一由表面提供（白盒 0.5 / 弹跳方块 0.95）。球自己带非 0 值会破坏上面那条不变量，
+	# 所以这里直接钉住球自身的恢复系数是 0（它只留摩擦 0.8）。
+	var ball := preload("res://scenes/ball.tscn").instantiate() as RigidBody3D
+	add_child_autofree(ball)
+	assert_not_null(ball.physics_material_override, "球应保留物理材质（摩擦 0.8）")
+	assert_almost_eq(ball.physics_material_override.bounce, 0.0, 0.001,
+		"球自身的恢复系数应为 0，弹性交给表面")
+	assert_gt(ball.physics_material_override.friction, 0.0, "球仍需要摩擦")
+
+
 func test_block_joins_bounce_group() -> void:
 	var block := _make_block()
 	assert_true(block.is_in_group(BounceBlock.GROUP))

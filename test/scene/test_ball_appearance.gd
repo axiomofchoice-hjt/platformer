@@ -71,3 +71,37 @@ func test_highlight_is_idempotent_and_does_not_leak_to_another_ball() -> void:
 	assert_false(second.is_highlighted(), "提亮只该作用在准星指着的那一颗球上")
 	assert_true(second_material.albedo_color.is_equal_approx(second.base_color()),
 		"另一颗球的颜色不该被改动（材质必须是每颗球独立的副本）")
+
+
+# --- 阻尼（v0.2.30）------------------------------------------------------------
+
+func test_ball_damping_slows_it_down_in_flight() -> void:
+	# 球被推一下之后要滑多久，是手感的一部分（v0.2.30 把阻尼由引擎默认的 0.1 调到 0.5）。
+	# 这里在高空给它一个水平初速（不接触任何东西），量 1 秒后的剩余速度，钉住 e^(-damp·t)。
+	# 只断言"属性等于常量"是抓不到阻尼有没有生效的——比如 mode 写成 COMBINE 就会变成
+	# 0.1 + 0.5 = 0.6，而属性断言照样通过。
+	var ball := _make_ball(Vector3(0, 80, 0))
+	ball.linear_velocity = Vector3(10, 0, 0)
+	ball.angular_velocity = Vector3(0, 8, 0)
+	await wait_physics_frames(1)
+	var v0 := Vector2(ball.linear_velocity.x, ball.linear_velocity.z).length()
+	var w0 := ball.angular_velocity.length()
+	await wait_physics_frames(60)
+	var v1 := Vector2(ball.linear_velocity.x, ball.linear_velocity.z).length()
+	var w1 := ball.angular_velocity.length()
+
+	assert_almost_eq(v1 / v0, exp(-ball.damp), 0.02,
+		"1 秒后水平速度应剩 e^(-damp)=%.3f（实测 %.3f）" % [exp(-ball.damp), v1 / v0])
+	assert_almost_eq(w1 / w0, exp(-ball.damp), 0.02,
+		"角速度同样按 e^(-damp) 衰减（实测 %.3f）" % (w1 / w0))
+
+
+func test_ball_damping_replaces_the_project_default() -> void:
+	# REPLACE 而不是 COMBINE：否则实际生效的是 项目默认(0.1) + 旋钮值，
+	# 旋钮上写 0.5 实际却是 0.6（刻度表就对不上了）。
+	var ball := _make_ball()
+	assert_eq(ball.linear_damp_mode, RigidBody3D.DAMP_MODE_REPLACE)
+	assert_eq(ball.angular_damp_mode, RigidBody3D.DAMP_MODE_REPLACE)
+	assert_almost_eq(ball.linear_damp, ball.damp, 0.001)
+	assert_almost_eq(ball.angular_damp, ball.damp, 0.001)
+	assert_gt(ball.damp, 0.1, "应比引擎默认的 0.1 更黏（v0.2.30 的调参意图）")

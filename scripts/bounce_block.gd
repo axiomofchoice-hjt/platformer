@@ -6,6 +6,10 @@ extends StaticBody3D
 ## - CharacterBody3D（玩家）：物理材质对 move_and_slide 无效，由 player_controller.gd
 ##   在碰撞后取入射速度调用 reflect_velocity() 处理。
 ## - RigidBody3D 等其他物理体：交给引擎，按 physics_material_override 的恢复系数处理。
+##   **刚体自身的恢复系数必须是 0**（球的材质就是 0，弹性由这里提供），因为 Godot 把双方的
+##   恢复系数**相加**再夹到 1：两边都写非零值会叠到 1.0 变成完全弹性，物体在方块上永远弹不停
+##   （v0.2.29 修的 bug——球自带 0.5 + 方块 0.95 = 1.45 → 1.0）。
+##   白盒表面那一侧用的是 chamber_01.gd 的 TERRAIN_BOUNCE。
 
 const GROUP := "bounce_block"
 

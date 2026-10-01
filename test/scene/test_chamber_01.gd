@@ -63,3 +63,36 @@ func test_glass_is_clear_and_casts_no_shadow() -> void:
 		assert_eq(mesh.cast_shadow, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,
 			"%s 不应投实心阴影" % child.name)
 	assert_gte(glass, 3, "关卡里应有 3 块玻璃")
+
+
+func test_terrain_surfaces_carry_the_bounce_material() -> void:
+	# 弹性由**表面**提供（球自身恢复系数是 0，见 chamber_01.gd 的 TERRAIN_BOUNCE）：
+	# 每块非弹跳地形都要带这份材质，且与球自身相加后 < 1.0——Godot 是双方相加再夹到 1，
+	# 两边都非零就会变成完全弹性（v0.2.29 修的"球在弹跳方块上永远弹不停"就是这个）。
+	var chamber := _spawn_chamber()
+	await wait_physics_frames(2)
+	var ball := BallScene.instantiate() as RigidBody3D
+	add_child_autofree(ball)
+	var ball_bounce := 0.0
+	if ball.physics_material_override != null:
+		ball_bounce = ball.physics_material_override.bounce
+
+	var checked := 0
+	var pads := 0
+	for child in chamber.get_children():
+		if not (child is StaticBody3D):
+			continue
+		if child is BounceBlock:
+			pads += 1
+			continue  # 弹跳方块自带材质，由 test_bounce_block 管
+		checked += 1
+		var material := (child as StaticBody3D).physics_material_override
+		assert_not_null(material, "%s 应带地形物理材质" % child.name)
+		if material == null:
+			continue  # 断言不会中断用例，缺材质时别再解引用
+		assert_almost_eq(material.bounce, ChamberScript.TERRAIN_BOUNCE, 0.001,
+			"%s 的恢复系数应是 TERRAIN_BOUNCE" % child.name)
+		assert_lt(ball_bounce + material.bounce, 1.0,
+			"%s 与球相加后应 < 1.0，否则球弹不停" % child.name)
+	assert_gte(checked, 15, "关卡里应有足够多的白盒表面")
+	assert_gte(pads, 2, "关卡里应有 2 块弹跳方块")

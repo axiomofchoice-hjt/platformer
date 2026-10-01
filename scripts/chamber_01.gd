@@ -17,6 +17,15 @@ const WALL_THICKNESS := 0.5
 const ROOM_HALF := 10.0
 const ROOM_HEIGHT := 8.0
 
+## 白盒表面（地板/墙/平台/柱子/玻璃）的恢复系数，也就是球撞这些面时的弹性。
+##
+## Godot 的恢复系数是"碰撞双方**相加**再夹到 1"（实测：刚体 0.4 ⊕ 方块 0.3 → 0.70；
+## 取最大值的规则会得到 0.40）。所以弹性统一放在**表面**上、刚体自身留 0：
+##   球撞白盒 = 0.0 + 0.5 = 0.5，球撞弹跳方块 = 0.0 + 0.95 = 0.95。
+## v0.2.29 之前球自己写着 bounce = 0.5，与弹跳方块的 0.95 相加 = 1.45 → 夹成 1.0 完全弹性，
+## 球落到绿色方块上永远弹个不停（GDD 写的"逐次衰减并最终静止"不成立）。
+const TERRAIN_BOUNCE := 0.5
+
 ## 4 盏天花板角落点光（房间照明全部来自它们，没有环境光）
 const LIGHT_CORNERS: Array[Vector3] = [
 	Vector3(-6.5, 6.8, -6.5),
@@ -28,6 +37,15 @@ const LIGHT_CORNERS: Array[Vector3] = [
 var _materials: Dictionary[String, StandardMaterial3D] = {}
 var _block_index := 0
 var _shot_index := 0
+
+
+## 白盒表面的物理材质（摩擦沿用默认值 1.0，与弹跳方块一致）。做成静态工厂是为了让
+## test/scene_case.gd 的测试地板用同一份定义，免得 0.5 这个数在两个地方各写一遍、各自漂。
+static func terrain_physics_material() -> PhysicsMaterial:
+	var material := PhysicsMaterial.new()
+	material.bounce = TERRAIN_BOUNCE
+	material.friction = 1.0
+	return material
 
 
 func _ready() -> void:
@@ -72,6 +90,10 @@ func _spawn_block(pos: Vector3, size: Vector3, color: Color,
 	body.name = "%s_%d" % ["BouncePad" if bounce else "Box", _block_index]
 	body.position = pos
 	body.rotation = rot
+	# 弹性由表面提供（刚体自身恢复系数是 0，见 TERRAIN_BOUNCE）。弹跳方块不在这里设：
+	# BounceBlock._ready() 会按自己的 bounce_factor 覆盖 physics_material_override。
+	if not bounce:
+		body.physics_material_override = terrain_physics_material()
 
 	var mesh := MeshInstance3D.new()
 	var box := BoxMesh.new()

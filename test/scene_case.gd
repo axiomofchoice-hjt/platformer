@@ -12,13 +12,17 @@ extends GutTest
 const PlayerScene := preload("res://scenes/player.tscn")
 const BallScene := preload("res://scenes/ball.tscn")
 const ChamberScene := preload("res://scenes/levels/chamber_01.tscn")
+const ChamberScript := preload("res://scripts/chamber_01.gd")
 
 var _player: CharacterBody3D
 var _ball: RigidBody3D
 
 
+## 测试里的地板/方块要和关卡的白盒表面同材质：弹性由表面提供（球自身恢复系数是 0），
+## 不铺这层材质的话用例中的球会比游戏里更不弹，量出来的落地/静止行为就与关卡不一致。
 func _make_floor(size := Vector3(20, 1, 20)) -> void:
 	var floor_body := StaticBody3D.new()
+	floor_body.physics_material_override = ChamberScript.terrain_physics_material()
 	var shape := CollisionShape3D.new()
 	var box := BoxShape3D.new()
 	box.size = size
@@ -30,6 +34,7 @@ func _make_floor(size := Vector3(20, 1, 20)) -> void:
 
 func _make_block(pos: Vector3, size: Vector3) -> void:
 	var block := StaticBody3D.new()
+	block.physics_material_override = ChamberScript.terrain_physics_material()
 	var shape := CollisionShape3D.new()
 	var box := BoxShape3D.new()
 	box.size = size

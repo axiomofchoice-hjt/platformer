@@ -91,7 +91,7 @@ func _physics_process(delta: float) -> void:
 	velocity.z = dir.y * move_speed
 
 	if Input.is_action_pressed("jump") and is_on_floor():
-		velocity.y = jump_velocity
+		velocity.y = jump_speed(delta)
 
 	# move_and_slide 会把撞到表面的速度分量削掉，所以先用入射速度算好反弹
 	var impact_velocity := velocity
@@ -397,6 +397,20 @@ func movement_direction() -> Vector2:
 	var basis := global_transform.basis
 	var dir := basis.x * input_vec.x + -basis.z * input_vec.y
 	return Vector2(dir.x, dir.z)
+
+## 这次起跳实际要设的竖直初速：把 jump_velocity 按物理步长补偿掉半个步长的过冲。
+##
+## 半隐式欧拉下"逐帧采样到的最高点"是 v²/2g + v·Δt/2，比设计跳高高出 v·Δt/2
+## （60Hz 实测 1.3341m，而 jump_velocity 对应的设计值是 1.2675m）。先把 gravity·Δt/2 减掉，
+## 采样最高点就回到 v²/2g（残差 g·Δt²/8，30Hz 也只有 3mm）。
+##
+## 这一步是必须的：关卡启动时会把物理频率设成显示器刷新率
+## （chamber_01._sync_physics_to_display），不补偿的话同一跳在 30Hz 屏上是 1.4006m、
+## 在 240Hz 屏上是 1.2845m，跨设备差 11.6cm——同一个 1.0m 平台的可跳余量会随显示器变。
+## 用例 test_jump_apex_is_physics_rate_independent 钉住这条公式，
+## test_measured_jump_apex_matches_the_design_target 钉住实跳结果。
+func jump_speed(delta: float) -> float:
+	return jump_velocity - gravity * delta * 0.5
 
 func apply_mouse_look(relative: Vector2) -> void:
 	rotate_y(-relative.x * mouse_sensitivity)
