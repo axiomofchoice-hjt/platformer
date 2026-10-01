@@ -57,8 +57,11 @@
 
 ## 已知问题
 
-- **窄缝里跳不起来**：玻璃墙和橙色平台之间有一条约 **0.5m** 的缝，玩家胶囊直径 0.6m，挤进去会被卡住、完全无法起跳。详见 [`docs/known-issues/2026-08-18-narrow-gap-low-jump.md`](docs/known-issues/2026-08-18-narrow-gap-low-jump.md)
 - **转动视角时点光源阴影会短暂消失**：Godot 动态 shadow atlas 的已知表现，试过的几种修法都各有代价，已回退。详见 [`docs/known-issues/2026-08-17-lighting-shadow-disappear.md`](docs/known-issues/2026-08-17-lighting-shadow-disappear.md)
+
+## 已复核关闭
+
+- **窄缝里跳不起来（2026-08-18 报告，2026-10-01 复核关闭）**：玻璃柱和橙色平台之间有条约 **0.5m** 的缝（胶囊直径 0.6m）。复核结论是**玩家根本走不进去也掉不进去**，可达路径上的跳跃与开阔地完全一致（60/144Hz 实测 1.267~1.269m），所以实机上不会遇到；原始报告里的"跳得低"没能复现，当时那条根因推断（"求解器抵消向上的速度"）也不成立——楔住时 `is_on_floor()` 恒为假，跳跃条件一次都没触发过。残留一条"进不去的死缝"若被塞进去会硬锁。详见 [`docs/known-issues/2026-08-18-narrow-gap-low-jump.md`](docs/known-issues/2026-08-18-narrow-gap-low-jump.md)
 
 ## 设计文档
 
