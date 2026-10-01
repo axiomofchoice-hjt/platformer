@@ -26,7 +26,7 @@ const ROOM_HEIGHT := 8.0
 ## 球落到绿色方块上永远弹个不停（GDD 写的"逐次衰减并最终静止"不成立）。
 const TERRAIN_BOUNCE := 0.5
 
-## 4 盏天花板角落点光（房间照明全部来自它们，没有环境光）
+## 4 盏天花板角落点光（主力照明；另有场景里的一盏太阳与 0.3 的白色环境光）
 const LIGHT_CORNERS: Array[Vector3] = [
 	Vector3(-6.5, 6.8, -6.5),
 	Vector3(6.5, 6.8, -6.5),
