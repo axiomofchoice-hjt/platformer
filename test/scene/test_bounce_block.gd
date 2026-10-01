@@ -152,10 +152,11 @@ func test_ball_rebound_decays_and_ball_rests_on_pad() -> void:
 	var ball := _spawn_ball(Vector3(0, rest_y + 1.0, 0))
 	var apexes := await _collect_rebound_apexes(ball, 5, 600)
 	assert_gte(apexes.size(), 4, "球落到弹跳方块上应被弹起多次（实测 %s）" % str(apexes))
-	# 1.00m 落下：85% 恢复系数（0.95²）在无阻尼时给 0.9025 的理想高度，实测受求解器损失与
-	# **球的阻尼**影响——damp 0.1 时 0.857、0.5 时 0.699（阻尼在飞行中抽走能量）。
-	# 所以这里只钉"明显低于落点、又不是完全弹性"，精确的阻尼曲线由
-	# test_ball_appearance.gd 的 test_ball_damping_slows_it_down_in_flight 管。
+	# 1.00m 落下：0.95 恢复系数给出的理想回弹高度是 0.95²=0.9025，实测还受求解器损失影响。
+	# 球这边另有一层**撞击阻尼**（v0.2.32 起 impact_keep=0.9：每次接触的第一帧把垂直速度
+	# 再乘 0.9），实测首次回弹比 75.0%——impact_keep 调成 1.0 是 91.7%、0.85 是 67.4%。
+	# 所以这里只钉"明显低于落点、又不是完全弹性"，精确的撞击衰减由
+	# test_ball_appearance.gd 的 test_ball_impact_eats_vertical_speed_once_per_touch 管。
 	assert_between((apexes[0] - rest_y) / 1.0, 0.5, 0.95,
 		"第一次回弹高度应明显低于落点（实测 %s）" % str(apexes))
 	for i in range(1, apexes.size()):

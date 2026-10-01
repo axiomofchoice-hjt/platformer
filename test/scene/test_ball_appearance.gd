@@ -1,19 +1,18 @@
-extends GutTest
+extends "res://test/scene_case.gd"
 
 ## 球的外观与状态契约。
 ##
-## 球离眼睛只有 0.8m，场景里只有 4 盏天花板点光、没有环境光，所以球朝玩家那一面偏暗
-## （实测最暗处亮度 0.10、中位 0.43）。材质里那点自发光（0.15）把暗面顶起来，免得走动时
-## 那块暗面在球面上扫过被当成"残影"。材质定义在 scenes/ball.tscn，这里只钉住它没被删掉。
+## 球离眼睛只有 0.8m，场景里只有 4 盏天花板点光 + 很弱的环境光（白色，energy 0.3），
+## 所以球朝玩家那一面偏暗（实测最暗处亮度 0.10、中位 0.43）。材质里那点自发光（0.15）
+## 把暗面顶起来，免得走动时那块暗面在球面上扫过被当成"残影"。材质定义在 scenes/ball.tscn，
+## 这里只钉住它没被删掉。
 
-const BallScene := preload("res://scenes/ball.tscn")
+## 球半径（球心静止时的高度）
+const REST_Y := 0.3
 
 
 func _make_ball(pos := Vector3(0, 0.5, 0)) -> Ball:
-	var ball := BallScene.instantiate() as Ball
-	add_child_autofree(ball)
-	ball.global_position = pos
-	return ball
+	return _spawn_ball(pos) as Ball
 
 
 ## 场景里的球体材质（surface_material_override/0）
@@ -73,13 +72,16 @@ func test_highlight_is_idempotent_and_does_not_leak_to_another_ball() -> void:
 		"另一颗球的颜色不该被改动（材质必须是每颗球独立的副本）")
 
 
-# --- 阻尼（v0.2.30）------------------------------------------------------------
+# --- 阻尼：只在接触时衰减（v0.2.32）---------------------------------------------
+#
+# 两条独立契约，缺一不可：① 飞行中一点速度都不能掉；② 碰到东西必须真的掉速。
+# 只断言"属性等于常量"两条都抓不到（引擎那对旋钮写 0 但 mode 是 COMBINE 时，
+# 项目默认的 0.1 会偷偷加回来，属性断言照样通过）。
 
-func test_ball_damping_slows_it_down_in_flight() -> void:
-	# 球被推一下之后要滑多久，是手感的一部分（v0.2.30 把阻尼由引擎默认的 0.1 调到 0.5）。
-	# 这里在高空给它一个水平初速（不接触任何东西），量 1 秒后的剩余速度，钉住 e^(-damp·t)。
-	# 只断言"属性等于常量"是抓不到阻尼有没有生效的——比如 mode 写成 COMBINE 就会变成
-	# 0.1 + 0.5 = 0.6，而属性断言照样通过。
+func test_ball_keeps_its_speed_in_flight() -> void:
+	# v0.2.30 的 linear_damp 是**全程**生效的，等于给球加了空气阻力：被抛出/掉下平台后
+	# 球会在半路掉速（实测 1 秒只剩 60.5%），而玩家（CharacterBody3D）本来就不吃阻尼。
+	# 这里在高空给它一个水平初速（不接触任何东西），量 1 秒后的剩余速度。
 	var ball := _make_ball(Vector3(0, 80, 0))
 	ball.linear_velocity = Vector3(10, 0, 0)
 	ball.angular_velocity = Vector3(0, 8, 0)
@@ -90,18 +92,129 @@ func test_ball_damping_slows_it_down_in_flight() -> void:
 	var v1 := Vector2(ball.linear_velocity.x, ball.linear_velocity.z).length()
 	var w1 := ball.angular_velocity.length()
 
-	assert_almost_eq(v1 / v0, exp(-ball.damp), 0.02,
-		"1 秒后水平速度应剩 e^(-damp)=%.3f（实测 %.3f）" % [exp(-ball.damp), v1 / v0])
-	assert_almost_eq(w1 / w0, exp(-ball.damp), 0.02,
-		"角速度同样按 e^(-damp) 衰减（实测 %.3f）" % (w1 / w0))
+	assert_almost_eq(v1 / v0, 1.0, 0.01,
+		"1 秒后水平速度应一点不掉（v0.2.30 的全称阻尼会掉到 60.5%%，实测 %.3f）" % (v1 / v0))
+	assert_almost_eq(w1 / w0, 1.0, 0.01,
+		"角速度同样不掉（实测 %.3f）——球在空中不该自己减速旋转" % (w1 / w0))
 
 
-func test_ball_damping_replaces_the_project_default() -> void:
-	# REPLACE 而不是 COMBINE：否则实际生效的是 项目默认(0.1) + 旋钮值，
-	# 旋钮上写 0.5 实际却是 0.6（刻度表就对不上了）。
+func test_ball_engine_damping_is_off_and_replaces_the_project_default() -> void:
+	# 衰减已经搬到 _integrate_forces 里按接触施加，引擎那对旋钮必须归零。
+	# 还要 REPLACE 而不是 COMBINE：0 值配 COMBINE 会把项目里的
+	# physics/3d/default_linear_damp(0.1) 加回来，球又变成空中掉速。
 	var ball := _make_ball()
 	assert_eq(ball.linear_damp_mode, RigidBody3D.DAMP_MODE_REPLACE)
 	assert_eq(ball.angular_damp_mode, RigidBody3D.DAMP_MODE_REPLACE)
-	assert_almost_eq(ball.linear_damp, ball.damp, 0.001)
-	assert_almost_eq(ball.angular_damp, ball.damp, 0.001)
-	assert_gt(ball.damp, 0.1, "应比引擎默认的 0.1 更黏（v0.2.30 的调参意图）")
+	assert_almost_eq(ball.linear_damp, 0.0, 0.001)
+	assert_almost_eq(ball.angular_damp, 0.0, 0.001)
+
+
+func test_ball_rolls_to_a_stop_on_the_ground() -> void:
+	# 接触阻尼的第一条契约：在地上推一下要停下来。
+	# 对照组把 contact_damp 归零——只断言"最后速度很小"抓不到阻尼没生效，
+	# 球和地面的摩擦自己也会减速（实测无阻尼时 5m/s 推出仍能滑 50 多米）。
+	# 这条同时钉住接触检测本身：max_contacts_reported 忘了设时 get_contact_count()
+	# 恒为 0，整套阻尼静默失效，这里会变成"对照组和实验组一样快"。
+	_make_floor(Vector3(120, 1, 8))
+	var damped := _make_ball(Vector3(0, REST_Y, -2))
+	var drifting := _make_ball(Vector3(0, REST_Y, 2))
+	drifting.contact_damp = 0.0
+	damped.linear_velocity = Vector3(5, 0, 0)
+	drifting.linear_velocity = Vector3(5, 0, 0)
+
+	await wait_physics_frames(120)
+	var damped_v := Vector2(damped.linear_velocity.x, damped.linear_velocity.z).length()
+	var drift_v := Vector2(drifting.linear_velocity.x, drifting.linear_velocity.z).length()
+	assert_lt(damped_v, drift_v * 0.7,
+		"接触阻尼必须真的吃掉水平速度（2s 后 %.3f，无阻尼对照组 %.3f）" % [damped_v, drift_v])
+
+	# 而且要真的停住，不是"比对照组慢一点"
+	await wait_physics_frames(600)
+	var stopped := Vector2(damped.linear_velocity.x, damped.linear_velocity.z).length()
+	assert_lt(stopped, 0.2, "推一下之后应在几秒内停住（实测 %.3f m/s，从 x=0 滑到 x=%.2f）" % [
+		stopped, damped.global_position.x])
+
+
+func test_ball_impact_eats_vertical_speed_once_per_touch() -> void:
+	# 撞击阻尼：每次接触的**第一帧**把垂直速度乘 impact_keep。
+	# 这里量的是**回弹瞬间的垂直速度**（速度由负转正的那一帧，读到的就是求解器反弹后的速度）——
+	# 比值应当**正好**是 impact_keep。不量回弹高度是因为"逐帧采样到的最高点"比连续顶点高
+	# v·Δt/2，这个偏差对小回弹占比很大：重力对齐玩家（24 m/s²）后量高度会得到 0.352 而不是 0.25，
+	# 而高度比的物理期望本来是 impact_keep²。测速度没有这个采样偏差。
+	_make_floor(Vector3(40, 1, 8))
+	var soft := _make_ball(Vector3(-3, REST_Y + 1.0, 0))
+	soft.impact_keep = 0.5
+	var hard := _make_ball(Vector3(3, REST_Y + 1.0, 0))
+	hard.impact_keep = 1.0
+
+	# 两颗球同时开始下落，必须一帧一帧地同时量（先量完一颗再量另一颗会错过它的第一次回弹）
+	var balls: Array[Ball] = [soft, hard]
+	var speeds := await _first_rebound_speeds(balls, 240)
+	assert_gt(speeds[1], 1.0, "对照组应正常弹起（实测 %.3f m/s）" % speeds[1])
+	assert_almost_eq(speeds[0] / speeds[1], 0.5, 0.03,
+		"回弹速率比应正好是 impact_keep=0.5（实测 %.3f：%.3f vs %.3f m/s）" % [
+			speeds[0] / speeds[1], speeds[0], speeds[1]])
+
+
+## 每颗球各自第一次回弹的垂直速度（速度由负转正的那一帧）；同时跟踪多颗球。
+##
+## 这里刻意直连 `get_tree().physics_frame` 而不用 GUT 的 `wait_physics_frames(1)`：后者的
+## awaiter 是 `_elapsed_frames > _wait` 才放行，实际比请求多推进一帧，采样点会落到反弹的**下一帧**，
+## 而那一帧已经扣掉一个重力步（球重力 24 → 0.4 m/s），比值从 0.5 变成 0.433（实测）。
+func _first_rebound_speeds(balls: Array[Ball], frames: int) -> Array[float]:
+	var n := balls.size()
+	var speeds: Array[float] = []
+	var prev: Array[float] = []
+	var done: Array[bool] = []
+	speeds.resize(n)
+	prev.resize(n)
+	done.resize(n)
+	for i in n:
+		speeds[i] = 0.0
+		prev[i] = 0.0
+		done[i] = false
+	for f in frames:
+		await get_tree().physics_frame
+		for i in n:
+			var vy := balls[i].linear_velocity.y
+			if not done[i] and vy > 0.0 and prev[i] <= 0.0:
+				done[i] = true
+				speeds[i] = vy
+			prev[i] = vy
+		if done[0] and done[1]:
+			break
+	return speeds
+
+
+# --- 重力：与玩家一致（v0.2.33）--------------------------------------------------
+
+func test_ball_gravity_scale_matches_the_player() -> void:
+	# 项目默认重力（球的来源）与玩家的 gravity 旋钮不是一个数：玩家为手感调成了 24（2.45g），
+	# 项目默认是 9.8。球必须按两者的比值缩放，否则同一个房间里两个重力。
+	# 这里**不写死 2.449**，而是从这两处反推应有的缩放——任何一处改了、球没跟着改就失败。
+	var player := _spawn_player()
+	var world_gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
+	var expected := float(player.get("gravity")) / world_gravity
+	var ball := _make_ball()
+	assert_almost_eq(ball.gravity_scale, expected, 0.01,
+		"球的重力缩放应为 玩家重力 %.1f / 项目默认重力 %.1f = %.4f（实测 %.4f）" % [
+			float(player.get("gravity")), world_gravity, expected, ball.gravity_scale])
+
+
+func test_ball_falls_at_the_same_rate_as_the_player() -> void:
+	# 行为版：同一高度同时放手，玩家（自己在代码里积分 gravity）与球（靠 gravity_scale）
+	# 必须同速下落——这是"世界自洽"真正对外可见的形式。
+	# 只断言属性等于常量抓不到这个：以前球是 1g、玩家 2.45g，同样 0.5s 玩家落 2.90m、
+	# 球只落 1.18m（差 1.72m），而屏幕上看不出任何异常。
+	var player := _spawn_player(Vector3(0, 40, 0))
+	var ball := _make_ball(Vector3(6, 40, 0))
+	await wait_physics_frames(2)
+	var player_y := player.global_position.y
+	var ball_y := ball.global_position.y
+	await wait_physics_frames(30)
+	var player_fall := player_y - player.global_position.y
+	var ball_fall := ball_y - ball.global_position.y
+	assert_almost_eq(ball_fall, player_fall, 0.05,
+		"同样 30 帧（0.5s）里玩家落 %.4fm、球落 %.4fm，必须一致" % [player_fall, ball_fall])
+	assert_almost_eq(ball.linear_velocity.y, player.velocity.y, 0.1,
+		"末速也要一致（玩家 %.2f、球 %.2f）" % [player.velocity.y, ball.linear_velocity.y])

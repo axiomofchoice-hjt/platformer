@@ -18,21 +18,50 @@ const GROUP := "grabbable"
 ## 不会浅到在白墙上糊成一片（关卡主色是 #F2F2F2）。
 const HIGHLIGHT_LIGHTEN := 0.35
 
-## 球的阻尼（linear_damp 与 angular_damp 都用它，_ready 里以 REPLACE 模式写入）。
-## v0.2.30 由引擎默认的 0.1 调到 0.5：0.1 时球被推一下要滑很久（每秒只掉 9.5% 速度）。
+## 阻尼分两套，都**只在碰到东西时**才生效（v0.2.32）——球在空中完全不衰减。
+## v0.2.30 用的是引擎的 linear_damp/angular_damp，那是**全程**生效的（含飞行途中），
+## 等于给球加了空气阻力：抛出去、掉下平台之后球会在半空中自己掉速，
+## 而玩家（CharacterBody3D）本来就没有空气阻力，同一个世界里两套手感。
 ##
-## 注意这是**线性**阻尼（∝ v），不是二次空气阻力：速度按 e^(-damp·t) 衰减。
-## 选值刻度（实测每秒剩余速度比，t=1s / 2s / 3s）：
-##   0.1 → 90% / 82% / 74%（引擎默认，太滑）
-##   0.3 → 74% / 55% / 41%
-##   0.5 → 61% / 37% / 22%（当前）
-##   1.0 → 37% / 14% /  5%（像陷在泥里）
-## 玩家（CharacterBody3D）完全不吃阻尼，所以这一项只影响球。
+##   ① 滚动阻尼 contact_damp：接触期间每个物理帧衰减**水平速度 (x,z) 与角速度**，
+##      刻度与引擎 linear_damp 相同（1/s，v *= 1 - damp·dt）。
+##      水平与角速度共用同一个系数是有意的：球一旦在地上滚起来，线速度与角速度满足
+##      v = ω·r，只衰减线速度会被接触摩擦立刻拉回去（摩擦把滚动重新配平回 v = ω·r），
+##      衰减被抵消掉一大半；两个按同一比例衰减才真正等价于"滚动阻力"。
+##   ② 撞击阻尼 impact_keep：每次接触的**第一帧**把**垂直速度**再乘一次这个比例，
+##      相当于在表面恢复系数之外再吃掉一次撞击能量。
+##      用"每次"而不是"每秒"是因为实测一次弹跳的接触只持续 **1 个物理帧**
+##      （落地帧 contacts=1，下一帧已分离）：按秒算的 0.5/s 在 1/60s 里只吃掉 0.8%、
+##      等于没有；按次算还与物理帧率无关。持续接触不会被反复吃（30° 斜坡上实测
+##      impact_keep 取 0.5 与 1.0 的沿坡速度相同）。
 ##
-## 请在**这里**调：_ready 会把它写进 linear_damp/angular_damp，
-## 直接改球节点上的 linear_damp 会在运行时被覆盖。
-## 用例 test_ball_damping_slows_it_down_in_flight 钉住这条衰减曲线。
-@export_range(0.0, 5.0, 0.05) var damp := 0.5
+## 接触时读到的速度是**求解器处理完之后**的（反弹后的速度），所以乘上去就是干净的一次
+## 恢复系数损失；切向分量一点不动，与 bounce_block.gd 的 reflect_velocity 保持一致。
+##
+## 选值刻度（1.00m 落下、球自身恢复系数 0、弹性全由表面提供；重力已对齐玩家，见 GRAVITY_SCALE）：
+##   impact_keep=1.0（不吃撞击能量）→ 方块首次回弹 91.2%，**15s 内停不下来**；地板 25.8%
+##   impact_keep=0.9（当前）        → 方块 75.2%，静止 375 帧；地板 21.5%，静止 152 帧
+##   impact_keep=0.85               → 方块 67.9%，静止 281 帧；地板 19.5%
+## 对照 v0.2.30 那套全程阻尼 0.5（球当时还是 1g）：方块 69.9%、地板 20.3%——现取值落在同一档。
+## 请在**这里**调：直接改球节点上的 linear_damp 没有意义——_ready 会把它清零，
+## 衰减一律由下面的 _integrate_forces 施加。
+## 用例 test_ball_appearance.gd 钉住这两条：空中保速、接触才减速。
+@export_range(0.0, 5.0, 0.05) var contact_damp := 0.5
+
+## 每次撞击后垂直速度保留的比例（1.0 = 不吃额外能量，只靠表面恢复系数）
+@export_range(0.0, 1.0, 0.01) var impact_keep := 0.9
+
+## 球的重力缩放（v0.2.33）。项目默认重力 `physics/3d/default_gravity` 是 9.8，而玩家用的是
+## player_controller.gd 里为手感调过的 `gravity = 24`（2.45g，见 GDD v0.2.1）——同一个房间里
+## 两个重力的话球从台面掉下来会比玩家慢 2.45 倍：实测同样 0.5s，玩家落 2.90m、球只落 1.18m
+## （差 1.72m），玩家凭直觉预判的落点全是错的。这里让**球**跟上玩家：24 / 9.8 = 2.449，
+## 缩放后同样 0.5s 两边都落 3.10m、末速都是 12.00 m/s（逐帧完全一致）。
+##
+## 玩家那个 24 是刻意的"游戏重力"——它是「1.27m 跳高 + 0.63s 滞空」两个约束反解出来的
+## （关卡平台顶面 1.0m，跳不上去就得重做关卡），不该动；跟不上的是球。
+## 三个数（玩家的 gravity、项目默认重力、这里的缩放）动任何一个都要重新自洽：
+## 用例 test_ball_gravity_scale_matches_the_player 按前两者反推应有的缩放，漂了立刻失败。
+const GRAVITY_SCALE := 2.449
 
 @onready var _mesh: MeshInstance3D = $MeshInstance3D
 
@@ -40,6 +69,11 @@ var _material: StandardMaterial3D
 ## 场景里定义的原始颜色，提示关掉时还原到它
 var _base_color := Color.WHITE
 var _highlighted := false
+## 上一帧是否在接触（用来把 impact_keep 限制在"每次接触的第一帧"）。
+## 抓到手里时球是 freeze 的，_integrate_forces 不会被调用，这个值会停在抓之前的那个；
+## 两种残留都不会出错：留 false 只会在放下落地那帧多吃一次撞击（速度≈0，无影响），
+## 留 true 只会在放下时"正好贴着东西"那一帧少吃一次（等于把球轻轻放上去，不该弹）。
+var _in_contact := false
 
 
 func _ready() -> void:
@@ -49,12 +83,22 @@ func _ready() -> void:
 	# 留在半空一动不动——用户报告的"放下球时球悬空"（GDD v0.2.18）走的正是这条路径。
 	can_sleep = false
 
-	# 阻尼：用 REPLACE 而不是默认的 COMBINE，免得再叠加项目里的
-	# physics/3d/default_linear_damp(0.1)——那样旋钮读数与实际生效值对不上。
+	# 必须 >0，否则 _integrate_forces 里的 state.get_contact_count() **永远返回 0**
+	# （实测：默认的 0 会让整个接触阻尼静默失效，球照旧滑出 50 多米）。
+	# 注意真正卡住接触数据的是它，不是 contact_monitor——那个只管发不发信号，
+	# 实测开着与关着 get_contact_count() 的结果完全一样，所以不必打开（省掉每帧的信号开销）。
+	max_contacts_reported = 4
+
+	# 重力与玩家一致（见 GRAVITY_SCALE 的长注释）：不改的话球是 1g、玩家是 2.45g
+	gravity_scale = GRAVITY_SCALE
+
+	# 引擎的 linear_damp/angular_damp 是全程生效的（含空中），所以必须归零，
+	# 衰减全部由 _integrate_forces 在接触时施加。mode 仍设 REPLACE：
+	# 否则 COMBINE 会把项目里的 physics/3d/default_linear_damp(0.1) 重新加回来。
 	linear_damp_mode = DAMP_MODE_REPLACE
 	angular_damp_mode = DAMP_MODE_REPLACE
-	linear_damp = damp
-	angular_damp = damp
+	linear_damp = 0.0
+	angular_damp = 0.0
 
 	if _mesh == null:
 		return
@@ -64,6 +108,30 @@ func _ready() -> void:
 		_material = shared.duplicate() as StandardMaterial3D
 		_mesh.set_surface_override_material(0, _material)
 		_base_color = _material.albedo_color
+
+
+## 接触阻尼的落点。放这里而不是 _physics_process：一是刚体速度只该在这个回调里改
+## （_physics_process 里写会和求解器抢同一帧的状态），二是接触信息只有这里拿得到。
+## 接触查询**不需要** contact_monitor（四种组合实测：开/关它都不影响 get_contact_count()），
+## 卡住接触数据的是 _ready 里那个 max_contacts_reported，所以信号保持关闭、省掉每帧开销。
+func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
+	if state.get_contact_count() == 0:
+		_in_contact = false
+		return
+
+	var v := state.linear_velocity
+	# 接触的第一帧 = 一次撞击：此刻 v 已经是求解器反弹后的速度，乘上去就是额外的一次恢复系数损失
+	if not _in_contact:
+		_in_contact = true
+		v.y *= impact_keep
+
+	# 接触期间：水平与旋转按秒衰减（与引擎 linear_damp 同刻度）
+	var keep := maxf(0.0, 1.0 - contact_damp * state.step)
+	v.x *= keep
+	v.z *= keep
+	state.linear_velocity = v
+	# 复合赋值在 Object 属性上是"读-乘-写回"，实测有效（导出的包内脚本同样生效）
+	state.angular_velocity *= keep
 
 
 ## 切换"可抓取"提亮。由 player_controller 每物理帧按准星射线调用（重复调用不会重复设置）

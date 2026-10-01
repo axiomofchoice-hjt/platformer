@@ -914,9 +914,11 @@ func test_preview_shows_at_the_landing_spot_while_holding() -> void:
 	assert_almost_eq(preview.scale.x, _ball_radius(_ball), 0.001, "框的半径应等于球半径")
 	var frame_pos := preview.global_position
 
-	# 框架的位置就是球真正落下去的位置
+	# 框架的位置就是球真正落下去的位置。只等 1 帧：落点是"贴着表面再抬 0.04m"，
+	# 球一接管物理就开始掉这 0.04m，多等一帧量到的就是下落位移而不是落点
+	# （v0.2.33 把球的重力对齐到玩家的 24 m/s² 之后，2 帧就掉 0.02m，正好压到容差上）。
 	_click_again()
-	await wait_physics_frames(2)
+	await wait_physics_frames(1)
 	assert_false(_player.is_holding(), "应已放置")
 	assert_almost_eq(_ball.global_position.distance_to(frame_pos), 0.0, 0.02,
 		"球应该落在框里（框 %s，球 %s）" % [frame_pos, _ball.global_position])
