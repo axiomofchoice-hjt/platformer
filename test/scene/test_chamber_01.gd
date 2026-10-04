@@ -114,5 +114,5 @@ func test_wedged_player_does_not_accumulate_unbounded_speed() -> void:
 	var cap: float = _player.get("max_fall_speed")
 	assert_gte(_player.velocity.y, -cap - 0.01,
 		"楔住时下坠速度应被上限按住（上限 %.1f，实测 %.3f）" % [cap, _player.velocity.y])
-	# 反向对照：没有上限的话这里会读到 −47.6 左右（见 GDD v0.2.34 的实测）
+	# 反向对照：没有上限的话这里会读到 −47.6 左右（见 CHANGELOG v0.2.34 的实测）
 	assert_gt(cap, 20.0, "上限应高于关卡内可达的最大下坠速率，否则会削到正常跌落")

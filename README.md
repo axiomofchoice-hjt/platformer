@@ -2,7 +2,7 @@
 
 **一款 3D 第一人称机关解谜游戏**，Portal 风的白盒试炼场。
 
-当前版本 **v0.2.37** · Windows (PC) · Godot 4.7.1
+当前版本 **v0.2.37** · Windows (PC) · Godot 4.7.1（逐版本沿革见 [`CHANGELOG.md`](CHANGELOG.md)）
 
 > 目前实现的是**机制试验场**：第一人称移动与跳跃、可抓取的球、精确放置与落点预览、绿色弹跳方块、拴在方块上（拿不起来）的球——都已完成并逐项验证。
 > 真正的**关卡目标与机关**（按钮、压力板、门、激光……）还没做，属于 GDD 里的开放问题。所以现在进去是自由探索，没有通关条件。
@@ -69,7 +69,8 @@
 
 ## 设计文档
 
-- [`GDD.md`](GDD.md) —— 完整设计文档 + 逐版本变更记录（每个改动的动机、实测数据、反向验证都记在这里）
+- [`GDD.md`](GDD.md) —— 完整设计文档：当前的世界规则、参数与里程碑（只写**当前**状态，不记历史）
+- [`CHANGELOG.md`](CHANGELOG.md) —— 逐版本变更记录（每个改动是谁提的、改了什么、实测数据、反向验证都记在这里）
 - [`docs/superpowers/specs/2026-08-14-white-chamber-design.md`](docs/superpowers/specs/2026-08-14-white-chamber-design.md) —— v0.1 设计规格
 - [`docs/superpowers/plans/2026-08-14-white-chamber-v0.1.md`](docs/superpowers/plans/2026-08-14-white-chamber-v0.1.md) —— v0.1 实施计划
 

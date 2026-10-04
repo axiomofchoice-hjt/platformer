@@ -34,7 +34,7 @@ func test_material_lifts_the_dark_side_with_emission() -> void:
 func test_ball_is_in_the_grabbable_group_and_never_sleeps() -> void:
 	var ball := _make_ball()
 	assert_true(ball.is_in_group(Ball.GROUP), "玩家靠这个组找可抓取物体")
-	# 睡眠刚体不积分重力、写 velocity 也唤不醒，是"放下后球悬在半空"的成因之一（GDD v0.2.18）
+	# 睡眠刚体不积分重力、写 velocity 也唤不醒，是"放下后球悬在半空"的成因之一（CHANGELOG v0.2.18）
 	assert_false(ball.can_sleep, "球不该睡眠")
 
 

@@ -79,7 +79,7 @@ var integrate_hook: Callable
 @export_range(0.0, 200.0, 1.0) var max_speed := 30.0
 
 ## 球的重力缩放（v0.2.33）。项目默认重力 `physics/3d/default_gravity` 是 9.8，而玩家用的是
-## player_controller.gd 里为手感调过的 `gravity = 24`（2.45g，见 GDD v0.2.1）——同一个房间里
+## player_controller.gd 里为手感调过的 `gravity = 24`（2.45g，见 CHANGELOG v0.2.1）——同一个房间里
 ## 两个重力的话球从台面掉下来会比玩家慢 2.45 倍：实测同样 0.5s，玩家落 2.90m、球只落 1.18m
 ## （差 1.72m），玩家凭直觉预判的落点全是错的。这里让**球**跟上玩家：24 / 9.8 = 2.449，
 ## 缩放后同样 0.5s 两边都落 3.10m、末速都是 12.00 m/s（逐帧完全一致）。
@@ -108,7 +108,7 @@ func _ready() -> void:
 		add_to_group(GROUP)
 	# 禁止睡眠：睡眠中的刚体不积分重力，也不能靠"写 linear_velocity"唤醒（Godot 里只有施加
 	# 冲量/力才会）。球是随时会被推/抓的道具，一旦因为和玩家胶囊体/墙挤在一起而睡着，就会
-	# 留在半空一动不动——用户报告的"放下球时球悬空"（GDD v0.2.18）走的正是这条路径。
+	# 留在半空一动不动——用户报告的"放下球时球悬空"（CHANGELOG v0.2.18）走的正是这条路径。
 	can_sleep = false
 
 	# 必须 >0，否则 _integrate_forces 里的 state.get_contact_count() **永远返回 0**
