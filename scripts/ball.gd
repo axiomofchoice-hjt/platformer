@@ -18,6 +18,26 @@ const GROUP := "grabbable"
 ## 不会浅到在白墙上糊成一片（关卡主色是 #F2F2F2）。
 const HIGHLIGHT_LIGHTEN := 0.35
 
+## 这颗球能不能被玩家抓起（v0.2.35）。false = **另一种球**：不能被拿。
+##
+## 实现只有一件事——`_ready` 里**不加入可抓取组**。因为"什么算可抓取"全项目只有一处定义
+## （player_controller.gd 的 `_grabbable_under_crosshair()` 查 `is_in_group(GROUP)`），
+## 退出这个组就同时失去了"准星指着会提亮"和"try_grab 拿得起来"两件事，玩家那边一行都不用改，
+## 也不会出现"看着能拿、按下去没反应"的错位。
+##
+## 谁用它：拴在方块上的球（scripts/tether_ball.gd）。它被一根绳子拴着，能被拿起来的话
+## 抓取就是每物理帧直接摆位置，等于与绳约束抢同一个刚体（见 TetherBall 文件头的说明）。
+@export var grabbable := true
+
+## 外部约束的挂点（v0.2.37）：拴球的 TetherBall 用它把"只能拉不能推"的绳约束塞进**物理步内**。
+##
+## 为什么不从外面写：`PhysicsServer3D.body_set_force_integration_callback()` 会被 RigidBody3D
+## 节点自己的回调**覆盖**——实测挂上去之后一次都没被调用（连同 `custom_integrator = true`），
+## 而节点上唯一会跑的就是这个 `_integrate_forces`。而且刚体的 transform 只有在
+## `_integrate_forces` 里改才会被物理服务器当成约束采纳（在 `_physics_process` 里改等于
+## 每物理帧瞬移一次刚体）。回调签名与 `_integrate_forces` 相同：`func(state)`。
+var integrate_hook: Callable
+
 ## 阻尼分两套，都**只在碰到东西时**才生效（v0.2.32）——球在空中完全不衰减。
 ## v0.2.30 用的是引擎的 linear_damp/angular_damp，那是**全程**生效的（含飞行途中），
 ## 等于给球加了空气阻力：抛出去、掉下平台之后球会在半空中自己掉速，
@@ -51,6 +71,13 @@ const HIGHLIGHT_LIGHTEN := 0.35
 ## 每次撞击后垂直速度保留的比例（1.0 = 不吃额外能量，只靠表面恢复系数）
 @export_range(0.0, 1.0, 0.01) var impact_keep := 0.9
 
+## 线速度上限（安全网，v0.2.34）。和玩家的 `max_fall_speed` 是同一类保护，同样**不是手感旋钮**：
+## 球从 8m 天花板自由落体到底也只有约 19.6 m/s（球的重力已对齐玩家的 24 m/s²），30 够用。
+## 它防的是"位置被挤住 / 吃到异常冲量"时速度无限涨——刚体不像 CharacterBody3D 那样自己积分
+## 重力，正常游玩触发不到，但这是玩家侧那条安全网的对称项（用户要求"包括玩家物体"）。
+## 角速度不设上限：球滚到最快也只有 v/r ≈ 100 rad/s 量级，且接触阻尼一直在压它。
+@export_range(0.0, 200.0, 1.0) var max_speed := 30.0
+
 ## 球的重力缩放（v0.2.33）。项目默认重力 `physics/3d/default_gravity` 是 9.8，而玩家用的是
 ## player_controller.gd 里为手感调过的 `gravity = 24`（2.45g，见 GDD v0.2.1）——同一个房间里
 ## 两个重力的话球从台面掉下来会比玩家慢 2.45 倍：实测同样 0.5s，玩家落 2.90m、球只落 1.18m
@@ -77,7 +104,8 @@ var _in_contact := false
 
 
 func _ready() -> void:
-	add_to_group(GROUP)
+	if grabbable:
+		add_to_group(GROUP)
 	# 禁止睡眠：睡眠中的刚体不积分重力，也不能靠"写 linear_velocity"唤醒（Godot 里只有施加
 	# 冲量/力才会）。球是随时会被推/抓的道具，一旦因为和玩家胶囊体/墙挤在一起而睡着，就会
 	# 留在半空一动不动——用户报告的"放下球时球悬空"（GDD v0.2.18）走的正是这条路径。
@@ -110,11 +138,23 @@ func _ready() -> void:
 		_base_color = _material.albedo_color
 
 
-## 接触阻尼的落点。放这里而不是 _physics_process：一是刚体速度只该在这个回调里改
+## 球的每个物理帧。这里是**唯一**能安全改刚体 transform/速度的地方，所以两件事都挂在这儿：
+## ① 外部的绳约束（`integrate_hook`，见那个变量的注释）；② 接触阻尼。
+## 放这里而不是 _physics_process：一是刚体速度只该在这个回调里改
 ## （_physics_process 里写会和求解器抢同一帧的状态），二是接触信息只有这里拿得到。
 ## 接触查询**不需要** contact_monitor（四种组合实测：开/关它都不影响 get_contact_count()），
 ## 卡住接触数据的是 _ready 里那个 max_contacts_reported，所以信号保持关闭、省掉每帧开销。
 func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
+	# 拴球的外部绳约束先跑（见 integrate_hook）：它可能把球拉回球面并改线性速度，
+	# 后面的速度上限/接触阻尼读的是同一份 state，顺序上放最前面最直观
+	if integrate_hook.is_valid():
+		integrate_hook.call(state)
+
+	# 速度上限（见 max_speed）：安全网，正常游玩触发不到
+	var speed := state.linear_velocity.length()
+	if speed > max_speed:
+		state.linear_velocity *= max_speed / speed
+
 	if state.get_contact_count() == 0:
 		_in_contact = false
 		return

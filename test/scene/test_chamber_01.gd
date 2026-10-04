@@ -96,3 +96,23 @@ func test_terrain_surfaces_carry_the_bounce_material() -> void:
 			"%s 与球相加后应 < 1.0，否则球弹不停" % child.name)
 	assert_gte(checked, 15, "关卡里应有足够多的白盒表面")
 	assert_gte(pads, 2, "关卡里应有 2 块弹跳方块")
+
+
+func test_wedged_player_does_not_accumulate_unbounded_speed() -> void:
+	# 回归（v0.2.34）：玩家被塞进"玻璃柱↔橙色平台"那条 0.5m 死缝时会被楔住——move_and_slide()
+	# 取消全部位移（含竖直方向），但 velocity.y 每帧仍被重力加下去、无人清零，实测 120 帧累积到
+	# −48 m/s，一旦解楔就会以这个速度砸出去。上限（player_controller.max_fall_speed）负责把它按住。
+	#
+	# 注意这条缝**玩家走不进去也掉不进去**（见 docs/known-issues/2026-08-18-narrow-gap-low-jump.md），
+	# 这里是把玩家直接放进缝心造出那个状态；所以本用例只钉"速度不会失控"，不钉"卡住"本身——
+	# 以后若把这条缝填掉，玩家不再被楔住、速度自然也在上限内，用例照样通过。
+	_spawn_chamber_with_player()
+	await wait_physics_frames(2)
+	_player.global_position = Vector3(1.75, 0.05, -1.0)
+	_player.velocity = Vector3.ZERO
+	await wait_physics_frames(120)
+	var cap: float = _player.get("max_fall_speed")
+	assert_gte(_player.velocity.y, -cap - 0.01,
+		"楔住时下坠速度应被上限按住（上限 %.1f，实测 %.3f）" % [cap, _player.velocity.y])
+	# 反向对照：没有上限的话这里会读到 −47.6 左右（见 GDD v0.2.34 的实测）
+	assert_gt(cap, 20.0, "上限应高于关卡内可达的最大下坠速率，否则会削到正常跌落")

@@ -218,3 +218,35 @@ func test_ball_falls_at_the_same_rate_as_the_player() -> void:
 		"同样 30 帧（0.5s）里玩家落 %.4fm、球落 %.4fm，必须一致" % [player_fall, ball_fall])
 	assert_almost_eq(ball.linear_velocity.y, player.velocity.y, 0.1,
 		"末速也要一致（玩家 %.2f、球 %.2f）" % [player.velocity.y, ball.linear_velocity.y])
+
+
+# --- 速度上限（安全网，v0.2.34）--------------------------------------------------
+
+func test_ball_speed_is_capped() -> void:
+	# 和玩家的 max_fall_speed 是同一类保护：位置被挤住/吃到异常冲量时速度不能无限涨。
+	# 这里直接给一个荒唐的初速（200 m/s），一帧之后必须已经被截到上限。
+	# 放在高空避免撞到任何东西（上限只在 _integrate_forces 里施加，撞到东西会掩盖它）。
+	var ball := _make_ball(Vector3(0, 400, 0))
+	var cap: float = ball.max_speed
+	ball.linear_velocity = Vector3(0, -200, 0)
+	await wait_physics_frames(1)
+	assert_almost_eq(ball.linear_velocity.length(), cap, 0.01,
+		"线速度应被 max_speed=%.1f 截住（实测 %.3f）" % [cap, ball.linear_velocity.length()])
+	# 斜向：截的是速度**长度**而不是某一根轴。截完这一帧重力还会把 y 拉低 0.4，
+	# 于是下一帧读到的长度已经低于上限、不再触发截断（实测 29.77），这是对的。
+	ball.linear_velocity = Vector3(300, 300, 300)
+	await wait_physics_frames(1)
+	var diagonal := ball.linear_velocity.length()
+	assert_lte(diagonal, cap + 0.01, "斜向速度不能超过上限（实测 %.3f）" % diagonal)
+	assert_gt(diagonal, cap - 1.0,
+		"但也不该被削掉远超一帧重力的量（实测 %.3f）" % diagonal)
+
+
+func test_ball_speed_cap_leaves_headroom() -> void:
+	# 上限必须高于关卡里真能跌出来的最大速度（房间净高 8m、球的重力与玩家同为 24 m/s²），
+	# 否则它就是削手感的隐藏旋钮而不是安全网。
+	var ball := _make_ball()
+	var world_gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
+	var reachable := sqrt(2.0 * world_gravity * ball.gravity_scale * 8.0)
+	assert_gt(ball.max_speed, reachable * 1.2,
+		"上限 %.1f 应至少比关卡内可达的 %.1f m/s 高 20%%" % [ball.max_speed, reachable])

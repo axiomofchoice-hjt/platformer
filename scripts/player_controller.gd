@@ -5,6 +5,13 @@ extends CharacterBody3D
 ## 与 gravity 配套：7.8²/(2*24) ≈ 1.27m，跳高与旧参数（9.0 / 32.0）一致，只是整体变慢
 @export var jump_velocity := 7.8
 @export var gravity := 24.0
+## 下落速度上限（安全网，v0.2.34）。**这不是手感旋钮**：关卡从 8m 天花板自由落体到底也只有
+## sqrt(2·24·8) ≈ 19.6 m/s，取 30 对正常游玩永远不生效（用例里钉了这条余量）。
+## 它防的是**位置被卡住时的速度累积**：玩家被塞进窄缝这类"楔住"状态时 `move_and_slide()`
+## 会取消全部位移（含竖直方向），但 `velocity.y` 每帧仍被重力加下去、无人清零——
+## 实测 120 帧就累积到 **−48 m/s**，一旦哪一帧解楔就会以这个速度砸出去。
+## 水平方向不用管：`velocity.x/z` 每帧都由输入直接赋值，上限就是 `move_speed`。
+@export var max_fall_speed := 30.0
 @export var mouse_sensitivity := 0.002
 ## 沿视线交互的最大距离：抓取射线（GrabRay）的长度就是它，所以「能拿起」「能放置」「给不给
 ## 可抓取提示」三件事共用这一个数——射线打得到 = 够得着。v0.2.28 按用户要求由 2.5m 调大到 4.0m。
@@ -85,6 +92,8 @@ func _physics_process(delta: float) -> void:
 	# 每帧都施加重力。若写成 if not is_on_floor()，反弹帧之后那一帧 is_on_floor() 仍为真，
 	# 会漏掉一次重力，每次弹跳白赚 g*dt，把 95% 的损失补回来，收敛成永不停止的恒定弹跳。
 	velocity.y -= gravity * delta
+	# 速度上限（见 max_fall_speed）：只削"被卡住时累积出来的"下坠速度，正常跌落到不了这个值
+	velocity.y = maxf(velocity.y, -max_fall_speed)
 
 	var dir := movement_direction()
 	velocity.x = dir.x * move_speed

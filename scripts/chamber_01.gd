@@ -34,6 +34,10 @@ const LIGHT_CORNERS: Array[Vector3] = [
 	Vector3(6.5, 6.8, 6.5),
 ]
 
+## 拴在方块上的球（v0.2.35）：球是"不能拿"的那种（ball.gd 的 grabbable = false），
+## 用一根**只能拉不能推的绳子**（v0.2.37）拴在横臂末端。见 scripts/tether_ball.gd 的实测刻度。
+const TETHER_BALL_SCENE := preload("res://scenes/tether_ball.tscn")
+
 var _materials: Dictionary[String, StandardMaterial3D] = {}
 var _block_index := 0
 var _shot_index := 0
@@ -56,6 +60,7 @@ func _ready() -> void:
 	_build_pillars()
 	_build_glass()
 	_build_bounce_pads()
+	_build_tether_ball()
 	_build_lights()
 
 
@@ -170,6 +175,24 @@ func _build_glass() -> void:
 func _build_bounce_pads() -> void:
 	_spawn_block(Vector3(0.0, 0.15, -6.0), Vector3(3, 0.3, 3), GREEN, true)
 	_spawn_block(Vector3(7.5, 0.15, 6.0), Vector3(3, 0.3, 3), GREEN, true)
+
+
+## 拴在方块上的球（v0.2.35）。从西侧柱子（中心 -3.5,2,-5、顶面 y=4）的顶端伸出一根横臂
+## （方块 0.4×0.4×2.6，臂底 y=3.7），球用 2.4m 的绳拴在横臂末端 → **球心悬在 (-3.5, 1.3, -2.6)**。
+##
+## 为什么必须挂在"伸出去的臂"上、而不是直接挂柱子顶：绳子的锚点在方块上时球是**垂直吊在
+## 锚点正下方**的，挂柱子顶中心的话球整个落在柱子内部（柱子 y∈[0,4] 是实心的），开局第一帧
+## 就会被穿透恢复挤飞。挂横臂末端，球下方就是空地。
+##
+## 低位（球心 1.3m，球体范围 1.0~1.6m）是刻意的：玩家站在地上时胶囊体占 y∈[0,1.8]，
+## 走路正好用胸口撞到它，能看着它荡起来、也能把它撞到别处去（球还能被玩家推，见
+## player_controller._push_rigid_bodies）。球在 x=-3.5 这一列、z=-2.6，底下没有别的几何。
+func _build_tether_ball() -> void:
+	var arm := _spawn_block(Vector3(-3.5, 3.9, -3.7), Vector3(0.4, 0.4, 2.6), BLUE)
+	var tether: TetherBall = TETHER_BALL_SCENE.instantiate()
+	# 位置必须在 add_child 之前设好：TetherBall._ready() 会用**当时的**全局位置当锚点、并据此取绳长
+	tether.position = Vector3(0.0, -0.2, 1.1)
+	arm.add_child(tether)
 
 
 func _build_lights() -> void:

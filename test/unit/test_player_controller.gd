@@ -44,6 +44,31 @@ func test_jump_applies_velocity() -> void:
 	assert_gt(player.velocity.y, 0.0)
 
 
+func test_fall_speed_is_capped() -> void:
+	# 安全网（v0.2.34）：从很高的地方掉下来（这里 400m）下坠速度必须停在上限，不再无限涨。
+	# 这条真会失败的那种写法是"忘了 clamp"——实测无上限时从 400m 掉 300 帧能到 −120 m/s。
+	var player := _spawn_player(Vector3(0, 400, 0))
+	var cap: float = player.get("max_fall_speed")
+	await wait_physics_frames(300)
+	assert_almost_eq(player.velocity.y, -cap, 0.01,
+		"下坠速度应被 max_fall_speed=%.1f 按住（实测 %.3f）" % [cap, player.velocity.y])
+	# 按住之后不能再涨：再等 120 帧还应该是同一个值
+	await wait_physics_frames(120)
+	assert_almost_eq(player.velocity.y, -cap, 0.01,
+		"被按住之后不应继续累积（实测 %.3f）" % player.velocity.y)
+
+
+func test_fall_speed_cap_leaves_headroom_over_the_room() -> void:
+	# 上限必须高于"关卡里真能跌出来的最大速度"，否则就变成削正常手感的隐藏旋钮了。
+	# 房间净高 8m：自由落体到底 sqrt(2·g·8)。这条把"上限不是手感旋钮"钉成数值契约。
+	var player := _spawn_player()
+	var cap: float = player.get("max_fall_speed")
+	var gravity: float = player.get("gravity")
+	var reachable := sqrt(2.0 * gravity * 8.0)
+	assert_gt(cap, reachable * 1.2,
+		"上限 %.1f 应至少比关卡内可达的 %.1f m/s 高 20%%（否则会削到正常跌落）" % [cap, reachable])
+
+
 func test_gravity_applies() -> void:
 	var player := _spawn_player(Vector3(0, 5, 0))
 	await wait_physics_frames(5)
