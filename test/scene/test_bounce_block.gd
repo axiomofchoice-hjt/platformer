@@ -4,26 +4,33 @@ const PAD_TOP := 0.0
 const DROP_HEIGHT := 4.0
 
 
+## 弹跳方块 / 对照用的普通方块（顶面 y = PAD_TOP）。自己挂进树里，与 _spawn_player 同一约定。
 func _make_pad(bounce: bool) -> StaticBody3D:
-	var pad: StaticBody3D
-	if bounce:
-		pad = BounceBlock.new()
-	else:
-		pad = StaticBody3D.new()
+	var pad: StaticBody3D = BounceBlock.new() if bounce else StaticBody3D.new()
 	var shape := CollisionShape3D.new()
 	var box := BoxShape3D.new()
 	box.size = Vector3(4, 0.4, 4)
 	shape.shape = box
 	pad.add_child(shape)
 	pad.position = Vector3(0, PAD_TOP - 0.2, 0)
+	add_child_autofree(pad)
 	return pad
 
 
-func _make_player() -> CharacterBody3D:
-	return _spawn_player(Vector3(0, DROP_HEIGHT, 0))
+## 一颗从 DROP_HEIGHT 扔下去的裸刚体球。刻意不带物理材质：弹性只由落到的那个面提供
+func _make_sphere_body(radius := 0.2) -> RigidBody3D:
+	var body := RigidBody3D.new()
+	var shape := CollisionShape3D.new()
+	var sphere := SphereShape3D.new()
+	sphere.radius = radius
+	shape.shape = sphere
+	body.add_child(shape)
+	add_child_autofree(body)
+	body.global_position = Vector3(0, DROP_HEIGHT, 0)
+	return body
 
 
-func _make_player_at(height: float) -> CharacterBody3D:
+func _make_player(height := DROP_HEIGHT) -> CharacterBody3D:
 	return _spawn_player(Vector3(0, height, 0))
 
 
@@ -98,7 +105,7 @@ func _wait_until_at_rest(body: RigidBody3D, rest_y: float, max_frames: int) -> b
 
 
 func test_player_bounces_up_after_landing_on_pad() -> void:
-	add_child_autofree(_make_pad(true))
+	_make_pad(true)
 	var player := _make_player()
 	var peak := await _peak_upward_speed(player, 120)
 	assert_gt(peak, 3.0, "玩家落到弹跳方块后应被明显弹起")
@@ -106,7 +113,7 @@ func test_player_bounces_up_after_landing_on_pad() -> void:
 
 func test_player_lands_normally_on_plain_block() -> void:
 	# 对照组：普通方块不应弹起玩家
-	add_child_autofree(_make_pad(false))
+	_make_pad(false)
 	var player := _make_player()
 	var peak := await _peak_upward_speed(player, 120)
 	assert_lt(peak, 1.0, "普通方块不应把玩家弹起")
@@ -114,30 +121,14 @@ func test_player_lands_normally_on_plain_block() -> void:
 
 
 func test_rigid_body_bounces_on_pad() -> void:
-	add_child_autofree(_make_pad(true))
-	var body := RigidBody3D.new()
-	var shape := CollisionShape3D.new()
-	var sphere := SphereShape3D.new()
-	sphere.radius = 0.2
-	shape.shape = sphere
-	body.add_child(shape)
-	add_child_autofree(body)
-	body.global_position = Vector3(0, DROP_HEIGHT, 0)
-	var peak := await _peak_upward_speed(body, 120)
+	_make_pad(true)
+	var peak := await _peak_upward_speed(_make_sphere_body(), 120)
 	assert_gt(peak, 1.0, "刚体落到弹跳方块后应被弹起")
 
 
 func test_rigid_body_lands_normally_on_plain_block() -> void:
-	add_child_autofree(_make_pad(false))
-	var body := RigidBody3D.new()
-	var shape := CollisionShape3D.new()
-	var sphere := SphereShape3D.new()
-	sphere.radius = 0.2
-	shape.shape = sphere
-	body.add_child(shape)
-	add_child_autofree(body)
-	body.global_position = Vector3(0, DROP_HEIGHT, 0)
-	var peak := await _peak_upward_speed(body, 120)
+	_make_pad(false)
+	var peak := await _peak_upward_speed(_make_sphere_body(), 120)
 	assert_lt(peak, 0.5, "普通方块不应把刚体弹起")
 
 
@@ -147,7 +138,7 @@ func test_ball_rebound_decays_and_ball_rests_on_pad() -> void:
 	# 回归：修复前球自带恢复系数 0.5、方块 0.95，Godot 把两者**相加**再夹到 1 → 完全弹性，
 	# 球在绿色方块上永远弹个不停（实测 15s 后仍有 3.5m/s，从 1.00m 落下 12 次回弹后还有 60% 高）。
 	# 现在弹性由方块单方面提供（球自身是 0），球必须逐次衰减并最终停在方块顶面。
-	add_child_autofree(_make_pad(true))
+	_make_pad(true)
 	var rest_y := PAD_TOP + 0.3  # 球半径 0.3
 	var ball := _spawn_ball(Vector3(0, rest_y + 1.0, 0))
 	var apexes := await _collect_rebound_apexes(ball, 5, 600)
@@ -175,7 +166,7 @@ func test_bounce_is_weaker_than_incoming_speed() -> void:
 	# 95% 反弹：弹起速率必须低于理想入射速率 sqrt(2gh)，不得凭空加能量。
 	# 不能用"上一帧的速度"当入射速率——控制器反射的是接触帧的速度，
 	# 它比上一帧多一个 g*dt，而 0.95*(I+g*dt) 在 I 较大时会超过上一帧的值。
-	add_child_autofree(_make_pad(true))
+	_make_pad(true)
 	var player := _make_player()
 	var ideal_impact := sqrt(2.0 * float(player.get("gravity")) * DROP_HEIGHT)
 	var peak := await _peak_upward_speed(player, 120)
@@ -185,7 +176,7 @@ func test_bounce_is_weaker_than_incoming_speed() -> void:
 
 func test_impact_from_4m_bounces_back_at_about_95_percent() -> void:
 	# 入射速率 v=sqrt(2gh)，反弹速率应落在 0.9~1.0 倍之间（留出求解器误差）
-	add_child_autofree(_make_pad(true))
+	_make_pad(true)
 	var player := _make_player()
 	# 从节点读重力，避免重力调参后这里写死的常量悄悄过期
 	var expected_impact := sqrt(2.0 * float(player.get("gravity")) * DROP_HEIGHT)
@@ -217,8 +208,8 @@ func test_player_bounces_on_level_pad() -> void:
 func test_successive_bounces_decay() -> void:
 	# 回归：修复前反弹帧之后会漏掉一次重力（每次白赚 g*dt），把 95% 的损失补回来，
 	# 实测每次只掉约 1.8%，速率收敛到约 10m/s 的恒定值，表现为"速度没有衰减"
-	add_child_autofree(_make_pad(true))
-	var player := _make_player_at(1.0)
+	_make_pad(true)
+	var player := _make_player(1.0)
 	var launches := await _collect_launches(player, 5, 400)
 	assert_gte(launches.size(), 5, "应能连续弹跳 5 次")
 	for i in range(1, launches.size()):
@@ -232,8 +223,8 @@ func test_successive_bounces_decay() -> void:
 
 func test_bounce_dies_out_and_player_rests() -> void:
 	# 回归：修复前弹跳永不停止；现在应衰减到静止并停在方块上
-	add_child_autofree(_make_pad(true))
-	var player := _make_player_at(0.15)
+	_make_pad(true)
+	var player := _make_player(0.15)
 	await wait_physics_frames(240)
 	assert_lt(absf(player.velocity.y), 1.0, "弹跳应衰减到静止，而不是无限弹下去")
 	assert_true(player.is_on_floor(), "最终应停在方块上")

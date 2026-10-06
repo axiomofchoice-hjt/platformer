@@ -20,18 +20,7 @@ var _ball: RigidBody3D
 
 ## 测试里的地板/方块要和关卡的白盒表面同材质：弹性由表面提供（球自身恢复系数是 0），
 ## 不铺这层材质的话用例中的球会比游戏里更不弹，量出来的落地/静止行为就与关卡不一致。
-func _make_floor(size := Vector3(20, 1, 20)) -> void:
-	var floor_body := StaticBody3D.new()
-	floor_body.physics_material_override = ChamberScript.terrain_physics_material()
-	var shape := CollisionShape3D.new()
-	var box := BoxShape3D.new()
-	box.size = size
-	shape.shape = box
-	floor_body.add_child(shape)
-	add_child_autofree(floor_body)
-	floor_body.position = Vector3(0, -0.5, 0)  # 顶面 y=0
-
-
+## pos 是方块中心。
 func _make_block(pos: Vector3, size: Vector3) -> void:
 	var block := StaticBody3D.new()
 	block.physics_material_override = ChamberScript.terrain_physics_material()
@@ -42,6 +31,11 @@ func _make_block(pos: Vector3, size: Vector3) -> void:
 	block.add_child(shape)
 	add_child_autofree(block)
 	block.position = pos
+
+
+## 默认地面：顶面 y=0
+func _make_floor(size := Vector3(20, 1, 20)) -> void:
+	_make_block(Vector3(0, -0.5, 0), size)
 
 
 func _spawn_player(pos := Vector3.ZERO) -> CharacterBody3D:

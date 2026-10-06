@@ -65,6 +65,31 @@ func _click_again() -> void:
 	Input.action_press("grab")
 
 
+## 按住前进若干帧（推动类用例的公共动作）
+func _walk_forward(frames := 60) -> void:
+	Input.action_press("move_forward")
+	await wait_physics_frames(frames)
+	Input.action_release("move_forward")
+
+
+## 把球搬到远超 grab_range 的地方（z = -6），等物理稳定。两条"够不着"的用例共用。
+func _move_ball_far_away() -> void:
+	_ball.global_position = Vector3(0, _ball_radius(_ball) + 0.02, -6.0)
+	await wait_physics_frames(3)
+
+
+## 把球摆到「球心距相机 center_distance」处的地板上（水平距离由 _horizontal_distance_for 反算），
+## 等物理稳定、瞄准之后返回实测的球心距离。两条 grab_range 边界用例共用，保证两边摆法一致。
+func _place_ball_at_center_distance(center_distance: float) -> float:
+	_ball.global_position = Vector3(0, _ball_radius(_ball) + 0.02,
+		-_horizontal_distance_for(center_distance))
+	await wait_physics_frames(3)
+	_aim_at(_player, _ball.global_position)
+	await wait_physics_frames(2)
+	return (_ball.global_position
+		- (_player.get_node("Camera3D") as Camera3D).global_position).length()
+
+
 # --- 球的尺寸与静止 -----------------------------------------------------------
 
 func test_ball_mesh_matches_collision_radius() -> void:
@@ -302,8 +327,7 @@ func test_try_grab_succeeds_when_aiming_at_ball() -> void:
 
 func test_try_grab_fails_when_ball_out_of_range() -> void:
 	await _setup()
-	_ball.global_position = Vector3(0, _ball_radius(_ball) + 0.02, -6.0)  # 远超出 grab_range
-	await wait_physics_frames(3)
+	await _move_ball_far_away()  # 远超出 grab_range
 	_aim_at(_player, _ball.global_position)
 	assert_false(_player.try_grab(), "超出抓取距离不应抓到")
 	assert_false(_player.is_holding())
@@ -331,15 +355,7 @@ func test_grab_reaches_all_the_way_to_grab_range() -> void:
 	# 球心比 grab_range 近 0.5m 时必须能抓（球面沿射线还要近一个半径）
 	await _setup()
 	var reach: float = _player.grab_range
-	var center_distance := reach - 0.5
-	_ball.global_position = Vector3(0, _ball_radius(_ball) + 0.02,
-		-_horizontal_distance_for(center_distance))
-	await wait_physics_frames(3)
-	_aim_at(_player, _ball.global_position)
-	await wait_physics_frames(2)
-
-	var actual: float = (_ball.global_position
-		- (_player.get_node("Camera3D") as Camera3D).global_position).length()
+	var actual := await _place_ball_at_center_distance(reach - 0.5)
 	assert_true(_ball.is_highlighted(), "够得着的球应给'可抓取'提示（球心距 %.2fm）" % actual)
 	assert_true(_player.try_grab(), "球心距 %.2fm（grab_range %.2fm）应抓得到" % [actual, reach])
 
@@ -348,15 +364,7 @@ func test_grab_fails_just_outside_grab_range() -> void:
 	# 另一侧：球心比 grab_range 远 0.7m（球面沿射线还远 0.4m）→ 射线够不着，既不该提亮也不该抓到
 	await _setup()
 	var reach: float = _player.grab_range
-	var center_distance := reach + 0.7
-	_ball.global_position = Vector3(0, _ball_radius(_ball) + 0.02,
-		-_horizontal_distance_for(center_distance))
-	await wait_physics_frames(3)
-	_aim_at(_player, _ball.global_position)
-	await wait_physics_frames(2)
-
-	var actual: float = (_ball.global_position
-		- (_player.get_node("Camera3D") as Camera3D).global_position).length()
+	var actual := await _place_ball_at_center_distance(reach + 0.7)
 	assert_false(_ball.is_highlighted(), "超出 grab_range 的球不该给提示（球心距 %.2fm）" % actual)
 	assert_false(_player.try_grab(), "球心距 %.2fm（grab_range %.2fm）不该抓得到" % [actual, reach])
 
@@ -393,8 +401,7 @@ func test_looking_away_clears_the_highlight() -> void:
 
 func test_out_of_range_ball_is_not_highlighted() -> void:
 	await _setup()
-	_ball.global_position = Vector3(0, _ball_radius(_ball) + 0.02, -6.0)  # 远超出 grab_range
-	await wait_physics_frames(3)
+	await _move_ball_far_away()  # 远超出 grab_range
 	_aim_at(_player, _ball.global_position)
 	await wait_physics_frames(2)
 	assert_false(_ball.is_highlighted(), "超出抓取距离的球不可抓，不该给提示")
@@ -450,10 +457,15 @@ func test_holding_the_button_does_not_repeat_the_action() -> void:
 ## 透视下离相机更近的那半边会投得更低，实测差 1~2 个百分点屏高。v0.2.19 就是因此发现旧用例
 ## 一直在放过一个下沿切到 104.7% 屏高的球（旧算法算成 98%，"还有 1.6% 余量"）。
 func _silhouette_bounds(local: Vector3, radius: float, cam: Camera3D) -> Dictionary:
+	return _bounds_from_ratios(_tangent_ratios(local.y, local.z, radius),   # y/(-z) 的 [最小, 最大]
+			_tangent_ratios(local.x, local.z, radius), cam)                 # x/(-z) 的 [最小, 最大]
+
+
+## 把两个 [最小, 最大] 的 a/(-z) 比值换算成屏幕比例（0.5 ± 0.5·ratio/tan(半视野)）。
+## 解析解与暴力对照两条路径共用它，所以"独立"的部分只剩上面算比值那一步。
+func _bounds_from_ratios(ys: Array[float], xs: Array[float], cam: Camera3D) -> Dictionary:
 	var half_v := deg_to_rad(cam.fov) * 0.5
 	var half_h := atan(tan(half_v) * WINDOW_ASPECT)
-	var ys := _tangent_ratios(local.y, local.z, radius)   # y/(-z) 的 [最小, 最大]
-	var xs := _tangent_ratios(local.x, local.z, radius)   # x/(-z) 的 [最小, 最大]
 	return {
 		"left": 0.5 + 0.5 * xs[0] / tan(half_h),
 		"right": 0.5 + 0.5 * xs[1] / tan(half_h),
@@ -535,22 +547,14 @@ func test_silhouette_bounds_match_brute_force_projection() -> void:
 	await _setup()
 	var cam: Camera3D = _player.get_node("Camera3D")
 	var radius := _ball_radius(_ball)
-	var half_v := deg_to_rad(cam.fov) * 0.5
-	var half_h := atan(tan(half_v) * WINDOW_ASPECT)
 	for local: Vector3 in [
 			Vector3(0.50, -0.38, -0.8),      # 设计值
 			Vector3(0.0, -0.25, -0.8),       # 正下方（旧的 v0.2.16 手持位）
 			Vector3(-0.6, 0.45, -1.3),       # 左上、远一点
 			Vector3(0.1, -0.05, -0.45)]:     # 几乎贴脸（角半径很大）
 		var bounds := _silhouette_bounds(local, radius, cam)
-		var by := _brute_ratio(local.y, local.z, radius)
-		var bx := _brute_ratio(local.x, local.z, radius)
-		var brute := {
-			"left": 0.5 + 0.5 * bx[0] / tan(half_h),
-			"right": 0.5 + 0.5 * bx[1] / tan(half_h),
-			"top": 0.5 - 0.5 * by[1] / tan(half_v),
-			"bottom": 0.5 - 0.5 * by[0] / tan(half_v),
-		}
+		var brute := _bounds_from_ratios(_brute_ratio(local.y, local.z, radius),
+				_brute_ratio(local.x, local.z, radius), cam)
 		for key: String in brute:
 			assert_almost_eq(bounds[key], brute[key], 0.001,
 				"local=%s 的 %s 沿：解析解 %.5f vs 暴力采样 %.5f" % [local, key, bounds[key], brute[key]])
@@ -1016,9 +1020,7 @@ func test_player_pushes_ball_on_floor() -> void:
 	# 不主动推的话球只会把玩家挡住（实测球位移 0.000 且保持睡眠）
 	await _setup()
 	var z0 := _ball.global_position.z
-	Input.action_press("move_forward")
-	await wait_physics_frames(60)
-	Input.action_release("move_forward")
+	await _walk_forward()
 	assert_lt(_ball.global_position.z, z0 - 0.3,
 		"玩家走过去应能把球推走（球位移 %.3f）" % (z0 - _ball.global_position.z))
 
@@ -1035,9 +1037,7 @@ func test_player_pushes_ball_on_block_top() -> void:
 	assert_almost_eq(_ball.global_position.y, 1.0 + _ball_radius(_ball), 0.05, "球应停在方块顶面")
 
 	var z0 := _ball.global_position.z
-	Input.action_press("move_forward")
-	await wait_physics_frames(60)
-	Input.action_release("move_forward")
+	await _walk_forward()
 	assert_lt(_ball.global_position.z, z0 - 0.3,
 		"方块顶面也应能推动球（球位移 %.3f）" % (z0 - _ball.global_position.z))
 

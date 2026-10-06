@@ -46,6 +46,9 @@ const CAPSULE_CLEARANCE := 0.02
 
 @onready var _camera: Camera3D = $Camera3D
 @onready var _grab_ray: RayCast3D = $Camera3D/GrabRay
+## 玩家胶囊体（"球会不会和玩家重叠"的判定只用它）。形状不会变，所以在 _ready 前取一次
+@onready var _capsule_node: CollisionShape3D = $CollisionShape3D
+@onready var _capsule: CapsuleShape3D = _capsule_node.shape as CapsuleShape3D
 
 var _held: RigidBody3D = null
 ## 当前被"可抓取"提示点亮的球（null = 没点亮任何球）
@@ -345,20 +348,16 @@ func _held_radius() -> float:
 			return (shape as SphereShape3D).radius
 	return 0.3
 
-## 玩家胶囊体在世界空间里的轴线两端点
-func _capsule_axis() -> Array[Vector3]:
-	var shape_node := $CollisionShape3D as CollisionShape3D
-	var capsule := shape_node.shape as CapsuleShape3D
-	var center := shape_node.global_position
-	var half := maxf(capsule.height * 0.5 - capsule.radius, 0.0)
-	return [center + Vector3(0.0, -half, 0.0), center + Vector3(0.0, half, 0.0)]
+## 球心到玩家胶囊体轴线的最近点（"球离胶囊体多远"就是球心到这个线段的距离）
+func _capsule_closest(center: Vector3) -> Vector3:
+	var half := maxf(_capsule.height * 0.5 - _capsule.radius, 0.0)
+	var middle := _capsule_node.global_position
+	return Geometry3D.get_closest_point_to_segment(center,
+			middle + Vector3(0.0, -half, 0.0), middle + Vector3(0.0, half, 0.0))
 
 ## 球心 center、半径 radius 时，球面与玩家胶囊体之间的间隙（负值 = 两者重叠）
 func _capsule_gap(center: Vector3, radius: float) -> float:
-	var axis := _capsule_axis()
-	var capsule_radius := ($CollisionShape3D.shape as CapsuleShape3D).radius
-	var closest := Geometry3D.get_closest_point_to_segment(center, axis[0], axis[1])
-	return center.distance_to(closest) - (capsule_radius + radius)
+	return center.distance_to(_capsule_closest(center)) - (_capsule.radius + radius)
 
 ## 把一个球从玩家胶囊体里挪出来（只沿水平方向推，竖直方向推会把它顶进地板/天花板）。
 ## 为什么必须做：手持点是相机坐标系里的右下 0.8m，低头时会转到玩家胶囊体内部；手持期间这一对
@@ -367,10 +366,8 @@ func _capsule_gap(center: Vector3, radius: float) -> float:
 func _clear_of_player(sphere_pos: Vector3, sphere_radius: float) -> Vector3:
 	if _capsule_gap(sphere_pos, sphere_radius) >= CAPSULE_CLEARANCE:
 		return sphere_pos
-	var axis := _capsule_axis()
-	var capsule_radius := ($CollisionShape3D.shape as CapsuleShape3D).radius
-	var closest := Geometry3D.get_closest_point_to_segment(sphere_pos, axis[0], axis[1])
-	var need := capsule_radius + sphere_radius + CAPSULE_CLEARANCE
+	var closest := _capsule_closest(sphere_pos)
+	var need := _capsule.radius + sphere_radius + CAPSULE_CLEARANCE
 	# 朝远离胶囊体的水平方向推；球正好在轴线上时（水平分量为 0）退到相机的水平朝向前方
 	var away := Vector3(sphere_pos.x - closest.x, 0.0, sphere_pos.z - closest.z)
 	if away.is_zero_approx():

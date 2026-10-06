@@ -162,26 +162,22 @@ func test_ball_impact_eats_vertical_speed_once_per_touch() -> void:
 ## awaiter 是 `_elapsed_frames > _wait` 才放行，实际比请求多推进一帧，采样点会落到反弹的**下一帧**，
 ## 而那一帧已经扣掉一个重力步（球重力 24 → 0.4 m/s），比值从 0.5 变成 0.433（实测）。
 func _first_rebound_speeds(balls: Array[Ball], frames: int) -> Array[float]:
-	var n := balls.size()
 	var speeds: Array[float] = []
 	var prev: Array[float] = []
-	var done: Array[bool] = []
-	speeds.resize(n)
-	prev.resize(n)
-	done.resize(n)
-	for i in n:
-		speeds[i] = 0.0
-		prev[i] = 0.0
-		done[i] = false
+	var pending: Array[bool] = []
+	for i in balls.size():
+		speeds.append(0.0)
+		prev.append(0.0)
+		pending.append(true)
 	for f in frames:
 		await get_tree().physics_frame
-		for i in n:
+		for i in balls.size():
 			var vy := balls[i].linear_velocity.y
-			if not done[i] and vy > 0.0 and prev[i] <= 0.0:
-				done[i] = true
+			if pending[i] and vy > 0.0 and prev[i] <= 0.0:
+				pending[i] = false
 				speeds[i] = vy
 			prev[i] = vy
-		if done[0] and done[1]:
+		if not pending.has(true):   # 全部球都收到第一次回弹了
 			break
 	return speeds
 

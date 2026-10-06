@@ -24,6 +24,23 @@ const SWING_ANGLE := 60.0
 const INWARD_IMPULSE_SPEED := 6.0
 
 
+## 公共开头（本文件里 8 条用例都用它）取出的三样东西：拴球节点、它的锚点（世界坐标）、那颗球。
+## 由 _spawn_tether() 填，用例直接引用，省得每条都写一遍"生成关卡 → 等稳定 → 找节点"。
+var _tether_node: TetherBall
+var _tether_anchor := Vector3.ZERO
+var _tether_ball_node: Ball
+
+
+## 5 条用例的公共开头：生成关卡（可选带玩家）、等 3 帧让球稳定，再取出上面三样，返回那颗球。
+func _spawn_tether(with_player := false) -> Ball:
+	var chamber := _spawn_chamber_with_player() if with_player else _spawn_chamber()
+	await wait_physics_frames(3)
+	_tether_node = _tether(chamber)
+	_tether_anchor = _tether_node.global_position
+	_tether_ball_node = _tether_ball(chamber)
+	return _tether_ball_node
+
+
 func _tether(chamber: Node3D) -> TetherBall:
 	return chamber.find_child("TetherBall", true, false) as TetherBall
 
@@ -41,7 +58,6 @@ func _rope_segments(tether: TetherBall) -> Array[MeshInstance3D]:
 	return segments
 
 
-## 绳子视觉相对"锚点→球心"这条直线的最大偏离（= 屏幕上看到的弯曲幅度）
 ## 绳子视觉相对"锚点→球心"这条直线的最大偏离（= 屏幕上看到的弯曲幅度）。
 ## 量的是每段的**中点**：两端的段为了盖住接缝会朝外多伸 rope_radius，那一截本来就该落在
 ## 直线的延长线之外，把它量进去的话"笔直"也会被判成弯的（实测恒等于 rope_radius）。
@@ -53,6 +69,23 @@ func _rope_bend(tether: TetherBall, anchor: Vector3, ball: Ball) -> float:
 		var t := (center - anchor).dot(axis) / axis.length_squared()
 		worst = maxf(worst, center.distance_to(anchor + axis * t))
 	return worst
+
+
+## 跑 frames 帧，一路记录四件事（每条用例各取所需，省得三条用例各写一遍同一个循环）：
+##   lo / hi = 球心到锚点的最近 / 最远距离，speed = 球的最大速率，bend = 绳子相对直线的最大弯曲
+func _trace(frames: int) -> Dictionary:
+	var lo := INF
+	var hi := 0.0
+	var speed := 0.0
+	var bend := 0.0
+	for i in frames:
+		await wait_physics_frames(1)
+		var distance := _tether_anchor.distance_to(_tether_ball_node.global_position)
+		lo = minf(lo, distance)
+		hi = maxf(hi, distance)
+		speed = maxf(speed, _tether_ball_node.linear_velocity.length())
+		bend = maxf(bend, _rope_bend(_tether_node, _tether_anchor, _tether_ball_node))
+	return {"lo": lo, "hi": hi, "speed": speed, "bend": bend}
 
 
 ## 把玩家摆到拴球正前方（+z 一侧 1.7m，面朝 -z 正对它），速度清零
@@ -68,9 +101,7 @@ func _effective_gravity(ball: Ball) -> float:
 
 
 func test_tethered_ball_is_not_in_the_grabbable_group() -> void:
-	var chamber := _spawn_chamber_with_player()
-	await wait_physics_frames(3)
-	var ball := _tether_ball(chamber)
+	var ball := await _spawn_tether(true)
 	assert_false(ball.grabbable, "拴住的球必须是 grabbable = false")
 	assert_false(ball.is_in_group(Ball.GROUP),
 		"不可抓取的球不该在可抓取组里——全项目就靠这一个组判定能不能拿")
@@ -80,11 +111,8 @@ func test_tethered_ball_is_not_in_the_grabbable_group() -> void:
 
 
 func test_aiming_at_the_tethered_ball_neither_highlights_nor_grabs_it() -> void:
-	var chamber := _spawn_chamber_with_player()
-	await wait_physics_frames(3)
-	var tether := _tether(chamber)
-	var ball := _tether_ball(chamber)
-	_stand_in_front_of_tether(tether.global_position)
+	var ball := await _spawn_tether(true)
+	_stand_in_front_of_tether(_tether_anchor)
 	await wait_physics_frames(2)
 	_aim_at(_player, ball.global_position)
 	await wait_physics_frames(2)
@@ -96,9 +124,8 @@ func test_aiming_at_the_tethered_ball_neither_highlights_nor_grabs_it() -> void:
 ## 上一条的对照：同样的站位、同样的瞄准方式，普通球必须还能拿起来。
 ## 没有这条的话，"拿不起来"也可能是站位/瞄准写错了而不是 grabbable 生效了。
 func test_the_same_setup_still_grabs_a_normal_ball() -> void:
-	var chamber := _spawn_chamber_with_player()
-	await wait_physics_frames(3)
-	var anchor := _tether(chamber).global_position
+	await _spawn_tether(true)
+	var anchor := _tether_anchor
 	# 摆在同一视线上、离玩家 0.8m（> 两者半径之和 0.6m，别摆进玩家胶囊体里）
 	_ball.global_position = Vector3(anchor.x, 1.3, anchor.z + 0.9)
 	_ball.linear_velocity = Vector3.ZERO
@@ -112,111 +139,74 @@ func test_the_same_setup_still_grabs_a_normal_ball() -> void:
 
 ## 静止吊着：球停在绳长尽头、不自己荡，绳子是**笔直**的一条（绷直就是直线）
 func test_taut_rope_hangs_still_and_straight() -> void:
-	var chamber := _spawn_chamber()
-	await wait_physics_frames(3)
-	var tether := _tether(chamber)
-	var anchor := tether.global_position
-	var ball := _tether_ball(chamber)
-	var rope_length := anchor.distance_to(ball.global_position)
-	assert_almost_eq(tether.rope_length, rope_length, 0.001,
+	var ball := await _spawn_tether()
+	var rope_length := _tether_anchor.distance_to(ball.global_position)
+	assert_almost_eq(_tether_node.rope_length, rope_length, 0.001,
 		"绳长就是场景里摆好的锚点→球心距离，只有这一处定义")
-	var lo := INF
-	var hi := 0.0
-	for i in 180:
-		await wait_physics_frames(1)
-		var distance := anchor.distance_to(ball.global_position)
-		lo = minf(lo, distance)
-		hi = maxf(hi, distance)
-	assert_almost_eq(lo, rope_length, 0.01, "吊着不动时球应精确停在绳长尽头")
-	assert_almost_eq(hi, rope_length, 0.01)
+	var stats := await _trace(180)
+	assert_almost_eq(stats.lo, rope_length, 0.01, "吊着不动时球应精确停在绳长尽头")
+	assert_almost_eq(stats.hi, rope_length, 0.01)
 	assert_lt(ball.linear_velocity.length(), 0.05, "从静止摆好的球应该一直静止（不会自己荡起来）")
-	var horizontal := Vector2(ball.global_position.x - anchor.x,
-			ball.global_position.z - anchor.z).length()
+	var horizontal := Vector2(ball.global_position.x - _tether_anchor.x,
+			ball.global_position.z - _tether_anchor.z).length()
 	assert_lt(horizontal, 0.01, "球应停在锚点正下方")
-	assert_lt(_rope_bend(tether, anchor, ball), 0.01, "绷直的绳子必须是一条直线，不能有肚子")
+	assert_lt(stats.bend, 0.01, "绷直的绳子必须是一条直线，不能有肚子")
 
 
 ## 绳子只能拉：摆起来时球心离锚点任何时候都不许超过绳长（旧关节的实测是 +2.98% 的伸缩）
 func test_swinging_tether_never_stretches_the_rope() -> void:
-	var chamber := _spawn_chamber()
-	await wait_physics_frames(3)
-	var tether := _tether(chamber)
-	var anchor := tether.global_position
-	var ball := _tether_ball(chamber)
-	var rope_length := tether.rope_length
+	var ball := await _spawn_tether()
+	var rope_length := _tether_node.rope_length
 	# 用冲量给初速（抓取/瞬移会和约束抢刚体，见文件头）
 	var launch := sqrt(2.0 * _effective_gravity(ball) * rope_length
 			* (1.0 - cos(deg_to_rad(SWING_ANGLE))))
 	ball.apply_central_impulse(Vector3(launch * ball.mass, 0.0, 0.0))
-	var lo := INF
-	var hi := 0.0
-	var peak := 0.0
-	for i in 180:
-		await wait_physics_frames(1)
-		var distance := anchor.distance_to(ball.global_position)
-		lo = minf(lo, distance)
-		hi = maxf(hi, distance)
-		peak = maxf(peak, ball.linear_velocity.length())
-	assert_gt(peak, launch * 0.85, "给这么一下，球应该真的荡起来")
-	assert_lt(peak, launch * 1.02, "绳约束不该给球注入能量")
-	assert_lte(hi, rope_length * ROPE_STRETCH_LIMIT,
+	var stats := await _trace(180)
+	assert_gt(stats.speed, launch * 0.85, "给这么一下，球应该真的荡起来")
+	assert_lt(stats.speed, launch * 1.02, "绳约束不该给球注入能量")
+	assert_lte(stats.hi, rope_length * ROPE_STRETCH_LIMIT,
 		"绳子不能被拉长（实测摆动中超出 +0.000%）")
-	assert_gte(lo, rope_length - 0.02, "60° 摆幅全程张力为正，绳子不该松")
+	assert_gte(stats.lo, rope_length - 0.02, "60° 摆幅全程张力为正，绳子不该松")
 	# 模拟出来的绳子总长也必须 ≈ 绳长（拉长了就说明约束没解开）
-	assert_almost_eq(tether.simulated_rope_length(), rope_length, ROPE_SIM_LENGTH_TOLERANCE)
+	assert_almost_eq(_tether_node.simulated_rope_length(), rope_length, ROPE_SIM_LENGTH_TOLERANCE)
 
 
 ## 这是"绳子"和 v0.2.35 那个刚性连杆的分界线：球被顶向锚点时，绳子必须松下来。
 ## 关节会把球钉在半径 L 的球面上（lo 恒等于 L），所以这条用例换回 PinJoint3D 立刻红。
 func test_rope_goes_slack_when_the_ball_moves_toward_the_anchor() -> void:
-	var chamber := _spawn_chamber()
-	await wait_physics_frames(3)
-	var tether := _tether(chamber)
-	var anchor := tether.global_position
-	var ball := _tether_ball(chamber)
-	var rope_length := tether.rope_length
+	var ball := await _spawn_tether()
+	var rope_length := _tether_node.rope_length
 	# 正下方朝锚点给一记冲量（球的重力是 24，6 m/s 能升 0.75m）
 	ball.apply_central_impulse(Vector3(0.0, INWARD_IMPULSE_SPEED * ball.mass, 0.0))
-	var closest := INF
-	var max_bend := 0.0
-	var max_speed := 0.0
-	for i in 240:
-		await wait_physics_frames(1)
-		closest = minf(closest, anchor.distance_to(ball.global_position))
-		max_bend = maxf(max_bend, _rope_bend(tether, anchor, ball))
-		max_speed = maxf(max_speed, ball.linear_velocity.length())
-	assert_lt(closest, rope_length * 0.85,
+	var stats := await _trace(240)
+	assert_lt(stats.lo, rope_length * 0.85,
 		"球应该真的朝锚点去了、绳子松掉（实测最近 1.70m / 绳长 2.4m）")
-	assert_gt(max_bend, 0.1, "松掉的绳子必须垂下来弯成一条弧（实测最大弯曲 0.295m）")
-	assert_lt(max_speed, ball.max_speed + 0.001, "松弛再绷紧也不该把球甩飞（速度在上限内）")
-	assert_almost_eq(tether.simulated_rope_length(), rope_length, ROPE_SIM_LENGTH_TOLERANCE,
+	assert_gt(stats.bend, 0.1, "松掉的绳子必须垂下来弯成一条弧（实测最大弯曲 0.295m）")
+	assert_lt(stats.speed, ball.max_speed + 0.001, "松弛再绷紧也不该把球甩飞（速度在上限内）")
+	assert_almost_eq(_tether_node.simulated_rope_length(), rope_length, ROPE_SIM_LENGTH_TOLERANCE,
 		"松下来的是形状：总长仍必须 ≈ 绳长")
 
 
 ## 绳子的视觉：ROPE_SEGMENTS 段单位圆柱（模板 + 复制），粗细 = rope_radius，
 ## 首段从锚点起、末段到球心止，每段两端各叠 rope_radius（接缝不露缺口）。
 func test_rope_visual_is_segments_of_the_right_thickness() -> void:
-	var chamber := _spawn_chamber()
-	await wait_physics_frames(3)
-	var tether := _tether(chamber)
-	var anchor := tether.global_position
-	var ball := _tether_ball(chamber)
+	var ball := await _spawn_tether()
 	await wait_physics_frames(30)
-	var segments := _rope_segments(tether)
+	var segments := _rope_segments(_tether_node)
 	assert_eq(segments.size(), TetherBall.ROPE_SEGMENTS, "绳子视觉的段数应等于 ROPE_SEGMENTS")
 
 	var visual_length := 0.0
 	for segment in segments:
-		assert_almost_eq(segment.global_transform.basis.x.length(), tether.rope_radius, 0.0001,
+		assert_almost_eq(segment.global_transform.basis.x.length(), _tether_node.rope_radius, 0.0001,
 			"每段的粗细都应由 rope_radius 决定")
 		visual_length += segment.global_transform.basis.y.length()
 	assert_almost_eq(visual_length,
-		anchor.distance_to(ball.global_position) + tether.rope_radius * 2.0 * segments.size(),
+		_tether_anchor.distance_to(ball.global_position) + _tether_node.rope_radius * 2.0 * segments.size(),
 		0.05, "把每段两端各叠 rope_radius 之后，总长应等于'锚点→球心'加那些重叠")
 	# 首段的上端在锚点上（多伸的 rope_radius 扎进横臂里）、末段的下端在球心下方
 	var first := segments[0]
 	var last := segments[segments.size() - 1]
-	assert_lt((first.global_transform * Vector3(0.0, -0.5, 0.0) - anchor).length(), 0.05,
+	assert_lt((first.global_transform * Vector3(0.0, -0.5, 0.0) - _tether_anchor).length(), 0.05,
 		"第一段的上端应在锚点附近（多伸的 rope_radius 扎进横臂里）")
 	assert_lt((last.global_transform * Vector3(0.0, 0.5, 0.0)
 			- ball.global_position).length(), 0.05, "最后一段的下端应落在球心附近（多伸的 rope_radius 扎进球里）")
@@ -224,13 +214,10 @@ func test_rope_visual_is_segments_of_the_right_thickness() -> void:
 
 func test_player_can_still_push_the_tethered_ball() -> void:
 	# 拴住 ≠ 钉死：球还是刚体，玩家走过去的推动（player_controller._push_rigid_bodies）照样有效
-	var chamber := _spawn_chamber_with_player()
-	await wait_physics_frames(3)
-	var anchor := _tether(chamber).global_position
-	var ball := _tether_ball(chamber)
+	var ball := await _spawn_tether(true)
 	var start := ball.global_position
-	var rope_length := anchor.distance_to(start)
-	_stand_in_front_of_tether(anchor)
+	var rope_length := _tether_anchor.distance_to(start)
+	_stand_in_front_of_tether(_tether_anchor)
 	await wait_physics_frames(5)
 	_aim_at(_player, ball.global_position)
 	Input.action_press("move_forward")
@@ -238,5 +225,5 @@ func test_player_can_still_push_the_tethered_ball() -> void:
 	Input.action_release("move_forward")
 	assert_gt(start.distance_to(ball.global_position), 0.3,
 		"玩家撞上去，拴住的球应该真的被撞开（v0.2.35 实测位移 1.8m）")
-	assert_lte(anchor.distance_to(ball.global_position), rope_length * ROPE_STRETCH_LIMIT,
+	assert_lte(_tether_anchor.distance_to(ball.global_position), rope_length * ROPE_STRETCH_LIMIT,
 		"被撞开之后绳子也拉不长")
