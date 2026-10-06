@@ -1,0 +1,75 @@
+class_name Crate
+extends Grabbable
+
+## 边长 1m 的正方体道具（`scenes/crate.tscn`）：可推动、可掉落、可抓取。
+##
+## 和球（ball.gd）的差别只有"有朝向"带来的两件事，都用同一个 `aligned_basis()`（最小旋转）：
+##   ① **抓在手里时朝向玩家**：把当前最接近"眼睛方向"的那个面用最小旋转转正；
+##      转的过程与"飞进手里"是同一帧同一个进度比例（player_controller._follow_held），
+##      所以两个动画同时开始、同时结束（用户要求"一边飞到手里一边转，时间一致"）。
+##   ② **放下时贴住切面**：射线打到斜面/墙上时，把最接近表面法线的那个面转正贴上去——
+##      这个面的**面心落在射线的交点**上、面和切面相切（位置 = 交点 + 法线 × 半边长 + 余量），
+##      方块整体在表面外侧。朝向由**表面**定（切面法线），面内剩下那一个自由度由**物体自己的
+##      朝向**定，不额外引入"世界水平"的约束（那会让方块在斜面上突然转一下）。
+##
+## 谁最接近就选谁，不需要"这是地面/这是墙"的分别：地面法线朝上、墙法线朝侧面、斜面法线朝斜上，
+## 都是同一句"把最接近它的那个面转正"。夹角永远 < 55°（六个面里最近的一个轴点积 ≥ 1/√3），
+## 所以最小旋转是良定义的、不会出现 180° 那种"往哪边转都一样"的不确定情形。
+##
+## 边长 1m 的三个后果都有实测数字：
+##   - **手持位要更远**（HOLD_OFFSET）：同样放在球那个 0.8m 处，方块角半径 32° vs 垂直半视野
+##     37.5°，糊满屏幕；放到 1.6m 才和球在画面里占的比例相当（角半径约 17°、约 56% 屏高）。
+##   - **能当台阶**：玩家跳高 1.27m > 1m，推动到脚下就能踩上去；碰撞层与球相同（Layer 2，
+##     玩家的 platform_floor_layers 不含它），所以站在上面push 不会被"移动平台"甩出去。
+##   - **比球更容易卡住玩家**：它的碰撞形状是方的，棱角顶住胶囊体时 move_and_slide 会直接
+##     取消位移；推动（player_controller._push_rigid_bodies）仍然是唯一的交互手段。
+
+## 方块自己的手持位（相机坐标系，见 Grabbable.hold_offset 的说明）。取值依据是"在画面里和球
+## 占的比例相当，同时整块都看得见"：球（半径 0.3m）在 0.8m 处角半径 17.2°，方块的半边长 0.5m
+## 要放到 1.8~1.9m 才有同样的角半径。
+## 8 个角投影的实测（16:9，探针 build/.tmp-check/probe_crate_hold_screen.gd 扫过 11 组候选）：
+##   当前 (0.95, −0.44, −1.80) → 横向 54.8%~87.8% 屏宽、纵向 42.6%~103.2% 屏高、中心 (69.3%, 65.9%)
+##   占 **60.6%** 屏高（球的实测是 59.2%）、下沿越出底边 **3.2%**（球是 15.6%）、右边离屏边还有 12%。
+## 也就是说它和球一样在右下角、占的比例也相当，但基本完整可见——1m 的方块不用像 0.3m 的球那样
+## 被切掉一大块（球那个 0.8m 的距离是用户两次要求"再往右下/更下"之后实机验收的，不动）。
+## 旋钮刻度（同一探针，改 z 每 +0.15 屏占约 −4%、下沿上移约 4%）：1.60 → 72.6% 屏高/切 12.3%；
+## 1.80 → 60.6%/切 3.2%；1.95 → 51.7%/不切但离底边 8.6%；2.10 → 46.2%/离底边 14.2%。
+const HOLD_OFFSET := Vector3(0.95, -0.44, -1.80)
+
+
+func _ready() -> void:
+	# 手持位是"这一种道具"的属性（各个方块一样），写在代码里而不是场景里，改的时候理由就在旁边
+	hold_offset = HOLD_OFFSET
+	super()
+
+
+## 把"最接近 direction 的那个面"用**最小旋转**转正之后的姿态（其余朝向尽量保持原样）。
+## 抓在手里朝向玩家、放下时贴住切面，两处共用它——所以手里的姿态就是放下去的姿态。
+static func align_face(basis: Basis, direction: Vector3) -> Basis:
+	var target := direction.normalized()
+	# 六个面法线里挑世界方向最接近 target 的那个（最近的一个轴与 target 的点积 ≥ 1/√3 > 0，
+	# 所以最短弧的转角 < 55°，不存在 180° 的退化情形）
+	var best := basis.x.normalized()
+	for axis in [basis.x, -basis.x, basis.y, -basis.y, basis.z, -basis.z]:
+		if axis.dot(target) > best.dot(target):
+			best = axis.normalized()
+	var axis_of_rotation := best.cross(target)
+	if axis_of_rotation.is_zero_approx():
+		return basis           # 这个面已经正对 target，不用转
+	# 世界空间的旋转左乘到姿态上：把局部轴 best 转到 target（右手法则，转角取 [0, π]）
+	return Basis(Quaternion(axis_of_rotation.normalized(),
+		acos(clampf(best.dot(target), -1.0, 1.0)))) * basis
+
+
+## 朝向玩家 / 贴住切面（见文件头）
+func aligned_basis(direction: Vector3) -> Basis:
+	return align_face(global_transform.basis, direction)
+
+
+## 落点预览画成**线框方块**：位置和朝向就是放下后的位姿（球那边的线框球看不出朝向，
+## 方块必须能看出会以哪个面、转到什么角度落下去）。尺寸从自己的碰撞形状读，只此一处来源。
+func show_preview(preview: PlacementPreview, pose: Transform3D) -> void:
+	var size := Vector3.ONE
+	if _shape is BoxShape3D:
+		size = (_shape as BoxShape3D).size
+	preview.show_box(pose, size)

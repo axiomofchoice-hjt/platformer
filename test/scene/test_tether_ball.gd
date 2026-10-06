@@ -105,9 +105,13 @@ func test_tethered_ball_is_not_in_the_grabbable_group() -> void:
 	assert_false(ball.grabbable, "拴住的球必须是 grabbable = false")
 	assert_false(ball.is_in_group(Ball.GROUP),
 		"不可抓取的球不该在可抓取组里——全项目就靠这一个组判定能不能拿")
-	# 关卡里的可抓取球应当仍然只有玩家出生点那颗
-	assert_eq(get_tree().get_nodes_in_group(Ball.GROUP).size(), 1,
-		"关卡里可抓取的球应该还是只有 1 颗")
+	# 关卡里**可抓取的球**应当仍然只有玩家出生点那颗。
+	# v0.2.39 起方块也在同一个可抓取组里，所以这里按类型数（组本身不再等于"球"）
+	var grabbable_balls := 0
+	for node in get_tree().get_nodes_in_group(Ball.GROUP):
+		if node is Ball:
+			grabbable_balls += 1
+	assert_eq(grabbable_balls, 1, "关卡里可抓取的球应该还是只有 1 颗")
 
 
 func test_aiming_at_the_tethered_ball_neither_highlights_nor_grabs_it() -> void:

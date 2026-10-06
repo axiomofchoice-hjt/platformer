@@ -65,13 +65,6 @@ func _click_again() -> void:
 	Input.action_press("grab")
 
 
-## 按住前进若干帧（推动类用例的公共动作）
-func _walk_forward(frames := 60) -> void:
-	Input.action_press("move_forward")
-	await wait_physics_frames(frames)
-	Input.action_release("move_forward")
-
-
 ## 把球搬到远超 grab_range 的地方（z = -6），等物理稳定。两条"够不着"的用例共用。
 func _move_ball_far_away() -> void:
 	_ball.global_position = Vector3(0, _ball_radius(_ball) + 0.02, -6.0)
@@ -853,12 +846,14 @@ func test_place_does_nothing_when_the_view_hits_nothing_in_range() -> void:
 
 
 func test_place_does_nothing_when_the_spot_is_occupied() -> void:
-	# 前提②：落点处的球不能和别的物体重叠。这里瞄准地板、但落点紧贴一堵墙的墙根，
-	# 球心离墙只有 1cm，放下去会嵌进墙里 → 不该放
+	# 前提②：落点处的球不能和别的物体重叠。这里瞄准地板、但落点正好抵着一堵**悬空**的墙根，
+	# 球放下去会嵌进墙里 → 不该放。
+	# 墙必须悬空（底面 y=0.17，比球心 0.34 低一点）：若墙一直落到地面，射线会先打到墙面本身，
+	# 落点就变成"离墙面一个球半径"（合法的贴墙放置），根本测不到"嵌进墙里"这条。
 	await _setup()
 	await _grab_ball()
-	_make_block(Vector3(0, 2.0, -1.1), Vector3(4, 4, 1))  # 近侧墙面 z = -0.6
-	_player.set_view_pitch(deg_to_rad(-70.0))              # 射线打在地板上 z ≈ -0.59
+	_make_block(Vector3(0, 2.17, -1.1), Vector3(4, 4, 1))  # 近侧墙面 z = -0.6、底面 y = 0.17
+	_player.set_view_pitch(deg_to_rad(-70.0))              # 射线从墙下穿过、打在地板上 z ≈ -0.61
 	await wait_physics_frames(2)
 
 	_click_again()
@@ -885,7 +880,7 @@ func test_preview_is_an_equator_plus_meridians() -> void:
 	await _setup()
 	var preview := _preview()
 	assert_not_null(preview, "玩家场景里应挂着放置预览")
-	assert_eq(preview.get_child_count(), PlacementPreview.MERIDIAN_COUNT + 1,
+	assert_eq(preview.sphere_node().get_child_count(), PlacementPreview.MERIDIAN_COUNT + 1,
 		"球框架 = 1 条赤道 + MERIDIAN_COUNT 条经线")
 
 	var normals := preview.plane_normals()
@@ -915,8 +910,9 @@ func test_preview_shows_at_the_landing_spot_while_holding() -> void:
 	await _grab_and_pitch(deg_to_rad(-45.0))
 	var preview := _preview()
 	assert_true(preview.visible, "落点合法时应该显示球框架")
-	assert_almost_eq(preview.scale.x, _ball_radius(_ball), 0.001, "框的半径应等于球半径")
-	var frame_pos := preview.global_position
+	assert_false(preview.box_node().visible, "手里是球时应画线框球，不是线框方块")
+	assert_almost_eq(preview.sphere_node().scale.x, _ball_radius(_ball), 0.001, "框的半径应等于球半径")
+	var frame_pos := preview.sphere_node().global_position
 
 	# 框架的位置就是球真正落下去的位置。只等 1 帧：落点是"贴着表面再抬 0.04m"，
 	# 球一接管物理就开始掉这 0.04m，多等一帧量到的就是下落位移而不是落点

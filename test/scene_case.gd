@@ -20,17 +20,23 @@ var _ball: RigidBody3D
 
 ## 测试里的地板/方块要和关卡的白盒表面同材质：弹性由表面提供（球自身恢复系数是 0），
 ## 不铺这层材质的话用例中的球会比游戏里更不弹，量出来的落地/静止行为就与关卡不一致。
-## pos 是方块中心。
-func _make_block(pos: Vector3, size: Vector3) -> void:
+## pos 是方块中心，rot 是欧拉角（斜面类用例用）。
+##
+## **先设 position 再 add_child**：反过来的话，方块会以 (0,0,0) 的身份进物理世界一帧——
+## 玩家正站在原点附近时就等于被一块大方块嵌进身体里，穿透恢复会把他顶出去。实测：
+## 加一堵 4×4×1 的墙（中心 (0,2,-1.1)）会把站在原点的玩家沿 +z 顶退 **0.80m**，
+## 于是射线打到的位置全变了（v0.2.39 排查一条用例时踩到，见 probe_push.gd）。
+func _make_block(pos: Vector3, size: Vector3, rot := Vector3.ZERO) -> void:
 	var block := StaticBody3D.new()
 	block.physics_material_override = ChamberScript.terrain_physics_material()
+	block.position = pos
+	block.rotation = rot
 	var shape := CollisionShape3D.new()
 	var box := BoxShape3D.new()
 	box.size = size
 	shape.shape = box
 	block.add_child(shape)
 	add_child_autofree(block)
-	block.position = pos
 
 
 ## 默认地面：顶面 y=0
@@ -98,11 +104,23 @@ func _aim_at(player: CharacterBody3D, target: Vector3) -> void:
 	player.set_view_pitch(atan2(to_target.y, -to_target.z))
 
 
-## 球是"以固定速度跟向手持点"的，不再瞬移，所以不能只等固定帧数——等到位为止
-func _wait_until_in_hand(player: CharacterBody3D, ball: RigidBody3D, max_frames := 240) -> bool:
+## 按住前进若干帧（推动类用例的公共动作）
+func _walk_forward(frames := 60) -> void:
+	Input.action_press("move_forward")
+	await wait_physics_frames(frames)
+	Input.action_release("move_forward")
+
+
+## 道具是"以固定速度跟向手持点"的，不再瞬移，所以不能只等固定帧数——等到位为止。
+## 目标偏移优先用道具自己的（Grabbable.hold_offset 会覆盖玩家的默认值，方块就是这种情况；
+## 球是 Vector3.INF = 用玩家的默认值）。判断的是"相机坐标系里的偏差 < 5mm"。
+func _wait_until_in_hand(player: CharacterBody3D, body: RigidBody3D, max_frames := 240) -> bool:
+	var offset: Vector3 = body.get("hold_offset")
+	if not offset.is_finite():
+		offset = _hold_offset(player)
 	for i in max_frames:
-		if player.is_holding() and _camera_local(player, ball.global_position).distance_to(
-				_hold_offset(player)) < 0.005:
+		if player.is_holding() and _camera_local(player, body.global_position).distance_to(
+				offset) < 0.005:
 			return true
 		await wait_physics_frames(1)
 	return false

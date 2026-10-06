@@ -17,6 +17,8 @@ extends CharacterBody3D
 ## 可抓取提示」三件事共用这一个数——射线打得到 = 够得着。v0.2.28 按用户要求由 2.5m 调大到 4.0m。
 @export var grab_range := 4.0
 ## 手持物体在相机坐标系中的位置：视角**右下角**（x 向右、y 向上、-z 向前）。
+## 这是**球**的手持位；道具可以自己覆盖它（`Grabbable.hold_offset`，方块因为边长 1m 用了更远的位置，
+## 见 crate.gd 的 HOLD_OFFSET——同样放 0.8m 处方块角半径 32°、垂直半视野只有 37.5°，会糊满屏幕）。
 ## 历次取值：v0.2.17 (0.38,-0.28,-0.8) → v0.2.19 (0.50,-0.30,-0.8) → v0.2.20 (0.50,-0.38,-0.8)，
 ## 后两次是用户"再往右下一点 / 更下"的要求。
 ##
@@ -37,28 +39,34 @@ extends CharacterBody3D
 ## 推动撞到的刚体的强度（1.0 = 一帧内让物体达到玩家的推动速度）
 @export_range(0.0, 1.0, 0.05) var push_gain := 1.0
 
-## 精确放置时落点沿表面法线多让开的距离（m）。球半径 0.3m，4cm 在画面上看不出来；
-## 留这点空隙是必要的：物理引擎判定"接触"带一个 Shape3D.margin 的余量（默认 0.04），
-## 正好贴住会被重叠检测判成碰撞，那样所有贴面放置都会失败。
-const PLACE_CLEARANCE := 0.04
-## 把球挪出玩家胶囊体时留的余量（放下/放置都用它，见 _clear_of_player）
+## 把道具挪出玩家胶囊体时留的余量（放下/放置都用它，见 _clear_of_player）
 const CAPSULE_CLEARANCE := 0.02
+## 落点不合法时返回的哨兵位姿（origin = INF）：用 `origin.is_finite()` 判有没有落点
+const INVALID_POSE := Transform3D(Basis(), Vector3.INF)
 
 @onready var _camera: Camera3D = $Camera3D
 @onready var _grab_ray: RayCast3D = $Camera3D/GrabRay
-## 玩家胶囊体（"球会不会和玩家重叠"的判定只用它）。形状不会变，所以在 _ready 前取一次
+## 玩家胶囊体（"落点会不会和玩家重叠"的判定用它算间隙，见 _clear_of_player）。形状不会变，
+## 所以在 _ready 前取一次
 @onready var _capsule_node: CollisionShape3D = $CollisionShape3D
 @onready var _capsule: CapsuleShape3D = _capsule_node.shape as CapsuleShape3D
 
-var _held: RigidBody3D = null
-## 当前被"可抓取"提示点亮的球（null = 没点亮任何球）
-var _highlighted: Ball = null
-## 落点预览（"球框架"）
+var _held: Grabbable = null
+## 当前被"可抓取"提示点亮的道具（null = 没点亮任何道具）
+var _highlighted: Grabbable = null
+## 落点预览（球的线框球 / 方块的线框方块，同一个节点按手里的道具切换）
 var _place_preview: PlacementPreview
-## 手持球在**相机坐标系**里的位置。目标存在局部空间，是"球不在画面里乱跑"的关键：
+## 手持物在**相机坐标系**里的位置。目标存在局部空间，是"球不在画面里乱跑"的关键：
 ## 转视角/走动都不改变这个局部偏移，所以球在画面里的位置纹丝不动（残影就是它滑出来的）；
 ## 只有刚抓起那一瞬间（局部偏移还停在球原来所在的方向和距离上）才需要"按固定速度赶路"。
 var _held_local := Vector3.ZERO
+## 手持期间"朝向玩家"那个姿态，同样存在**相机坐标系**里：抓起的瞬间算好（用道具自己的
+## aligned_basis，球是"原样不动"），之后每渲染帧由「相机变换 × 它」还原成世界姿态。
+## 和位置一样放在相机坐标系里，转视角/走动才不会让道具在画面里一边转一边晃。
+var _held_basis_local := Basis()
+## 手持期间要不要转：球是各向同性的，抓起来时朝向已经"对齐"（目标 = 当前），这里保持 false，
+## 于是球完全不被碰姿态（v0.2.20 那条已验收的行为一位都不变）
+var _held_rotating := false
 ## 手持期间被临时关掉的投影（GeometryInstance3D.cast_shadow），松手时还原
 var _held_shadow_backup: Dictionary[GeometryInstance3D, int] = {}
 ## 视线俯角（相机绕 X 的角度），由鼠标即时输入
@@ -81,7 +89,8 @@ func _ready() -> void:
 	# 射线起点在玩家胶囊体内部，必须排除自己
 	_grab_ray.add_exception(self)
 	_grab_ray.target_position = Vector3(0, 0, -grab_range)
-	# 放置预览（经线 + 赤道的线框球）挂在世界坐标下：top_level 让它不受玩家/相机变换影响
+	# 放置预览（球的线框球 / 方块的线框方块，按手里的道具切换）挂在世界坐标下：
+	# top_level 让它不受玩家/相机变换影响
 	_place_preview = PlacementPreview.new()
 	_place_preview.name = "PlacementPreview"
 	_place_preview.top_level = true
@@ -135,23 +144,35 @@ func _update_camera() -> void:
 	_camera.global_transform = Transform3D(
 		Basis.from_euler(Vector3(_pitch, rotation.y, 0.0)), eye)
 
-## 把球朝手持点挪一步。目标在**相机坐标系**里（hold_offset），不是世界坐标：
+## 把手持物朝手持点挪一步，并同时转正它的朝向。两个目标都在**相机坐标系**里
+## （位置 = hold_offset，姿态 = _held_basis_local），不是世界坐标：
 ## 1) 一阶滞后（指数逼近）——永远在"赶路"，不会一帧贴到目标点上；
-## 2) 再套速度上限——离得远时（刚抓起）就是恒定速度 hold_follow_speed 移过去。
-## 因为目标是局部量，转视角/走动都不会让球在画面里滑动；只有抓起的瞬间球会飞进来。
+## 2) 再套速度上限——离得远时（刚抓起）就是恒定速度 hold_follow_speed 移过去；
+## 3) 姿态用**同一帧、同一个进度比例**推进（fraction = 这一帧位置走了剩下的百分之几）——
+##    这就是用户要的"一边飞到手里一边转，两个动画时间一致"：位置到位的那一帧姿态也正好到位。
+## 因为目标都是局部量，转视角/走动都不会让道具在画面里滑动或自转；只有抓起的瞬间它会飞进来。
 func _follow_held(delta: float) -> void:
 	if _held == null:
 		return
-	var to_target := hold_offset - _held_local
+	var to_target := _active_hold_offset() - _held_local
+	var fraction := 1.0
 	if not to_target.is_zero_approx():
 		var step := to_target * (1.0 - exp(-delta / maxf(hold_follow_lag, 0.001)))
 		var max_step := hold_follow_speed * delta
 		if step.length() > max_step:
 			step = step.normalized() * max_step
+		# 进度比例对两种动画都成立：位置走掉的比例 = 姿态该转过的比例
+		fraction = step.length() / to_target.length()
 		_held_local += step
 	# 世界位置每渲染帧都由「相机变换 × 局部偏移」重算。局部偏移不变时（走动、转视角）
-	# 这一步也是必须的：球得跟着相机一起走，否则它会留在原地、画面里就滑走了。
-	_held.global_position = _camera.global_transform * _held_local
+	# 这一步也是必须的：道具得跟着相机一起走，否则它会留在原地、画面里就滑走了。
+	if _held_rotating:
+		var target := _camera.global_transform.basis * _held_basis_local
+		_held.global_transform = Transform3D(
+			_held.global_transform.basis.slerp(target, fraction),
+			_camera.global_transform * _held_local)
+	else:
+		_held.global_position = _camera.global_transform * _held_local
 
 ## 推动撞到的刚体。CharacterBody3D 是运动学的，move_and_slide 不会给刚体施加任何力，
 ## 不主动推的话球只会把玩家挡住（实测平地和方块顶面都推不动，且球保持睡眠）。
@@ -193,98 +214,106 @@ func _handle_grab_click() -> void:
 	else:
 		try_place()
 
-## 准星此刻指着的可抓取球（没有就是 null）。
+## 准星此刻指着的可抓取道具（没有就是 null）。
 ## 射线长度就是 grab_range，所以"打得到"与"够得着"本来就是同一件事；被墙/玻璃挡住时射线先
 ## 打到墙，这里自然是 null。try_grab 与 _update_grab_highlight 共用它——"什么算可抓取"只有
-## 这一处定义，两边的判定不会各自漂。
-func _grabbable_under_crosshair() -> Ball:
+## 这一处定义（可抓取组，见 Grabbable.GROUP），两边的判定不会各自漂。
+func _grabbable_under_crosshair() -> Grabbable:
 	_grab_ray.force_raycast_update()
-	var ball := _grab_ray.get_collider() as Ball
-	if ball != null and ball.is_in_group(Ball.GROUP):
-		return ball
+	var body := _grab_ray.get_collider() as Grabbable
+	if body != null and body.is_in_group(Grabbable.GROUP):
+		return body
 	return null
 
 ## 沿视线找可抓取刚体并抓起；成功返回 true
 func try_grab() -> bool:
 	if _held != null:
 		return false
-	var ball := _grabbable_under_crosshair()
-	if ball == null:
+	var body := _grabbable_under_crosshair()
+	if body == null:
 		return false
-	_held = ball
+	_held = body
 	_held.freeze = true
-	# 手持期间位置由 _follow_held 每渲染帧直接设定：若让引擎的物理插值也参与，球会被渲染在
+	# 手持期间位置由 _follow_held 每渲染帧直接设定：若让引擎的物理插值也参与，道具会被渲染在
 	# "上一个物理帧"的位置上，快速转视角时会拖出一道残影
 	_held.physics_interpolation_mode = Node3D.PHYSICS_INTERPOLATION_MODE_OFF
 	# 手持点随视线转动时会转到玩家身下/身后（视线垂直向下时约在下方 0.8m、身后 0.25m），
-	# 若不豁免这一对碰撞，玩家自己的 move_and_slide 会把穿插的球当成障碍物，把玩家顶开
+	# 若不豁免这一对碰撞，玩家自己的 move_and_slide 会把穿插的道具当成障碍物，把玩家顶开
 	_held.add_collision_exception_with(self)
-	# 手里的球不该挡住放置射线（它在准星右下角，正常打不到，但转视角时可能扫过射线）
+	# 手里的道具不该挡住放置射线（它在准星右下角，正常打不到，但转视角时可能扫过射线）
 	_grab_ray.add_exception(_held)
 	_hide_held_shadows()
-	# 记住球此刻在相机坐标系里的位置：球不瞬移，由 _follow_held 以 hold_follow_speed
+	# 记住道具此刻在相机坐标系里的位置：它不瞬移，由 _follow_held 以 hold_follow_speed
 	# 从这儿"飞"到手持点（这就是玩家要看到的"按固定速度移向目标位置"）
 	_held_local = _camera.global_transform.affine_inverse() * _held.global_position
+	# 朝向玩家（球是各向同性的：目标姿态 = 当前姿态，下面那个 _held_rotating 就是 false，
+	# 球完全不被碰姿态；方块则是"把最接近眼睛方向的面转正"，见 Crate.aligned_basis）。
+	# 方向必须取**手持位**到眼睛的方向，不能取"方块当前所在处到眼睛"：方块马上要飞到右下角，
+	# 站在 2m 外看到的玩家方向和从手持位看过去的方向差 **31°**（实测），用错的话它转完是
+	# "朝着抓它之前那个方向"的。存的是**相机坐标系**里的目标，之后每渲染帧由相机变换还原，
+	# 转视角不会让它在画面里转。
+	var hold_world := _camera.global_transform * _active_hold_offset()
+	var target_basis := _held.aligned_basis(
+		(_camera.global_position - hold_world).normalized())
+	_held_basis_local = _camera.global_transform.basis.inverse() * target_basis
+	_held_rotating = not _held.global_transform.basis.is_equal_approx(target_basis)
 	return true
 
-## 把球**精确放置**到准星所指的障碍表面上：落点 = 视线与障碍的交点 + 表面法线 × 球半径
-## （球正好贴住那个面，再让开一点间隙 PLACE_CLEARANCE，免得一放下就触发穿透恢复）。
-## 落点不合法时什么都不做——球继续留在手里，玩家可以再瞄一次。
+## 把道具**精确放置**到准星所指的障碍表面上：位姿由道具自己算（Grabbable.placement_pose），
+## 球是"球心离面一个半径"、方块是"最接近表面法线的那个面转正贴上去（面心落在交点、面与切面相切）"。
+## 落点不合法时什么都不做——道具继续留在手里，玩家可以再瞄一次。
 func try_place() -> bool:
-	var target := _placement_target()
-	if not target.is_finite():
+	var pose := _placement_pose()
+	if not pose.origin.is_finite():
 		return false
 	# 静止落下：放置不继承玩家速度（走路时放下的球应该待在原地，而不是被甩出去）
-	_detach(target, Vector3.ZERO)
+	_detach(pose, Vector3.ZERO)
 	return true
 
-## 当前手持球的合法落点。三条前提缺一不可，任一条不满足就返回 Vector3.INF
-## （用 Vector3.is_finite() 判——这也是"看不到框 = 按下去什么都不会发生"的依据）：
+## 当前手持道具的合法落点位姿。三条前提缺一不可，任一条不满足就返回 INVALID_POSE
+## （用 `origin.is_finite()` 判——这也是"看不到框 = 按下去什么都不会发生"的依据）：
 ##   ① 视线在交互距离内打到东西（射线长度就是 grab_range，打空 = 太远或对着空气）；
-##   ② 落点处的球不与任何碰撞体重叠（用略小的球做形状查询，见 _is_place_spot_clear）；
+##   ② 落点处的道具不与任何碰撞体重叠（用略小的形状做查询，见 _is_place_spot_clear）；
 ##   ③ 落点不与玩家自己重叠（低头放脚下就是这样）。
-func _placement_target() -> Vector3:
+func _placement_pose() -> Transform3D:
 	if _held == null:
-		return Vector3.INF
+		return INVALID_POSE
 	_grab_ray.force_raycast_update()
 	if not _grab_ray.is_colliding():
-		return Vector3.INF
-	var radius := _held_radius()
-	var target := _grab_ray.get_collision_point() \
-		+ _grab_ray.get_collision_normal() * (radius + PLACE_CLEARANCE)
-	if not _is_place_spot_clear(target, radius):
-		return Vector3.INF
-	return target
+		return INVALID_POSE
+	var pose := _held.placement_pose(_grab_ray.get_collision_point(),
+		_grab_ray.get_collision_normal())
+	if not _is_place_spot_clear(pose):
+		return INVALID_POSE
+	return pose
 
-## 放置预览：落点合法时在落点画一个「球框架」（经线 + 赤道），空手或落点不合法时收起来。
-## 判定与 try_place 共用 _placement_target()，所以玩家看到框就一定放得下去、看不到就一定没反应。
+## 放置预览：落点合法时让道具画出"放下后长什么样"（球 = 线框球，方块 = 线框方块含朝向），
+## 空手或落点不合法时收起来。判定与 try_place 共用 _placement_pose()，
+## 所以玩家看到框就一定放得下去、看不到就一定没反应。
 func _update_place_preview() -> void:
-	var target := _placement_target()
-	if target.is_finite():
-		_place_preview.show_at(target, _held_radius())
+	var pose := _placement_pose()
+	if pose.origin.is_finite():
+		_held.show_preview(_place_preview, pose)
 	else:
 		_place_preview.visible = false
 
-## 落点是否放得下球：查询球比实际球小一点（PLACE_CLEARANCE）——落点是"正好贴住"目标表面的，
-## 而物理引擎判定接触带一个 Shape3D.margin 的余量（默认 0.04），不缩小的话所有贴面放置都会被
-## 判成重叠。玩家单独用胶囊体算法判（_capsule_gap 是精确的，不吃 margin）。
-func _is_place_spot_clear(center: Vector3, radius: float) -> bool:
-	var sphere := SphereShape3D.new()
-	sphere.radius = maxf(radius - PLACE_CLEARANCE, 0.05)
-	sphere.margin = 0.0
+## 落点是否放得下：用道具自己的形状（缩小 PLACE_CLEARANCE、margin 归零，见 Grabbable.query_shape）
+## 做一次形状查询，mask = 地形层 1 + 道具层 2，**只排除手里的道具**——玩家自己是层 1、不排除，
+## 所以"落点与玩家重叠"由同一个查询一起判掉，②③ 是一条路径、两种道具共用。
+## 为什么查询形状要比落点本身小 0.04m：落点已经离目标面 0.04m 了，若拿实际尺寸去测，
+## "正好贴住"会被引擎的 Shape3D.margin 余量判成碰撞，那样所有贴面放置都会失败。
+func _is_place_spot_clear(pose: Transform3D) -> bool:
 	var query := PhysicsShapeQueryParameters3D.new()
-	query.shape = sphere
-	query.transform = Transform3D(Basis(), center)
-	query.collision_mask = 3           # 地形层 1 + 球层 2（玩家单独判，见下）
+	query.shape = _held.query_shape()
+	query.transform = pose
+	query.collision_mask = 3           # 地形层 1 + 道具层 2（玩家也在层 1，故意不排除）
 	query.collide_with_areas = false
-	query.exclude = [get_rid(), _held.get_rid()]
-	if not get_world_3d().direct_space_state.intersect_shape(query, 1).is_empty():
-		return false
-	return _capsule_gap(center, radius) >= 0.0
+	query.exclude = [_held.get_rid()]
+	return get_world_3d().direct_space_state.intersect_shape(query, 1).is_empty()
 
-## "可抓取"提示：准星指着可抓取的球、且它在抓取距离内（射线只走 grab_range）时，把那颗球提亮成
-## 同色系的浅色。被墙/玻璃挡住的球不会亮——射线先打到墙，压根没碰到球。
-## 手持期间一律不亮：手里的球不是抓取目标（它就在准星前面，射线本来也会打到它），
+## "可抓取"提示：准星指着可抓取的道具、且它在抓取距离内（射线只走 grab_range）时，把它提亮成
+## 同色系的浅色。被墙/玻璃挡住的道具不会亮——射线先打到墙，压根没碰到它。
+## 手持期间一律不亮：手里的道具不是抓取目标（它就在准星前面，射线本来也会打到它），
 ## 而且它已经在玩家手上了，再提示"可以抓"就是错的。
 ## 每物理帧跑一次，且紧跟在 _handle_grab_click() 之后：抓起/放下的当帧提示状态就跟着变。
 func _update_grab_highlight() -> void:
@@ -319,17 +348,18 @@ func _restore_held_shadows() -> void:
 func release() -> void:
 	if _held == null:
 		return
-	_detach(_held.global_position, velocity)
+	_detach(_held.global_transform, velocity)
 
-## 解除手持：把球摆到 position、以 launch_velocity 交给物理，并清掉手持期间的所有临时状态。
-## 位置要先挪出玩家胶囊体（否则会把它困在里面，见 _clear_of_player）。
-func _detach(position: Vector3, launch_velocity: Vector3) -> void:
+## 解除手持：把道具摆到 pose（位置 + 朝向）、以 launch_velocity 交给物理，并清掉手持期间的
+## 所有临时状态。位置要先挪出玩家胶囊体（否则会把它困在里面，见 _clear_of_player）。
+## 朝向照 pose 给：放置用的是算好的落点姿态（方块要"这个面贴住切面"），release 用的是它当前姿态。
+func _detach(pose: Transform3D, launch_velocity: Vector3) -> void:
 	_restore_held_shadows()
 	_held.remove_collision_exception_with(self)
 	_grab_ray.remove_exception(_held)
-	_held.global_position = _clear_of_player(position, _held_radius())
+	_held.global_transform = Transform3D(pose.basis, _clear_of_player(pose.origin, pose.basis))
 	_held.freeze = false
-	# 显式唤醒：睡眠刚体不积分重力，写 linear_velocity 也不会唤醒它（见 Ball.can_sleep 的说明）
+	# 显式唤醒：睡眠刚体不积分重力，写 linear_velocity 也不会唤醒它（见 Grabbable.can_sleep 的说明）
 	_held.sleeping = false
 	_held.physics_interpolation_mode = Node3D.PHYSICS_INTERPOLATION_MODE_INHERIT
 	# 位置是我们逐帧直接设的，不重置插值的话放手瞬间会从上一个物理帧位置插过来（看着像往回弹）
@@ -337,59 +367,59 @@ func _detach(position: Vector3, launch_velocity: Vector3) -> void:
 	_held.linear_velocity = launch_velocity
 	_held = null
 	_held_local = Vector3.ZERO
+	_held_rotating = false
 
-## 手持球的碰撞半径（从它的 CollisionShape3D 读，读不到就用设计值 0.3）
-func _held_radius() -> float:
-	if _held == null:
-		return 0.0
-	for child in _held.find_children("*", "CollisionShape3D", true, false):
-		var shape := (child as CollisionShape3D).shape
-		if shape is SphereShape3D:
-			return (shape as SphereShape3D).radius
-	return 0.3
-
-## 球心到玩家胶囊体轴线的最近点（"球离胶囊体多远"就是球心到这个线段的距离）
+## 道具中心到玩家胶囊体轴线的最近点（"它离胶囊体多远"就是这个点到线段的距离）
 func _capsule_closest(center: Vector3) -> Vector3:
 	var half := maxf(_capsule.height * 0.5 - _capsule.radius, 0.0)
 	var middle := _capsule_node.global_position
 	return Geometry3D.get_closest_point_to_segment(center,
 			middle + Vector3(0.0, -half, 0.0), middle + Vector3(0.0, half, 0.0))
 
-## 球心 center、半径 radius 时，球面与玩家胶囊体之间的间隙（负值 = 两者重叠）
+## 中心 center、外接半径 radius 时该处与玩家胶囊体之间的间隙（负值 = 两者重叠）
 func _capsule_gap(center: Vector3, radius: float) -> float:
 	return center.distance_to(_capsule_closest(center)) - (_capsule.radius + radius)
 
-## 把一个球从玩家胶囊体里挪出来（只沿水平方向推，竖直方向推会把它顶进地板/天花板）。
-## 为什么必须做：手持点是相机坐标系里的右下 0.8m，低头时会转到玩家胶囊体内部；手持期间这一对
-## 碰撞被豁免了，一放下豁免就取消，物理引擎只能靠穿透恢复把球挤出去——实测偶尔会把它整个困在
+## 把道具从玩家胶囊体里挪出来（只沿水平方向推，竖直方向推会把它顶进地板/天花板）。
+## 为什么必须做：手持点是相机坐标系里的右下 0.8~1.6m，低头时会转到玩家胶囊体内部；手持期间这一对
+## 碰撞被豁免了，一放下豁免就取消，物理引擎只能靠穿透恢复把它挤出去——实测偶尔会把它整个困在
 ## 胶囊体里：球停在半空一动不动（用户报告的"放下时球悬空"，30 次重复能复现 2 次）。
-func _clear_of_player(sphere_pos: Vector3, sphere_radius: float) -> Vector3:
-	if _capsule_gap(sphere_pos, sphere_radius) >= CAPSULE_CLEARANCE:
-		return sphere_pos
-	var closest := _capsule_closest(sphere_pos)
-	var need := _capsule.radius + sphere_radius + CAPSULE_CLEARANCE
-	# 朝远离胶囊体的水平方向推；球正好在轴线上时（水平分量为 0）退到相机的水平朝向前方
-	var away := Vector3(sphere_pos.x - closest.x, 0.0, sphere_pos.z - closest.z)
+## 外接量用形状在"推开方向"上的**支撑半径**（球 = 半径；方块 = 那个方向上半边长之和，比球宽，
+## 同一个点可能要推更远才不贴着）——它同时是支撑函数，正好只用一处定义。
+func _clear_of_player(position: Vector3, basis: Basis) -> Vector3:
+	var closest := _capsule_closest(position)
+	# 朝远离胶囊体的水平方向推；道具正好在轴线上时（水平分量为 0）退到相机的水平朝向前方
+	var away := Vector3(position.x - closest.x, 0.0, position.z - closest.z)
 	if away.is_zero_approx():
 		away = Vector3(-_camera.global_transform.basis.z.x, 0.0, -_camera.global_transform.basis.z.z)
 	if away.is_zero_approx():
 		away = Vector3.FORWARD
-	return closest + away.normalized() * need
+	away = away.normalized()
+	var radius := _held.support(basis, away)
+	if _capsule_gap(position, radius) >= CAPSULE_CLEARANCE:
+		return position
+	return closest + away * (_capsule.radius + radius + CAPSULE_CLEARANCE)
 
 func is_holding() -> bool:
 	return _held != null
 
-## 手持球此刻离手持点多远（m）：局部空间里的偏差，也是它在画面里"没到位"多少
+## 手持物此刻离手持点多远（m）：局部空间里的偏差，也是它在画面里"没到位"多少
 func held_local_deviation() -> float:
 	if _held == null:
 		return 0.0
-	return _held_local.distance_to(hold_offset)
+	return _held_local.distance_to(_active_hold_offset())
+
+## 当前手持点在相机坐标系里的偏移：道具可以覆盖玩家的默认值（Grabbable.hold_offset 的说明）
+func _active_hold_offset() -> Vector3:
+	if _held != null and _held.hold_offset.is_finite():
+		return _held.hold_offset
+	return hold_offset
 
 ## 手持点在全局空间中的位置（视线中心下方）。
 ## 相机自己的物理插值被关掉了（见 _ready），所以它的节点变换就是渲染时用的变换
 ## （探针实测 get_camera_transform() 与节点变换差值恒为 0.000000m），用它算目标不会差一帧。
 func hold_point() -> Vector3:
-	return _camera.global_transform * hold_offset
+	return _camera.global_transform * _active_hold_offset()
 
 # 撞到弹跳方块时沿碰撞面法线反弹（在方块顶面横移不会被减速，见 BounceBlock.reflect_velocity）
 func _apply_bounce(impact_velocity: Vector3) -> void:
