@@ -350,12 +350,12 @@ func test_held_crate_does_not_fall_while_held() -> void:
 # --- 手持位与画面占幅 ----------------------------------------------------------
 
 ## 手持方块在画面里的位置契约（用 8 个角的**精确轮廓**）。
-## HOLD_OFFSET = (0.82, −0.48, −1.70) 是这么定的：方块半边长 0.5m，要在画面里占的比例和球相当
-## 就得放到 1.6~1.8m 外；侧向/竖直那两个数让它落在右下角，同时横向留出余量（真机窗口比 16:9 窄）。
-## 实测（探针 build/.tmp-check/probe_crate_hold_screen.gd 扫过 17 组候选，见 crate.gd 的注释）：
-##   (0.82,−0.48,−1.70) → 占 54.3% 屏高、下沿切 3.2%（当前值）
-##   (0.95,−0.44,−1.65) → 占 56.6%、但右边缘到 96%（真机窗口更窄，可能被切）
-##   (0.95,−0.44,−1.80) → 占 50.1%、完全不切但右边空 9%
+## HOLD_OFFSET = (0.82, −0.60, −1.70)：横向让它在右下角又不越界（真机窗口比 16:9 窄，
+## 右边留了 10% 余量）；竖直按用户"拿着的时候方块低一点"定，下沿切约 9.6%（球是 15.6%）。
+## 实测（探针 build/.tmp-check/probe_crate_hold_screen.gd 扫过 23 组候选，见 crate.gd 的注释）：
+##   (0.82,−0.48,−1.70) → 占 54.3% 屏高、下沿切 3.2%（v0.2.40 的值）
+##   (0.82,−0.60,−1.70) → 占 56.7%、下沿切 9.6%（当前值）
+##   (0.82,−0.72,−1.70) → 占 59.7%、下沿切 16.2%（和球一样低）
 func test_held_crate_sits_in_the_bottom_right_of_the_view() -> void:
 	await _setup()
 	await _grab_crate()
@@ -366,15 +366,15 @@ func test_held_crate_sits_in_the_bottom_right_of_the_view() -> void:
 		100.0 * bounds.cx, 100.0 * bounds.cy, 100.0 * (bounds.bottom - bounds.top)])
 
 	assert_gt(bounds.cx, 0.62, "方块中心应在画面右侧 62%% 之外（实测 %.1f%%）" % (100.0 * bounds.cx))
-	assert_gt(bounds.cy, 0.60, "方块中心应在画面下半（实测 %.1f%%）" % (100.0 * bounds.cy))
+	assert_gt(bounds.cy, 0.70, "方块中心应在画面 70%% 高度以下（实测 %.1f%%）" % (100.0 * bounds.cy))
 	assert_gt(bounds.left, 0.5, "方块应整体在右半边（不要挡住准星）")
 	assert_lt(bounds.right, 0.93, "右边缘不该出画面（实测 %.1f%% 宽）" % (100.0 * bounds.right))
-	assert_lt(bounds.bottom, 1.07,
-		"下沿出屏幅度不该超过记录值 103.2%%（实测 %.1f%% 屏高）" % (100.0 * bounds.bottom))
-	assert_gt(bounds.bottom, 0.95, "方块应该压到接近画面底边，这才叫右下角")
+	assert_lt(bounds.bottom, 1.16,
+		"下沿出屏幅度不该超过记录值 109.6%%（实测 %.1f%% 屏高）" % (100.0 * bounds.bottom))
+	assert_gt(bounds.bottom, 1.03, "方块应该压在屏幕底边附近，这才叫右下角（实测 %.1f%%）" % (100.0 * bounds.bottom))
 	# 与球"占的比例相当"是这个手持位的设计目标（球实测 59.2% 屏高，见 test_ball_grab.gd）
-	assert_almost_eq(bounds.bottom - bounds.top, 0.543, 0.03,
-		"方块应占约 54%% 屏高，和球（59.2%%）相当（实测 %.1f%%）" % (100.0 * (bounds.bottom - bounds.top)))
+	assert_almost_eq(bounds.bottom - bounds.top, 0.567, 0.03,
+		"方块应占约 57%% 屏高，和球（59.2%%）相当（实测 %.1f%%）" % (100.0 * (bounds.bottom - bounds.top)))
 
 
 # --- 精确放置：面心落在交点、面与切面相切 ---------------------------------------
