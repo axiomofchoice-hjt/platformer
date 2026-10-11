@@ -250,10 +250,21 @@ func support_here(direction: Vector3) -> float:
 
 
 ## 道具"最正的那个面朝向 direction"之后的姿态。球各向同性、朝向无意义，原样返回；
-## 方块覆盖它（Crate.aligned_basis）。抓在手里朝向玩家、放下时贴住切面，**共用这一条规则**：
-## 手里的朝向就是放下去时的朝向，不会出现"抓着一个姿态、放下突然翻个面"。
+## 方块覆盖它（Crate.aligned_basis）。**放置**用这条：把最接近表面法线的面转正贴上去。
+## （手持姿态是另一条规则，见下面的 held_basis_local：v0.2.39 起初两处共用本函数，
+## 实机发现「面朝向眼睛那个点」会让方块在屏幕上滚转，见 Crate.held_basis_local 的说明。）
 func aligned_basis(_direction: Vector3) -> Basis:
 	return global_transform.basis
+
+
+## 手持期间「我该以什么姿态待在手里」，用**相机坐标系**表达（和位置目标同一套坐标：
+## 转视角时它跟着视角一起转，所以在画面里纹丝不动）。
+##
+## 默认 = 保持抓起来时的世界姿态：各向同性的球走这条（朝向看不见，「完全不碰姿态」最省事，
+## 已实机验收的 v0.2.20 行为一位不变——玩家侧据此把 _held_rotating 判成 false）。
+## 有朝向的道具覆盖它：方块的 `held_basis_local()` 返回单位阵 = **正对屏幕**。
+func held_basis_local(camera_basis: Basis) -> Basis:
+	return camera_basis.inverse() * global_transform.basis
 
 
 ## 把"视线与障碍的交点 point + 表面法线 normal"变成"我放下后的位姿"：

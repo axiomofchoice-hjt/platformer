@@ -96,7 +96,9 @@ func _max(values: Array[float]) -> float:
 	return m
 
 
-## 让相机（以及挂在它下面的抓取射线）指向目标
+## 让相机的**俯角**对准目标（水平朝向由 `rotation.y` 决定——放在原点的目标都在正前方，
+## 所以绝大多数用例只设俯角就够；**目标偏在侧面的用例必须自己先摆 `rotation.y`**，
+## 否则射线会从目标旁边打过去、看着像「抓取失败」。v0.2.40 写方块用例时踩过一次）
 func _aim_at(player: CharacterBody3D, target: Vector3) -> void:
 	var cam: Camera3D = player.get_node("Camera3D")
 	var to_target := target - cam.global_position

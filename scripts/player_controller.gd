@@ -246,17 +246,14 @@ func try_grab() -> bool:
 	# 记住道具此刻在相机坐标系里的位置：它不瞬移，由 _follow_held 以 hold_follow_speed
 	# 从这儿"飞"到手持点（这就是玩家要看到的"按固定速度移向目标位置"）
 	_held_local = _camera.global_transform.affine_inverse() * _held.global_position
-	# 朝向玩家（球是各向同性的：目标姿态 = 当前姿态，下面那个 _held_rotating 就是 false，
-	# 球完全不被碰姿态；方块则是"把最接近眼睛方向的面转正"，见 Crate.aligned_basis）。
-	# 方向必须取**手持位**到眼睛的方向，不能取"方块当前所在处到眼睛"：方块马上要飞到右下角，
-	# 站在 2m 外看到的玩家方向和从手持位看过去的方向差 **31°**（实测），用错的话它转完是
-	# "朝着抓它之前那个方向"的。存的是**相机坐标系**里的目标，之后每渲染帧由相机变换还原，
-	# 转视角不会让它在画面里转。
-	var hold_world := _camera.global_transform * _active_hold_offset()
-	var target_basis := _held.aligned_basis(
-		(_camera.global_position - hold_world).normalized())
-	_held_basis_local = _camera.global_transform.basis.inverse() * target_basis
-	_held_rotating = not _held.global_transform.basis.is_equal_approx(target_basis)
+	# 朝向（球是各向同性的：目标姿态 = 当前姿态，下面那个 _held_rotating 就是 false，
+	# 球完全不被碰姿态；方块则是"正对屏幕"，见 Crate.held_basis_local 上记的实机数据）。
+	# 目标由道具自己给、存在**相机坐标系**里，之后每渲染帧由相机变换还原——转视角时它跟着
+	# 视角一起转，不会在画面里自己转。
+	var camera_basis := _camera.global_transform.basis
+	_held_basis_local = _held.held_basis_local(camera_basis)
+	_held_rotating = not _held.global_transform.basis.is_equal_approx(
+		camera_basis * _held_basis_local)
 	return true
 
 ## 把道具**精确放置**到准星所指的障碍表面上：位姿由道具自己算（Grabbable.placement_pose），
