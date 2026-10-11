@@ -336,18 +336,11 @@ func _held_scales() -> Array[Vector3]:
 		(_crate.get_node("CollisionShape3D") as Node3D).scale]
 
 
-## 某个世界坐标点是否被（冻结在手里的）方块占住：半径 2cm、margin 0 的小球查询。
-## 用来验证"手持缩放**也作用到碰撞体**"——只缩视觉的话，离手持点 0.35m 处照样会命中。
-func _overlaps_crate(point: Vector3) -> bool:
-	var sphere := SphereShape3D.new()
-	sphere.radius = 0.02
-	sphere.margin = 0.0
-	var query := PhysicsShapeQueryParameters3D.new()
-	query.shape = sphere
-	query.transform = Transform3D(Basis(), point)
-	query.collision_mask = 3
-	query.collide_with_areas = false
-	return not _crate.get_world_3d().direct_space_state.intersect_shape(query, 1).is_empty()
+## 物理服务器眼里的碰撞形状：`(局部变换, 形状)` 里的变换——手持缩放作用的正是它
+## （v0.2.46 起手持期间层归零，形状查询查不到手里的道具了，所以改从物理服务器直接读，
+## 这比"查询命中/不命中"更直接地证明**碰撞体真的缩了**、而不只是视觉网格）。
+func _physics_shape_scale() -> Vector3:
+	return PhysicsServer3D.body_get_shape_transform(_crate.get_rid(), 0).basis.get_scale()
 
 
 func test_the_crate_shrinks_while_being_picked_up_and_grows_back_when_placed() -> void:
@@ -400,20 +393,76 @@ func test_the_crate_shrinks_while_being_picked_up_and_grows_back_when_placed() -
 		assert_true(scaled.is_equal_approx(Vector3.ONE * scaled.x), "%s 应是等比缩放" % node_name)
 	assert_true(_crate.scale.is_equal_approx(Vector3.ONE),
 		"刚体节点自己的 scale 不该被改（放置数学靠它，实测 %s）" % _crate.scale)
-	# 碰撞体也跟着缩了（不只是视觉）：离手持点 0.35m 处查不到东西——0.51× 的方块半边长只有
-	# 0.255m，而 1m 的方块（半边长 0.5m）会查到。这就是"小了不容易穿模"真正生效的地方。
-	assert_false(_overlaps_crate(_crate.global_position + _crate.global_transform.basis.x * 0.35),
-		"手持时碰撞体也应缩小（0.35m 处不该还有方块）")
-	assert_true(_overlaps_crate(_crate.global_position), "手持点本身应查得到（证明这个查询有效）")
+	# 碰撞体也跟着缩了（不只是视觉）：物理服务器里的形状变换也是 0.51 —— 这就是"小了不容易穿模"
+	# 真正生效的地方（子节点的 scale 会写进 body 的形状变换）
+	assert_almost_eq(_physics_shape_scale().x, 0.51, 0.001,
+		"物理服务器里的碰撞形状也应缩到 0.51（实测 %.4f）" % _physics_shape_scale().x)
 
 	# 放下时必须还原：不然放下的是个 30cm 的小方块
 	_click_again()
 	await wait_physics_frames(2)
 	assert_false(_player.is_holding(), "应已放置")
 	assert_eq(_crate_visual_size(), _crate_size(), "放下后应还原成原始尺寸 1m")
+	assert_almost_eq(_physics_shape_scale().x, 1.0, 0.001, "物理服务器里的碰撞形状也应还原成 1m")
 	await wait_physics_frames(60)
 	assert_almost_eq(_crate.global_position.y, HALF, 0.06,
 		"还原成 1m 后应躺在半边长处（实测 %.3f）" % _crate.global_position.y)
+
+
+## 用户要求「拿起动画过程，那个物体不应该和其他物体有物理交互」。
+## 方块在"飞进手里"的那几十帧里是**冻结**刚体（Godot 里冻结刚体 ≈ 静态碰撞体），它从别的道具身上
+## 扫过去就会把它们顶飞；所以 `Grabbable.set_held_collisions_disabled(true)` 在**拿起的那一帧**就把
+## 层与 mask 都归零，整段手持期间它不参与任何碰撞，放下/放置时再原样恢复。
+## 这条用例量三件：① 飞行途中就已经不参与碰撞；② 手里的方块对别的道具没有接触力；
+## ③ 放下后碰撞原样回来（否则放下的是个"幽灵"）。
+func test_the_crate_does_not_interact_with_anything_while_being_picked_up() -> void:
+	await _setup()
+	_aim_at(_player, _crate.global_position)
+	assert_ne(_crate.collision_layer, 0, "拿起来之前它当然在正常碰撞层上（层 %d）" % _crate.collision_layer)
+	Input.action_press("grab")
+
+	var saw_held := false
+	for i in 120:
+		await wait_physics_frames(1)
+		if not _player.is_holding():
+			continue
+		if not saw_held:
+			saw_held = true
+			assert_eq(_crate.collision_layer, 0, "拿起的当帧层就该归零（飞行过程不参与碰撞）")
+			assert_eq(_crate.collision_mask, 0, "拿起的当帧 mask 就该归零")
+			var to_hand := _camera_local(_player, _crate.global_position).distance_to(
+				_hold_offset(_player))
+			assert_gt(to_hand, 0.05,
+				"这一帧它应该还在飞（实测离手持点 %.3f m，否则这条没测到动画过程）" % to_hand)
+		if _camera_local(_player, _crate.global_position).distance_to(_hold_offset(_player)) < 0.002:
+			break
+	assert_true(saw_held, "应该在 120 帧内拿起来")
+
+	# ② 从正上方丢一颗球到（已经拿在手里的）方块上：旧行为下它会**稳稳停在方块顶上**——方块此刻
+	# 是个"冻结的静态碰撞体"，球站得住；现在必须直接穿过去落到地面（球落地 y ≈ 0.3，方块顶上是 ≈ 1.8）。
+	# 先把视线放平：拿在手里的方块是跟着相机转的，俯着看时它的顶面是斜的、球会自己滚下去，
+	# 那样这条用例就白测了。
+	_player.set_view_pitch(0.0)
+	await wait_physics_frames(5)
+	var ball := _spawn_ball(_crate.global_position + Vector3(0.0, 1.2, 0.0))
+	await wait_physics_frames(60)
+	assert_lt(ball.global_position.y, 1.0,
+		"球应穿过手里的方块落到地面（实测 y=%.3f；停在方块顶上会是 %.2f）" % [
+			ball.global_position.y,
+			_crate.global_position.y + _crate_visual_size().x * 0.5 + _ball_radius(ball)])
+
+	# ③ 把球挪走（不然落点被它占住、放不下去），放下方块，碰撞原样回来
+	ball.global_position = Vector3(0.0, 0.3, -14.0)
+	await wait_physics_frames(2)
+	_player.set_view_pitch(deg_to_rad(-45.0))
+	await wait_physics_frames(2)
+	_click_again()
+	await wait_physics_frames(2)
+	assert_false(_player.is_holding(), "应已放置")
+	assert_eq(_crate.collision_layer, 2, "放下后方块应回到道具层 2（实测 %d）" % _crate.collision_layer)
+	assert_eq(_crate.collision_mask, 3, "放下后方块的 mask 应回到 3（实测 %d）" % _crate.collision_mask)
+	await wait_physics_frames(60)
+	assert_almost_eq(_crate.global_position.y, HALF, 0.06, "放下后它还是照常躺在地面上")
 
 
 func test_turning_the_view_does_not_spin_the_held_crate() -> void:

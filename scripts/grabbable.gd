@@ -339,3 +339,33 @@ func set_hold_scale(value: float) -> void:
 ## 方块类覆盖它、改画线框方块（要能看出最终朝向）。
 func show_preview(preview: PlacementPreview, pose: Transform3D) -> void:
 	preview.show_sphere(pose.origin, support(pose.basis, Vector3.UP))
+
+
+## 手持期间把碰撞**彻底关掉**（层与 mask 都归零），放下/放置时原样恢复。玩家在拿起/放下时调它。
+##
+## 为什么不是"只豁免玩家"：物体在**飞进手里**的那几十帧里是**冻结**的刚体，而 Godot 里冻结刚体
+## 相当于一个静态碰撞体——它从别的道具身上扫过去就会把它们顶飞（两个刚体要相撞，双方的 mask 都得
+## 含对方所在的层，见 scenes/ball.tscn 里 collision_mask 的注释）。用户要求「拿起动画过程，那个
+## 物体不应该和其他物体有物理交互」，所以整段手持期间的规则是**它不参与任何碰撞**：
+## 层归零 ⇒ 谁的 mask 都匹配不到它（既不会被它推、也不会挡住它），mask 归零 ⇒ 它也不去匹配别人。
+##
+## 这不影响抓取判定与放置：准星射线本来就把手里这个排除在外，落点检查是"拿它自己的形状按 mask 3
+## 问空间"、并且也显式排除了它的 RID——两处都不看它自己的层。放下时恢复成场景里写的值
+## （方块/球都是层 2、mask 3），所以放下的那一刻它立刻又能与地形和别的道具碰撞。
+var _held_collisions_off := false
+var _saved_collision_layer := 0
+var _saved_collision_mask := 0
+
+
+func set_held_collisions_disabled(disabled: bool) -> void:
+	if disabled == _held_collisions_off:
+		return
+	_held_collisions_off = disabled
+	if disabled:
+		_saved_collision_layer = collision_layer
+		_saved_collision_mask = collision_mask
+		collision_layer = 0
+		collision_mask = 0
+	else:
+		collision_layer = _saved_collision_layer
+		collision_mask = _saved_collision_mask

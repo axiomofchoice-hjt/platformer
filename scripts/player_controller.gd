@@ -245,8 +245,12 @@ func try_grab() -> bool:
 	# 手持期间位置由 _follow_held 每渲染帧直接设定：若让引擎的物理插值也参与，道具会被渲染在
 	# "上一个物理帧"的位置上，快速转视角时会拖出一道残影
 	_held.physics_interpolation_mode = Node3D.PHYSICS_INTERPOLATION_MODE_OFF
-	# 手持点随视线转动时会转到玩家身下/身后（视线垂直向下时约在下方 0.8m、身后 0.25m），
-	# 若不豁免这一对碰撞，玩家自己的 move_and_slide 会把穿插的道具当成障碍物，把玩家顶开
+	# **手持期间它不参与任何碰撞**（层与 mask 归零，见 Grabbable.set_held_collisions_disabled）：
+	# 从这一刻起"飞进手里"的那几十帧里，它既不会被别的道具推、也不会把扫过的道具顶飞。
+	# 用户要求「拿起动画过程，那个物体不应该和其他物体有物理交互」。
+	_held.set_held_collisions_disabled(true)
+	# 玩家这一对仍单独豁免一次：上面那次归零走物理服务器，这一句是**当帧**就生效的保险
+	# （层归零若晚一帧，move_and_slide 就会把穿插的道具当障碍物、把玩家顶开——v0.2.6 修过这个）
 	_held.add_collision_exception_with(self)
 	# 手里的道具不该挡住放置射线（它在准星右下角，正常打不到，但转视角时可能扫过射线）
 	_grab_ray.add_exception(_held)
@@ -366,6 +370,8 @@ func _detach(pose: Transform3D, launch_velocity: Vector3) -> void:
 	_held.set_hold_scale(1.0)
 	_held_scale = 1.0
 	_held.remove_collision_exception_with(self)
+	# 碰撞恢复：放下/放置的那一刻它立刻又能与地形、别的道具（和玩家）碰撞
+	_held.set_held_collisions_disabled(false)
 	_grab_ray.remove_exception(_held)
 	_held.global_transform = Transform3D(pose.basis, _clear_of_player(pose.origin, pose.basis))
 	_held.freeze = false
