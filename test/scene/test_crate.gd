@@ -3,6 +3,8 @@ extends "res://test/scene_case.gd"
 ## 方块（边长 1m 的正方体道具）的全部契约：尺寸/静止/掉落/重力、推动、垫脚、抓取（一边飞进手里
 ## 一边转向玩家）、放置（面心落在射线交点、面与切面相切）、抓取与放置共用的距离限制、
 ## 无法放置的三种条件、落点预览（线框方块含朝向）、与球的碰撞分层。
+## 手持规格（v0.2.45 用户直接给的两条）：**中心与球的手持中心重合**（方块不覆盖 `hold_offset`）、
+## **手持边长 = 0.85 × 球的直径**（0.51m），两条各有一条用例。
 ##
 ## 位置类断言量的是**8 个角投影出来的屏幕范围**：方块是凸多面体，透视图形的极值一定在角上，
 ## 所以角投影就是精确轮廓（球是曲面，那边要解"过原点的切平面与球面相切"，见 test_ball_grab.gd）。
@@ -217,8 +219,10 @@ func test_crate_is_grabbable_and_never_sleeps() -> void:
 	var crate := _spawn_crate(Vector3(0, HALF, -2.0))
 	assert_true(crate.is_in_group(Grabbable.GROUP), "玩家靠这个组找可抓取道具")
 	assert_false(crate.can_sleep, "方块不该睡眠（睡眠刚体不积分重力，会挂半空）")
-	assert_true(crate.hold_offset.is_finite(),
-		"方块要覆盖玩家的默认手持位（边长 1m 放 0.8m 处会糊满屏幕）")
+	assert_false(crate.hold_offset.is_finite(),
+		"方块不覆盖手持位（保持 Vector3.INF）⇒ 用玩家的默认值 = 球的手持点，"
+		+ "用户要求「拿在手里的方块中心和拿在手里的球一样」；这条断言拦的是"
+		+ "「谁又给方块塞了个自己的手持位」")
 
 
 func test_grabbing_the_crate_turns_a_face_square_to_the_screen() -> void:
@@ -287,7 +291,7 @@ func test_the_crate_rotates_while_it_flies_into_the_hand() -> void:
 	await _setup()
 	_aim_at(_player, _crate.global_position)
 	var cam: Camera3D = _player.get_node("Camera3D")
-	var target_local: Vector3 = _crate.get("hold_offset")
+	var target_local: Vector3 = _hold_offset(_player)
 	Input.action_press("grab")
 
 	var target_basis := Basis()
@@ -347,14 +351,14 @@ func _overlaps_crate(point: Vector3) -> bool:
 
 
 func test_the_crate_shrinks_while_being_picked_up_and_grows_back_when_placed() -> void:
-	# 用户要求「拿起的动作要缩小，缩小也是动画，大了太容易穿模，缩小到 0.3 倍」。
+	# 用户要求「边长是球直径的 0.85 倍」⇒ 手持边长 0.51m（球的直径 2 × 0.3m = 0.6m）。
 	# 缩的是**子节点的 scale**（视觉网格 + 碰撞形状），刚体节点自己不动——所以放置位姿、
 	# 落点查询、支撑半径这些数学一行都不用改，放下时再设回 1.0（放下的必须是真实尺寸的方块）。
 	await _setup()
 	_aim_at(_player, _crate.global_position)
 	var target_scale: float = _crate.hold_scale
-	var target_local: Vector3 = _crate.get("hold_offset")
-	assert_almost_eq(target_scale, 0.3, 0.001, "方块的手持缩放应是 0.3（实测 %.3f）" % target_scale)
+	var target_local: Vector3 = _hold_offset(_player)
+	assert_almost_eq(target_scale, 0.51, 0.001, "方块的手持缩放应是 0.51（实测 %.3f）" % target_scale)
 	Input.action_press("grab")
 
 	var start_scale := 1.0
@@ -391,13 +395,13 @@ func test_the_crate_shrinks_while_being_picked_up_and_grows_back_when_placed() -
 	await wait_physics_frames(5)
 	for node_name in ["MeshInstance3D", "CollisionShape3D"]:
 		var scaled := (_crate.get_node(node_name) as Node3D).scale
-		assert_almost_eq(scaled.x, 0.3, 0.001,
-			"%s 应缩到 0.3（实测 %.4f）" % [node_name, scaled.x])
+		assert_almost_eq(scaled.x, 0.51, 0.001,
+			"%s 应缩到 0.51（实测 %.4f）" % [node_name, scaled.x])
 		assert_true(scaled.is_equal_approx(Vector3.ONE * scaled.x), "%s 应是等比缩放" % node_name)
 	assert_true(_crate.scale.is_equal_approx(Vector3.ONE),
 		"刚体节点自己的 scale 不该被改（放置数学靠它，实测 %s）" % _crate.scale)
-	# 碰撞体也跟着缩了（不只是视觉）：离手持点 0.35m 处查不到东西——0.3× 的方块半径只有 0.15m，
-	# 而 1m 的方块（半径 0.5m）会查到。这就是"小了不容易穿模"真正生效的地方。
+	# 碰撞体也跟着缩了（不只是视觉）：离手持点 0.35m 处查不到东西——0.51× 的方块半边长只有
+	# 0.255m，而 1m 的方块（半边长 0.5m）会查到。这就是"小了不容易穿模"真正生效的地方。
 	assert_false(_overlaps_crate(_crate.global_position + _crate.global_transform.basis.x * 0.35),
 		"手持时碰撞体也应缩小（0.35m 处不该还有方块）")
 	assert_true(_overlaps_crate(_crate.global_position), "手持点本身应查得到（证明这个查询有效）")
@@ -442,34 +446,119 @@ func test_held_crate_does_not_fall_while_held() -> void:
 # --- 手持位与画面占幅 ----------------------------------------------------------
 
 ## 手持方块在画面里的位置契约（用 8 个角的**精确轮廓**，尺寸算上手持缩放——见 Grabbable.hold_scale）。
-## 两件事分别定：**位置/远近**由 HOLD_OFFSET (0.41, −0.30, −0.85) 定（横向在右下角、完整可见；
-## 竖直按用户"拿着的时候方块低一点"，中心落在屏幕 73% 高处；远近按用户"离摄像头近一点"→"再近"
-## 两次把三个分量同乘 0.6、再到 0.5——**同乘一个系数屏幕上位置不变、只是变大**）；
-## **大小**由 HOLD_SCALE = 0.3 定（用户要求"拿起的动作要缩小…大了太容易穿模"，1m → 0.3m）。
-## 实测（16:9；正对屏幕；两个旋钮的完整刻度见 crate.gd 的注释）：
-##   当前：横向 59.5%~79.3% 屏宽、纵向 59.7%~91.8% 屏高、中心 (67.6%, 72.9%)、占 32.1% 屏高
-##   v0.2.43（乘 0.6）：60.6%~76.9% / 61.6%~88.1%、占 26.5%；v0.2.42：63.2%~72.9% / 65.8%~81.5%、占 15.7%
-##   v0.2.41（未缩小、未拉近）：55.3%~90.3% / 52.9%~109.6%、占 56.7%、下沿越出底边 9.6%
-## 注意"中心"只由手持位的**方向**决定、不随远近或尺寸变，所以两条刻度（竖直位置、拉近系数）
-## 互不干扰。
+## 两件事分别定，**都是用户 v0.2.45 直接给的**：
+##   **位置**——方块不覆盖手持位（`hold_offset` 保持 `Vector3.INF`），用的就是玩家默认的
+##   (0.50, −0.38, −0.80)，也就是**球的手持点**，所以两者的屏幕中心重合（见
+##   `test_the_held_crate_center_matches_the_held_ball_center`）；
+##   **大小**——`HOLD_SCALE = 0.51`（边长 = 0.85 × 球的直径 0.6m，见
+##   `test_the_held_crate_edge_is_0_85_of_the_ball_diameter`）。
+## 实测（16:9，正对屏幕，探针 `probe_crate_hold_screen.gd` 同一轮里量了球作对照）：
+##   方块：横向 58.5%~100.8% 屏宽、纵向 57.7%~125.9% 屏高、中心 **(72.9%, 80.9%)**、占 68.2% 屏高
+##   球　：横向 58.8%~94.5% 屏宽、纵向 56.4%~115.6% 屏高、中心 (72.9%, 80.9%)、占 59.2% 屏高（下沿越出底边 15.6%）
+## 中心对上了（这正是"和球一样"）。**方块下沿切得比球多**（越出底边 25.9% vs 球的 15.6%、
+## 右角还越出右边缘 0.8%）：球的切是半径 0.3m 决定的，而方块 0.51m 的**半对角线是 0.442m**
+## （1.47 倍），投影轮廓按角算——所以屏幕上它反而比球"大"（68.2% vs 59.2%），这就是"边长 0.85
+## 倍"这条规格的几何后果，不是调参失误。历史读数：v0.2.44 (0.41,−0.30,−0.85)×0.3 时
+## 59.5%~79.3% / 59.7%~91.8%、中心 (67.6%, 72.9%)、占 32.1%。
 func test_held_crate_sits_in_the_bottom_right_of_the_view() -> void:
 	await _setup()
 	await _grab_crate()
+	await wait_physics_frames(5)
 	var cam: Camera3D = _player.get_node("Camera3D")
 	var bounds := _corner_bounds(cam)
 	print("      方块轮廓 屏 x[%.1f%%, %.1f%%] y[%.1f%%, %.1f%%]、中心 (%.1f%%, %.1f%%)、占 %.1f%% 屏高（16:9）" % [
 		100.0 * bounds.left, 100.0 * bounds.right, 100.0 * bounds.top, 100.0 * bounds.bottom,
 		100.0 * bounds.cx, 100.0 * bounds.cy, 100.0 * (bounds.bottom - bounds.top)])
 
-	assert_gt(bounds.cx, 0.62, "方块中心应在画面右侧 62%% 之外（实测 %.1f%%）" % (100.0 * bounds.cx))
-	assert_gt(bounds.cy, 0.70, "方块中心应在画面 70%% 高度以下（实测 %.1f%%）" % (100.0 * bounds.cy))
-	assert_gt(bounds.left, 0.55, "方块应整体在右侧、不碰准星（实测左沿 %.1f%%）" % (100.0 * bounds.left))
-	assert_lt(bounds.right, 0.85, "方块应留在画面内且不贴着右边缘（实测 %.1f%% 宽）" % (100.0 * bounds.right))
-	assert_gt(bounds.top, 0.55, "方块应在画面中线以下（实测上沿 %.1f%% 高）" % (100.0 * bounds.top))
-	assert_lt(bounds.bottom, 0.95, "方块应完整可见（实测下沿 %.1f%% 高）" % (100.0 * bounds.bottom))
-	# 大小契约：0.3× 的方块 = 约 16% 屏高
-	assert_almost_eq(bounds.bottom - bounds.top, 0.321, 0.03,
-		"缩到 0.3× 又拉近两次之后应占约 32%% 屏高（实测 %.1f%%）" % (100.0 * (bounds.bottom - bounds.top)))
+	# 中心 = 球的手持点投影出来的位置（72.9%, 80.9%），这同时钉住了"位置"这一半规格
+	assert_almost_eq(bounds.cx, 0.729, 0.01, "方块中心的横向应落在球的手持点上（实测 %.1f%%）"
+		% (100.0 * bounds.cx))
+	assert_almost_eq(bounds.cy, 0.809, 0.01, "方块中心的纵向应落在球的手持点上（实测 %.1f%%）"
+		% (100.0 * bounds.cy))
+	# 仍然在右下角、不挡准星（准星在 (50%, 50%)）：左沿和上沿都在中线之外
+	assert_gt(bounds.left, 0.50, "方块不该盖住准星（实测左沿 %.1f%%）" % (100.0 * bounds.left))
+	assert_gt(bounds.top, 0.50, "方块不该盖住准星（实测上沿 %.1f%%）" % (100.0 * bounds.top))
+	# 大小契约：0.51m 的方块在 0.8m 处 = 68% 屏高（球是 59%，见上面注释里为什么方块反而更大）
+	assert_almost_eq(bounds.bottom - bounds.top, 0.682, 0.02,
+		"边长 0.51m 的方块在球的手持点上应占约 68%% 屏高（实测 %.1f%%）"
+		% (100.0 * (bounds.bottom - bounds.top)))
+	# 切边是几何后果，钉住它免得以后有人说"方块怎么被切了"却查不出是谁改的
+	assert_gt(bounds.bottom, 1.0, "方块的角必然越出底边（实测 %.1f%%）" % (100.0 * bounds.bottom))
+	assert_almost_eq(bounds.bottom, 1.259, 0.02,
+		"下沿应越出底边约 25.9%%（实测 %.1f%%）" % (100.0 * (bounds.bottom - 1.0)))
+
+
+## 用户要求「拿在手里的方块中心和拿在手里的球一样」。实现上**不是把球的数字抄一份**，而是方块
+## 不再覆盖手持位（`hold_offset` 保持 `Vector3.INF` → `_active_hold_offset()` 返回玩家自己的
+## 默认值），所以这条用例量的是**两个道具真的落在同一个点**：同一个场景里先拿球、再拿方块，
+## 比较相机坐标系里的中心。
+##
+## 顺序是"先球后方块"，两个原因（都是本轮实测出来的）：
+##   ① 1m 的方块**拿在手里时棱角就盖住玩家胶囊体**（手持期间互相豁免碰撞，玩法上无感），
+##      但走 `release()` 那条路时豁免一解除，玩家会在当帧被顶出去 **0.30m**（探针 `probe_shove.gd`
+##      逐帧记录：x 0 → −0.3009 一帧到位，之后又慢慢到 −0.4098）。方块一旦先被 release，
+##      后面所有"按 x=0 算"的瞄准都会偏掉——最初这条用例就是这么红的（球停在 2.4m 外没被拿起来）。
+##      球没有这个问题：球心离胶囊轴 0.94m，球的表面离轴还有 0.64m > 胶囊半径 0.3m。
+##   ② 顺带把"先放球再放方块"的顺序钉住：两条测量互不干扰，读起来也是"球是基准"。
+## 玩法上不受 ① 影响：游戏里左键是 `try_place()`，落点检查（mask 3，含玩家）会先拒绝压在自己
+## 身上的落点；`release()` 这个原语目前只有用例在用。
+func test_the_held_crate_center_matches_the_held_ball_center() -> void:
+	await _setup()
+	var cam: Camera3D = _player.get_node("Camera3D")
+
+	# 先把方块挪到射线够不着的地方（它这会儿还没被拿起来，纯粹是让路）
+	_crate.global_position = Vector3(0.0, HALF, -14.0)
+	await wait_physics_frames(2)
+	var ball := _spawn_ball(Vector3(0, 0.5, -2.0))
+	await wait_physics_frames(20)
+	_aim_at(_player, ball.global_position)
+	Input.action_press("grab")
+	assert_true(await _wait_until_in_hand(_player, ball), "球应能拿起来")
+	await wait_physics_frames(5)
+	var ball_center := cam.global_transform.affine_inverse() * ball.global_position
+	assert_almost_eq(ball_center.distance_to(_hold_offset(_player)), 0.0, 0.01,
+		"球的手持中心应落在玩家的默认手持点上（实测 %s）" % ball_center)
+
+	# 把球放掉、删掉（它落下的位置正好在准星前面，会挡住方块）
+	_player.release()
+	ball.queue_free()
+	await wait_physics_frames(2)
+
+	_crate.global_position = Vector3(0.0, HALF, -2.0)
+	await wait_physics_frames(20)
+	# 目标可能在侧前方（上一步的 release 有可能把玩家顶偏一点），所以水平朝向也要自己摆——
+	# 夹具的 _aim_at() 只管俯角
+	var to_crate := _crate.global_position - cam.global_position
+	_player.rotation.y = atan2(-to_crate.x, -to_crate.z)
+	_aim_at(_player, _crate.global_position)
+	_click_again()
+	assert_true(await _wait_until_in_hand(_player, _crate), "方块应能拿起来")
+	await wait_physics_frames(5)
+	var crate_center := cam.global_transform.affine_inverse() * _crate.global_position
+	assert_almost_eq(crate_center.distance_to(_hold_offset(_player)), 0.0, 0.01,
+		"方块的手持中心应落在玩家的默认手持点上（实测 %s）" % crate_center)
+	assert_almost_eq(crate_center.distance_to(ball_center), 0.0, 0.01,
+		"方块与球的手持中心必须重合（实测差 %.4f m；球 %s，方块 %s）" % [
+			crate_center.distance_to(ball_center), ball_center, crate_center])
+
+
+## 用户要求「边长是球直径的 0.85 倍」。两个数都从**运行时的实际几何**读：方块读碰撞形状的尺寸 ×
+## 形状子节点的缩放（手持缩放的落点），球读场景里 SphereShape3D 的半径 × 2。关系写死在断言里，
+## 所以以后谁把球的半径改了而忘了跟方块的 HOLD_SCALE，这条会红。
+func test_the_held_crate_edge_is_0_85_of_the_ball_diameter() -> void:
+	await _setup()
+	await _grab_crate()
+	await wait_physics_frames(5)
+	var ball: RigidBody3D = BallScene.instantiate()
+	var shape := ball.get_node("CollisionShape3D") as CollisionShape3D
+	var diameter: float = (shape.shape as SphereShape3D).radius * 2.0 * shape.scale.x
+	ball.free()                                  # 只是借它的形状，不进树、马上还回去
+	var edge := _crate_visual_size().x
+	assert_almost_eq(edge / diameter, 0.85, 0.002,
+		"手持方块的边长应是球直径的 0.85 倍（实测 边长 %.4f / 直径 %.4f = %.4f）" % [
+			edge, diameter, edge / diameter])
+	assert_true(_crate_visual_size().is_equal_approx(Vector3.ONE * edge),
+		"手持缩放应是等比的（边长 %.4f，实测 %s）" % [edge, _crate_visual_size()])
 
 
 # --- 精确放置：面心落在交点、面与切面相切 ---------------------------------------
@@ -646,8 +735,8 @@ func test_preview_is_a_wireframe_cube_at_the_landing_pose() -> void:
 	assert_eq(preview.box_node().get_child_count(), PlacementPreview.EDGE_COUNT,
 		"线框方块 = EDGE_COUNT 条棱")
 	assert_eq(preview.box_node().scale, _crate_size(), "线框方块的尺寸应等于方块尺寸")
-	# 手里是缩小过的（0.3×），但预览画的是**放下后的真实尺寸**——预览的意义就是"松手会变成这样"
-	assert_lt(_crate_visual_size().x, _crate_size().x * 0.5,
+	# 手里是缩小过的（0.51×），但预览画的是**放下后的真实尺寸**——预览的意义就是"松手会变成这样"
+	assert_lt(_crate_visual_size().x, _crate_size().x - 0.1,
 		"手持时方块应缩小（实测 %.2fm）" % _crate_visual_size().x)
 
 	var pose: Transform3D = _player._placement_pose()
