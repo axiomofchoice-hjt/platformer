@@ -67,6 +67,9 @@ var _held_basis_local := Basis()
 ## 手持期间要不要转：球是各向同性的，抓起来时朝向已经"对齐"（目标 = 当前），这里保持 false，
 ## 于是球完全不被碰姿态（v0.2.20 那条已验收的行为一位都不变）
 var _held_rotating := false
+## 手持期间**当前**的整体缩放（1.0 = 原尺寸）。目标来自道具自己的 `Grabbable.hold_scale`，
+## 每渲染帧按"位置动画的同一个进度"推进，所以缩小/放大与"飞进手里、转正"同时开始、同时结束。
+var _held_scale := 1.0
 ## 手持期间被临时关掉的投影（GeometryInstance3D.cast_shadow），松手时还原
 var _held_shadow_backup: Dictionary[GeometryInstance3D, int] = {}
 ## 视线俯角（相机绕 X 的角度），由鼠标即时输入
@@ -164,6 +167,10 @@ func _follow_held(delta: float) -> void:
 		# 进度比例对两种动画都成立：位置走掉的比例 = 姿态该转过的比例
 		fraction = step.length() / to_target.length()
 		_held_local += step
+	# 缩放（同样是动画：用上面那个进度比例，与位置/姿态同时到位）。目标 = 道具自己的
+	# hold_scale（球是 1.0，set_hold_scale 会直接早退，等于完全不碰）
+	_held_scale = lerpf(_held_scale, _held.hold_scale, fraction)
+	_held.set_hold_scale(_held_scale)
 	# 世界位置每渲染帧都由「相机变换 × 局部偏移」重算。局部偏移不变时（走动、转视角）
 	# 这一步也是必须的：道具得跟着相机一起走，否则它会留在原地、画面里就滑走了。
 	if _held_rotating:
@@ -246,6 +253,8 @@ func try_grab() -> bool:
 	# 记住道具此刻在相机坐标系里的位置：它不瞬移，由 _follow_held 以 hold_follow_speed
 	# 从这儿"飞"到手持点（这就是玩家要看到的"按固定速度移向目标位置"）
 	_held_local = _camera.global_transform.affine_inverse() * _held.global_position
+	# 刚拿起来时一定是原尺寸（放下/放置时会还原），缩放在 _follow_held 里按进度推进
+	_held_scale = 1.0
 	# 朝向（球是各向同性的：目标姿态 = 当前姿态，下面那个 _held_rotating 就是 false，
 	# 球完全不被碰姿态；方块则是"正对屏幕"，见 Crate.held_basis_local 上记的实机数据）。
 	# 目标由道具自己给、存在**相机坐标系**里，之后每渲染帧由相机变换还原——转视角时它跟着
@@ -352,6 +361,9 @@ func release() -> void:
 ## 朝向照 pose 给：放置用的是算好的落点姿态（方块要"这个面贴住切面"），release 用的是它当前姿态。
 func _detach(pose: Transform3D, launch_velocity: Vector3) -> void:
 	_restore_held_shadows()
+	# 尺寸还原成原样：拿着时是缩小过的（见 Grabbable.hold_scale），放下/放置必须回到真实大小
+	_held.set_hold_scale(1.0)
+	_held_scale = 1.0
 	_held.remove_collision_exception_with(self)
 	_grab_ray.remove_exception(_held)
 	_held.global_transform = Transform3D(pose.basis, _clear_of_player(pose.origin, pose.basis))

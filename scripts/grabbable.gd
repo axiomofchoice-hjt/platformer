@@ -55,6 +55,19 @@ const PLACE_CLEARANCE := 0.04
 ## 方块因此在 crate.gd 里给了一个更远的手持位（见那个常量的实测数字）。
 @export var hold_offset := Vector3.INF
 
+## 拿在手里时整体缩到多少倍（1.0 = 不缩，`Vector3` 之外唯一的"手持外观"旋钮）。
+##
+## **只影响拿在手里的样子**：放下/放置时立即还原成 1.0，而且落点位姿、落点查询形状、支撑半径、
+## 落点预览**一律按原始尺寸**算（预览画的就是放下之后的真实大小）。
+##
+## 为什么需要它：方块边长 1m，拿在眼前 1.6~1.7m 处、贴着墙走时棱角会戳进墙里（穿模）。
+## 缩到 0.3× 后每个方向的戳入深度都小 3.3 倍（再往墙上走，先戳到的是玩家自己的胶囊体）。
+##
+## 缩放做在 `_scale_nodes`（视觉网格 + 碰撞形状**子节点**的 scale）上，不是刚体节点自己：
+## Godot 里缩 RigidBody3D 节点本身不推荐（物理体的缩放不保证生效），而缩 CollisionShape3D
+## 节点是官方推荐的做法。子节点缩放不进刚体自己的 transform，所以上面那些位姿数学一行都不用改。
+@export var hold_scale := 1.0
+
 ## 外部约束的挂点（v0.2.37）：拴球的 TetherBall 用它把"只能拉不能推"的绳约束塞进**物理步内**。
 ##
 ## 为什么不从外面写：`PhysicsServer3D.body_set_force_integration_callback()` 会被 RigidBody3D
@@ -124,6 +137,10 @@ var _base_color := Color.WHITE
 var _highlighted := false
 ## 自己的碰撞形状（球/方块各一个），_ready 时取一次
 var _shape: Shape3D
+## 手持期间要被缩放的节点（视觉网格 + 碰撞形状，`_ready` 时各收一份——每渲染帧都要用）
+var _scale_nodes: Array[Node3D] = []
+## 上一次真正施加过的缩放值（值没变就不碰节点，免得每帧白标一次 transform）
+var _applied_hold_scale := 1.0
 ## 上一帧是否在接触（用来把 impact_keep 限制在"每次接触的第一帧"）。
 ## 抓到手里时道具是 freeze 的，_integrate_forces 不会被调用，这个值会停在抓之前的那个；
 ## 两种残留都不会出错：留 false 只会在放下落地那帧多吃一次撞击（速度≈0，无影响），
@@ -136,6 +153,11 @@ func _ready() -> void:
 	for child in find_children("*", "CollisionShape3D", true, false):
 		_shape = (child as CollisionShape3D).shape
 		break
+	# 手持缩放要作用的节点（见 hold_scale / set_hold_scale）
+	for child in find_children("*", "MeshInstance3D", true, false):
+		_scale_nodes.append(child as Node3D)
+	for child in find_children("*", "CollisionShape3D", true, false):
+		_scale_nodes.append(child as Node3D)
 
 	if grabbable:
 		add_to_group(GROUP)
@@ -257,7 +279,7 @@ func aligned_basis(_direction: Vector3) -> Basis:
 	return global_transform.basis
 
 
-## 手持期间「我该以什么姿态待在手里」，用**相机坐标系**表达（和位置目标同一套坐标：
+## 手持期间"我该以什么姿态待在手里"，用**相机坐标系**表达（和位置目标同一套坐标：
 ## 转视角时它跟着视角一起转，所以在画面里纹丝不动）。
 ##
 ## 默认 = 保持抓起来时的世界姿态：各向同性的球走这条（朝向看不见，「完全不碰姿态」最省事，
@@ -297,6 +319,19 @@ func query_shape() -> Shape3D:
 		shrunk.margin = 0.0
 		return shrunk
 	return _shape
+
+
+## 把"拿在手里"的缩放施加到视觉与碰撞形状上（缩的是**子节点的 scale**，见 hold_scale 的说明）。
+## 由玩家每渲染帧按"位置动画的同一个进度"驱动，所以它和"飞进手里/转正"同时开始、同时结束；
+## 放下/放置时玩家把它设回 1.0。值没变就直接返回，免得每帧白标一次 transform（球永远是 1.0，
+## 因此它一次都不会碰）。
+func set_hold_scale(value: float) -> void:
+	if is_equal_approx(value, _applied_hold_scale):
+		return
+	_applied_hold_scale = value
+	var size := Vector3.ONE * value
+	for node in _scale_nodes:
+		node.scale = size
 
 
 ## 让落点预览画出"我放下后长什么样"。默认 = 线框球（各向同性的道具，朝向看不出来）；
