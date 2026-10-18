@@ -319,6 +319,51 @@ func test_walking_into_the_crate_does_not_pop_it_up() -> void:
 		"走路推方块不该让它翻转（实测转过 %.1f°）" % most_rotated)
 
 
+## 站在方块上短按 WASD 不能把方块推着走（v0.2.54）。
+## 方块在平地上时接触法线是正上方、推力本来就是 0；但只要方块稍微有一点点坡度（这里 5°，
+## 坡面支撑 + 方块底面贴合），法线就带上水平分量（5° → 0.087），旧逻辑把它当成推力方向：
+## 短按 6 帧 W（玩家 5.6 m/s 投影到坡面 = 0.49 m/s 的冲量），实测方块滑了 **1.624m**
+## （探针里 6 帧 + 20 帧的窗口读 1.076m；测试多等了 20 帧、方块继续滑）。
+## 现在法线 y > 0.5（接触面偏离水平不到 60°）一律按"站在上面"跳过，只支撑、不推。
+func test_walking_while_standing_on_the_crate_does_not_slide_it() -> void:
+	_make_floor(Vector3(60, 1, 60))
+	var ramp_rot := Vector3(deg_to_rad(5.0), 0.0, 0.0)
+	_make_block(Vector3.ZERO, Vector3(6, 0.3, 6), ramp_rot)
+	var ramp_basis := Basis.from_euler(ramp_rot)
+	var top_center := ramp_basis * Vector3(0.0, 0.15, 0.0)
+	var crate_pos := top_center + ramp_basis.y * HALF
+	# 位置/朝向必须在 add_child **之前**设好：测试基类的 _spawn_player/_spawn_crate 是先入树再设位姿，
+	# 方块会在原点嵌进坡面一帧、玩家会在原点嵌进坡面，穿透恢复把两边都挤开（探针里就是按
+	# "先设位姿再入树"跑的，测试要一致才能复现）
+	_crate = CrateScene.instantiate()
+	_crate.position = crate_pos
+	_crate.rotation = ramp_rot
+	add_child_autofree(_crate)
+	_player = PlayerScene.instantiate()
+	_player.position = crate_pos + Vector3(0, 1.2, 0)
+	add_child_autofree(_player)
+	await wait_physics_frames(90)
+
+	var start := _crate.global_position
+	var player_start_z := _player.global_position.z
+	assert_true(_player.is_on_floor(), "玩家应该站在坡上的方块顶面")
+	assert_almost_eq(_player.global_position.y, start.y + HALF * cos(deg_to_rad(5.0)), 0.06,
+		"玩家脚底应贴在方块顶面（实测 y=%.3f，顶面≈%.3f）" % [
+			_player.global_position.y, start.y + HALF * cos(deg_to_rad(5.0))])
+	Input.action_press("move_forward")
+	for i in 6:
+		await wait_physics_frames(1)
+	Input.action_release("move_forward")
+	await wait_physics_frames(20)
+
+	assert_lt(_player.global_position.z, player_start_z - 0.3,
+		"玩家应该真的在坡上的方块顶面走了一段（实测 Δz=%.3f）" % (
+			_player.global_position.z - player_start_z))
+	assert_lt(_crate.global_position.distance_to(start), 0.02,
+		"站在方块上走路不该把方块推着走（实测滑了 %.3f m）" % (
+			_crate.global_position.distance_to(start)))
+
+
 func test_player_can_stand_on_the_crate() -> void:
 	# 边长 1m 正好在玩家跳高 1.27m 之内：它是能踩的台阶。这条同时钉住"方块在 Layer 2、
 	# 玩家的 platform_floor_layers 不含它"之后仍**能站**（不当移动平台 ≠ 不能站）

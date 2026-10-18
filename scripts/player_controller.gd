@@ -211,14 +211,21 @@ func _push_rigid_bodies(pre_velocity: Vector3) -> void:
 		if body == null or body == _held or body in already_pushed:
 			continue
 		already_pushed.append(body)
+		var normal := collision.get_normal()
+		# 站在/落在物体上（接触面朝上）不是"推"：胶囊的球底压在方块顶面、尤其是顶边时，
+		# 法线会带上最多约 0.2 的水平分量（实测 (0.204, 0.979, 0.005)，接触点在方块顶边），
+		# 旧逻辑把它当成推力方向 → 站在方块上短按 WASD 就会把方块推着走（v0.2.54 用户报告
+		# 「站在方块上短按 wsad 移动，方块也会朝着某个方向滑动」）。法线 y > 0.5（接触面偏离
+		# 水平不到 60°）一律视为"站在上面"，只负责支撑、不施加推力。
+		if normal.y > 0.5:
+			continue
 		# 推力方向 = 接触法线的反方向。**竖直分量只允许向上**（maxf(..., 0)）：
 		#   - 玩家在下面跳起来顶到上方的物体（法线朝下）→ 允许向上顶，否则纯竖直的顶撞
 		#     水平分量为 0、推力为 0，方块纹丝不动（v0.2.51 用户报告「方块放在蓝墙上，玩家在
 		#     下面用头顶方块，不会把方块撞开」——旧实现只看水平分量，这条路径压根不产生冲量）；
 		#   - 玩家站在/落在物体上（法线朝上）→ 竖直分量被夹成 0，仍然只按水平推，
 		#     不会把脚下的方块往地里按；水平方向的旧行为一位不变。
-		var push_dir := Vector3(-collision.get_normal().x,
-			maxf(-collision.get_normal().y, 0.0), -collision.get_normal().z)
+		var push_dir := Vector3(-normal.x, maxf(-normal.y, 0.0), -normal.z)
 		if push_dir.is_zero_approx():
 			continue
 		push_dir = push_dir.normalized()
