@@ -243,6 +243,35 @@ func test_player_pushes_the_crate_on_the_floor() -> void:
 		"玩家走过去应能把方块推走（实测推了 %.3f m）" % (z0 - _crate.global_position.z))
 
 
+## 玩家在方块**下面**跳起来用头顶它，必须能把方块顶开（v0.2.51）。
+## 旧实现只取接触法线的**水平**分量当推力方向，纯竖直的顶撞水平分量为 0 → 推力为 0，
+## 方块纹丝不动（用户报告「方块放在蓝色的墙上，玩家在下面用头顶方块，不会把方块撞开」）。
+## 夹具：2.4m 深的台沿（顶面 y=2.1），方块放在台沿边缘、朝玩家一侧探出；玩家站在台沿外
+## （胶囊体不碰台沿），跳起来头顶正好从下方撞到方块的底面 → 期望方块被顶离原位。
+func test_headbutting_the_crate_from_below_knocks_it_away() -> void:
+	_make_floor(Vector3(40, 1, 40))
+	_make_block(Vector3(0, 2.0, -1.0), Vector3(2, 0.2, 2.4))
+	_spawn_crate(Vector3(0, 2.6, 0.15))
+	_spawn_player(Vector3(0, 0.05, 0.55))
+	await wait_physics_frames(30)
+
+	var start_y := _crate.global_position.y
+	var highest := start_y
+	var fastest_up := -INF
+	Input.action_press("jump")
+	for i in 90:
+		await wait_physics_frames(1)
+		if i == 3:
+			Input.action_release("jump")
+		highest = maxf(highest, _crate.global_position.y)
+		fastest_up = maxf(fastest_up, _crate.linear_velocity.y)
+
+	assert_gt(highest - start_y, 0.3,
+		"跳到方块下面顶它，方块应被顶起来（实测最高 +%.3f m）" % (highest - start_y))
+	assert_gt(fastest_up, 2.0,
+		"顶撞应给方块一个向上的速度（实测最大 vy=%.2f m/s）" % fastest_up)
+
+
 func test_player_can_stand_on_the_crate() -> void:
 	# 边长 1m 正好在玩家跳高 1.27m 之内：它是能踩的台阶。这条同时钉住"方块在 Layer 2、
 	# 玩家的 platform_floor_layers 不含它"之后仍**能站**（不当移动平台 ≠ 不能站）

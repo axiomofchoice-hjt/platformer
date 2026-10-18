@@ -203,13 +203,20 @@ func _push_rigid_bodies(pre_velocity: Vector3) -> void:
 		if body == null or body == _held or body in already_pushed:
 			continue
 		already_pushed.append(body)
-		# 只在水平方向推，避免把物体压进地面或被行走时的法线抬起来
-		var push_dir := Vector3(-collision.get_normal().x, 0.0, -collision.get_normal().z)
+		# 推力方向 = 接触法线的反方向。**竖直分量只允许向上**（maxf(..., 0)）：
+		#   - 玩家在下面跳起来顶到上方的物体（法线朝下）→ 允许向上顶，否则纯竖直的顶撞
+		#     水平分量为 0、推力为 0，方块纹丝不动（v0.2.51 用户报告「方块放在蓝墙上，玩家在
+		#     下面用头顶方块，不会把方块撞开」——旧实现只看水平分量，这条路径压根不产生冲量）；
+		#   - 玩家站在/落在物体上（法线朝上）→ 竖直分量被夹成 0，仍然只按水平推，
+		#     不会把脚下的方块往地里按；水平方向的旧行为一位不变。
+		var push_dir := Vector3(-collision.get_normal().x,
+			maxf(-collision.get_normal().y, 0.0), -collision.get_normal().z)
 		if push_dir.is_zero_approx():
 			continue
 		push_dir = push_dir.normalized()
-		var want := push_dir.dot(Vector3(pre_velocity.x, 0.0, pre_velocity.z))
-		var have := push_dir.dot(Vector3(body.linear_velocity.x, 0.0, body.linear_velocity.z))
+		# 用**完整的三维速度**：向上顶时玩家的起跳速度、方块的竖直速度都要算进去
+		var want := push_dir.dot(pre_velocity)
+		var have := push_dir.dot(body.linear_velocity)
 		var delta_v := want - have
 		if delta_v <= 0.0:
 			continue
