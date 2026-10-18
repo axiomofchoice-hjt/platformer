@@ -98,6 +98,13 @@ func _ready() -> void:
 	_place_preview = PlacementPreview.new()
 	_place_preview.name = "PlacementPreview"
 	_place_preview.top_level = true
+	# 预览的姿态由我们每**渲染帧**（_process）直接设定，和相机、手持物是同一类"画面上的东西"：
+	# 关掉引擎的物理插值，否则渲染用的是"上一次显示时的姿态 → 这一次的姿态"的插值结果。
+	# 实测（build/.tmp-check/probe_flash.gd）：隐藏 30 帧后第一次显示，alpha=0，渲染姿态仍是
+	# **上一次显示时的旧姿态**（原点差 88.13m、朝向差 40.00°），下一帧才慢慢往正确姿态走；
+	# 而落点合法往往只维持一两帧（用户实测：拿着方块看拴球横臂，特定角度方框闪一帧、
+	# 角度完全不对，下一帧就消失），于是永远只看到那一帧错的。相机/手持物/绳子早就这样关掉了。
+	_place_preview.physics_interpolation_mode = Node3D.PHYSICS_INTERPOLATION_MODE_OFF
 	add_child(_place_preview)
 
 func _unhandled_input(event: InputEvent) -> void:

@@ -972,6 +972,24 @@ func _preview() -> PlacementPreview:
 	return _player.get_node("PlacementPreview") as PlacementPreview
 
 
+## 预览框每**渲染帧**都由 player_controller._process 直接摆位，绝不能交给引擎的物理插值：
+## 插值开启时渲染用的是"上一次显示时的姿态 → 这一次的姿态"的插值结果，而隐藏期间姿态没被更新，
+## 于是隐藏一段时间后第一次显示的那一帧画的是**上一次显示时的旧姿态**。实测（探针：先把预览摆到
+## (50,50,50)/绕 Y 40°，隐藏 30 帧后再摆到 (-3.5,2,-1)/0°）：alpha=0，渲染姿态仍是
+## 旧姿态 —— 原点差 88.132m、朝向差 40.000°，下一帧才往正确姿态走。实机表现就是
+## 「拿着方块看拴球横臂，特定角度方框闪一帧、角度完全不对，下一帧消失」。相机、手持物、
+## 绳子都因为同一个原因关掉了插值，预览是漏掉的那一个。
+func test_the_preview_is_not_physics_interpolated() -> void:
+	await _setup()
+	var preview := _preview()
+	assert_false(preview.is_physics_interpolated(),
+		"预览框由 _process 每渲染帧摆位，必须关掉物理插值（否则第一帧画的是旧姿态）")
+	assert_false(preview.box_node().is_physics_interpolated(),
+		"线框方块要继承 OFF，否则闪的就是它")
+	assert_false(preview.sphere_node().is_physics_interpolated(),
+		"线框球同理（球的预览之前也会迟一帧）")
+
+
 func test_preview_is_a_wireframe_cube_at_the_landing_pose() -> void:
 	await _setup()
 	await _grab_and_pitch(deg_to_rad(-45.0))
