@@ -70,7 +70,9 @@ func test_rope_transform_overlaps_both_ends_when_asked() -> void:
 
 func test_rope_mesh_is_a_unit_cylinder() -> void:
 	var tether := TetherScene.instantiate()
-	autoqfree(tether)
+	# 同步 free 而不是 autoqfree：这两条用例只检查场景配置、从没把节点挂进树，
+	# 而 autoqfree 的 queue_free 在无头跑里会拖到孤儿计数之后才落地（GUT 报 5 Orphans）。
+	autofree(tether)
 	var mesh := (tether.get_node("Rope") as MeshInstance3D).mesh as CylinderMesh
 	assert_not_null(mesh, "绳子应该用圆柱网格")
 	if mesh == null:
@@ -82,7 +84,8 @@ func test_rope_mesh_is_a_unit_cylinder() -> void:
 
 func test_tether_scene_hangs_an_ungrabbable_ball_below_the_anchor() -> void:
 	var tether := TetherScene.instantiate()
-	autoqfree(tether)
+	# 同上：节点没进树，autofree 的同步释放不会漏给孤儿计数器
+	autofree(tether)
 	var ball := tether.get_node("Ball") as Ball
 	assert_not_null(ball, "拴球场景里应该有一颗球")
 	if ball == null:
