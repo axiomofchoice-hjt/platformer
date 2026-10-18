@@ -256,8 +256,11 @@ func test_headbutting_the_crate_from_below_knocks_it_away() -> void:
 	await wait_physics_frames(30)
 
 	var start_y := _crate.global_position.y
+	var start_basis := _crate.global_transform.basis
 	var highest := start_y
 	var fastest_up := -INF
+	var fastest_spin := 0.0
+	var most_rotated := 0.0
 	Input.action_press("jump")
 	for i in 90:
 		await wait_physics_frames(1)
@@ -265,11 +268,21 @@ func test_headbutting_the_crate_from_below_knocks_it_away() -> void:
 			Input.action_release("jump")
 		highest = maxf(highest, _crate.global_position.y)
 		fastest_up = maxf(fastest_up, _crate.linear_velocity.y)
+		fastest_spin = maxf(fastest_spin, _crate.angular_velocity.length())
+		most_rotated = maxf(most_rotated, rad_to_deg(
+			start_basis.get_rotation_quaternion().angle_to(
+				_crate.global_transform.basis.get_rotation_quaternion())))
 
 	assert_gt(highest - start_y, 0.3,
 		"跳到方块下面顶它，方块应被顶起来（实测最高 +%.3f m）" % (highest - start_y))
 	assert_gt(fastest_up, 2.0,
 		"顶撞应给方块一个向上的速度（实测最大 vy=%.2f m/s）" % fastest_up)
+	# 顶的是方块底面偏一侧的点，冲量必须作用在**接触点**上：中心冲量只给线速度，
+	# 方块会笔直上升、一点都不转（v0.2.52 用户反馈「方块就是中心受力，没有旋转」）
+	assert_gt(fastest_spin, 2.0,
+		"顶在方块底面偏一侧处，应产生翻转的角速度（实测最大 %.2f rad/s）" % fastest_spin)
+	assert_gt(most_rotated, 30.0,
+		"方块被顶起后应明显翻转（实测转过 %.1f°）" % most_rotated)
 
 
 func test_player_can_stand_on_the_crate() -> void:

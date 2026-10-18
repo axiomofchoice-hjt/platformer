@@ -222,9 +222,16 @@ func _push_rigid_bodies(pre_velocity: Vector3) -> void:
 			continue
 		body.sleeping = false
 		# 冲量 = 质量 × 速度增量，所以实际速度增量是 delta_v × push_gain。
-		# 注：曾试过在接触点施力以产生力矩，但接触点相对球心的偏移与推力方向平行（叉积为 0），
-		# 数学上等同于中心冲量，实测也没有改善，故保持中心冲量。
-		body.apply_central_impulse(push_dir * body.mass * delta_v * push_gain)
+		var impulse := push_dir * body.mass * delta_v * push_gain
+		if push_dir.y > 0.0:
+			# 顶撞在**接触点**施力（相对刚体原点的全局偏移）：头顶方块的底面/边缘本来就该把它顶翻，
+			# 中心冲量只会让它笔直上升、一点不转（v0.2.52 用户反馈「还是头顶方块，方块就是中心
+			# 受力，没有旋转」）。水平推仍用中心冲量：玩家推方块是"贴着地面滑"，接触点在胸口高度、
+			# 高于方块中心，按接触点施力会把它推倒；球那边接触点偏移与推力平行、叉积为 0，
+			# 本来就没有力矩（旧注释的实测结论），现在只是把这条结论限定回水平推。
+			body.apply_impulse(impulse, collision.get_position() - body.global_position)
+		else:
+			body.apply_central_impulse(impulse)
 
 ## 单击左键：空手时拿起视线前方可抓取的刚体；已经在手里时**精确放置**（放到准星所指的表面上）。
 ## 这里只管"抓/放"的判定（射线查询放物理帧更合适），球跟向手持点是 _process 里逐帧做的
