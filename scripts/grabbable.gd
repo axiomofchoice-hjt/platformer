@@ -273,11 +273,19 @@ func support_here(direction: Vector3) -> float:
 
 
 ## 道具"最正的那个面朝向 direction"之后的姿态。球各向同性、朝向无意义，原样返回；
-## 方块覆盖它（Crate.aligned_basis）。**放置**用这条：把最接近表面法线的面转正贴上去。
+## 方块覆盖它（Crate.aligned_basis）。这只是放置朝向的**第一步**：它保证有一个面正对
+## direction，但绕这个法线还能自由转。完整的放置姿态走下面的 `placement_basis()`。
 ## （手持姿态是另一条规则，见下面的 held_basis_local：v0.2.39 起初两处共用本函数，
 ## 实机发现「面朝向眼睛那个点」会让方块在屏幕上滚转，见 Crate.held_basis_local 的说明。）
 func aligned_basis(_direction: Vector3) -> Basis:
 	return global_transform.basis
+
+
+## 放置时的完整朝向：先把一个面转正贴到切面（`aligned_basis`），再决定绕法线的面内朝向。
+## 默认只做第一步（球朝向无意义）；方块覆盖它（Crate.placement_basis），让切面上的一条棱
+## 尽量指向摄像头。eye_position 是摄像头位置，point 是射线落点（两者一起定"朝哪看"）。
+func placement_basis(_point: Vector3, normal: Vector3, _eye_position: Vector3) -> Basis:
+	return aligned_basis(normal)
 
 
 ## 手持期间"我该以什么姿态待在手里"，用**相机坐标系**表达（和位置目标同一套坐标：
@@ -291,13 +299,17 @@ func held_basis_local(camera_basis: Basis) -> Basis:
 
 
 ## 把"视线与障碍的交点 point + 表面法线 normal"变成"我放下后的位姿"：
-## 朝向 = aligned_basis(normal)，位置 = 交点 + 法线 × (支撑半径 + 余量)。
+## 朝向 = placement_basis(point, normal, eye_position)，位置 = 交点 + 法线 × (支撑半径 + 余量)。
 ##   - 球：支撑半径 = 半径 ⇒ 球心离面一个半径，球面与切面相切；
 ##   - 方块：支撑半径 = 被转正的那个面的半厚 ⇒ **这个面的面心正好落在交点处**，
 ##     且这个面躺在切面里（面法线 = normal），方块整体在表面外侧。
-func placement_pose(point: Vector3, normal: Vector3) -> Transform3D:
-	var basis := aligned_basis(normal)
-	return Transform3D(basis, point + normal * (support(basis, normal) + PLACE_CLEARANCE))
+## eye_position = 摄像头位置：方块用它决定面内朝向（一条棱指向摄像头），球忽略。
+## 省略时传 INF，方块退化成只对齐面法线（给不关心面内朝向的调用方留的兼容路径）。
+func placement_pose(point: Vector3, normal: Vector3,
+		eye_position := Vector3.INF) -> Transform3D:
+	var n := normal.normalized()
+	var basis := placement_basis(point, n, eye_position)
+	return Transform3D(basis, point + n * (support(basis, n) + PLACE_CLEARANCE))
 
 
 ## 落点重叠查询用的形状：真正的形状**缩小** PLACE_CLEARANCE、margin 归零。

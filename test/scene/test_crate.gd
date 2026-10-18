@@ -67,6 +67,24 @@ func _best_face_dot(basis: Basis, direction: Vector3) -> float:
 	return best
 
 
+## 切面内的 4 条棱方向（±u、±v）里与 direction 最贴合的那个的点积。
+## 只取与法线垂直的轴：另外两个方向是立着的棱（与法线平行），不在切面里。
+func _best_in_plane_edge_dot(basis: Basis, normal: Vector3, direction: Vector3) -> float:
+	var best := -2.0
+	for axis in [basis.x, -basis.x, basis.y, -basis.y, basis.z, -basis.z]:
+		if absf(axis.dot(normal)) < 0.5:
+			best = maxf(best, axis.dot(direction))
+	return best
+
+
+## "落点 → 摄像头"在切面上的投影方向（单位向量）
+func _planar_camera_dir(point: Vector3, normal: Vector3) -> Vector3:
+	var cam: Camera3D = _player.get_node("Camera3D")
+	var n := normal.normalized()
+	var d := cam.global_position - point
+	return (d - n * d.dot(n)).normalized()
+
+
 ## 手持方块在**相机坐标系**里的姿态。它是不变量：转视角/走动都不该改变它
 ## （目标是"朝向玩家"，而玩家在相机坐标系里永远是原点）。
 func _held_basis_local() -> Basis:
@@ -686,10 +704,16 @@ func test_placing_on_a_ramp_lies_flat_on_the_tangent_plane() -> void:
 		"面心在交点：中心到交点的距离 = 半边长 + 余量（实测 %.4f）" % pose.origin.distance_to(hit))
 	assert_almost_eq((pose.origin - hit).normalized().dot(normal), 1.0, 0.001,
 		"而且这个偏移方向就是表面法线（面心正对交点）")
-	# 面内朝向由物体自己的朝向定（最小旋转）：转角不超过"最近的面"与法线的夹角上界
-	assert_lt(rad_to_deg(_crate.global_transform.basis.get_rotation_quaternion().angle_to(
-		pose.basis.get_rotation_quaternion())), 55.0,
-		"贴到坡面上只需要把最接近的那个面转过一点（最小旋转）")
+	# 面内朝向（v0.2.47）：有一条切面上的棱指向摄像头在切面上的投影
+	var planar := _planar_camera_dir(hit, normal)
+	assert_almost_eq(_best_in_plane_edge_dot(pose.basis, normal, planar), 1.0, 0.01,
+		"坡面上应有一条棱指向摄像头投影（实测点积 %.4f）" % _best_in_plane_edge_dot(
+			pose.basis, normal, planar))
+	# 而且是在四个候选里选转角最小的那个：相对"只贴面"的姿态，绕法线 ≤45°
+	var face := Crate.align_face(_crate.global_transform.basis, normal)
+	assert_lte(rad_to_deg(face.get_rotation_quaternion().angle_to(
+		pose.basis.get_rotation_quaternion())), 45.01,
+		"面内转角应取四个候选里最小的（≤45°）")
 
 	_click_again()
 	await wait_physics_frames(1)
@@ -697,6 +721,77 @@ func test_placing_on_a_ramp_lies_flat_on_the_tangent_plane() -> void:
 		"方块应该落在算好的位姿上（位姿 %s，方块 %s）" % [pose.origin, _crate.global_position])
 	assert_almost_eq(_best_face_dot(_crate.global_transform.basis, normal), 1.0, 0.02,
 		"放下后那个面仍然贴着坡面")
+
+
+func test_placing_turns_an_edge_toward_the_camera() -> void:
+	# v0.2.47 用户要求：把方块放到地面/墙上之后，切面上有一条棱（4 条平行棱）
+	# 尽量指向玩家摄像头。姿态由落点 → 摄像头的投影方向定，所以放下去之后
+	# 那条棱仍然对着摄像头；预览画的也是同一个朝向。
+	await _setup()
+	await _grab_and_pitch(deg_to_rad(-45.0))
+	var ray: RayCast3D = _player.get_node("Camera3D/GrabRay")
+	ray.force_raycast_update()
+	var hit := ray.get_collision_point()
+	var normal := ray.get_collision_normal()
+	var cam: Camera3D = _player.get_node("Camera3D")
+	var to_eye := cam.global_position - hit
+	assert_gt((to_eye - normal * to_eye.dot(normal)).length(), 0.01,
+		"摄像头应偏离落点法线，投影方向才有意义")
+	var planar := _planar_camera_dir(hit, normal)
+
+	var pose: Transform3D = _player._placement_pose()
+	assert_true(pose.origin.is_finite(), "地板上应该有合法落点")
+	assert_almost_eq(_best_in_plane_edge_dot(pose.basis, normal, planar), 1.0, 0.01,
+		"放置位姿应让一条切面上的棱指向摄像头投影（实测点积 %.4f）" % _best_in_plane_edge_dot(
+			pose.basis, normal, planar))
+
+	var preview := _preview()
+	assert_true(preview.visible, "落点合法时应显示预览")
+	assert_almost_eq(_best_in_plane_edge_dot(preview.box_node().global_transform.basis,
+			normal, planar), 1.0, 0.01, "落点预览必须画出同一个面内朝向")
+
+	_click_again()
+	await wait_physics_frames(1)
+	assert_almost_eq(_best_in_plane_edge_dot(_crate.global_transform.basis, normal, planar),
+			1.0, 0.02, "放下后那条棱应仍指向摄像头（实测点积 %.4f）" % _best_in_plane_edge_dot(
+				_crate.global_transform.basis, normal, planar))
+
+
+func test_placing_on_a_twisted_ramp_turns_an_edge_toward_the_camera() -> void:
+	# 平地 + 正对镜头的方块有一个几何巧合：旧规则（只选最接近的面、面内保持原朝向）
+	# 算出来的姿态里，恰好已经有一条棱朝着玩家（实测 yaw = 0°），所以平地用例测不到新规则。
+	# 这里用一块同时绕 X/Y/Z 转过的坡面：只贴面时那条棱会偏 9.74°，必须再绕法线转一下
+	# 才能指向摄像头投影。坡面放大到 10×1×5，避免方块落到坡边、与地板重叠而放不下。
+	await _setup()
+	_make_block(Vector3(0, 0.5, -3.0), Vector3(10, 1, 5), Vector3(
+		deg_to_rad(20.0), deg_to_rad(30.0), deg_to_rad(15.0)))
+	await wait_physics_frames(4)
+	await _grab_and_pitch(deg_to_rad(-45.0))
+
+	var ray: RayCast3D = _player.get_node("Camera3D/GrabRay")
+	ray.force_raycast_update()
+	var hit := ray.get_collision_point()
+	var normal := ray.get_collision_normal()
+	var planar := _planar_camera_dir(hit, normal)
+	var pose: Transform3D = _player._placement_pose()
+	assert_true(pose.origin.is_finite(), "扭转坡面上应该放得下去")
+	assert_almost_eq(_best_face_dot(pose.basis, normal), 1.0, 0.001,
+		"贴上去的那个面必须与切面相切")
+	assert_almost_eq(_best_in_plane_edge_dot(pose.basis, normal, planar), 1.0, 0.01,
+		"切面上应有一条棱指向摄像头投影（实测点积 %.4f）" % _best_in_plane_edge_dot(
+			pose.basis, normal, planar))
+
+	# 这条用例必须真的用到"绕法线再转一次"：相对只贴面的姿态，转角应 >1° 且 ≤45°
+	var face := Crate.align_face(_crate.global_transform.basis, normal)
+	var yaw := rad_to_deg(face.get_rotation_quaternion().angle_to(
+		pose.basis.get_rotation_quaternion()))
+	assert_gt(yaw, 1.0, "扭转坡面上应该真的转一点（实测 %.4f°）" % yaw)
+	assert_lte(yaw, 45.01, "面内转角应取四个候选里最小的（≤45°，实测 %.4f°）" % yaw)
+
+	_click_again()
+	await wait_physics_frames(1)
+	assert_almost_eq(_best_in_plane_edge_dot(_crate.global_transform.basis, normal, planar),
+			1.0, 0.02, "放下后那条棱仍应指向摄像头")
 
 
 # --- 抓取/放置的距离限制（与球共用 grab_range）---------------------------------

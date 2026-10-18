@@ -1,8 +1,11 @@
 extends GutTest
 
 ## 方块朝向的**纯数学**契约：`Crate.align_face()` —— 把"最接近目标方向的那个面"用**最小旋转**
-## 转正。抓在手里朝向玩家（目标 = 眼睛方向）、放下时贴住切面（目标 = 表面法线）用的是同一条规则，
-## 它算错两边一起错，所以这里不碰物理、只钉几何（场景级行为见 test/scene/test_crate.gd）。
+## 转正；`Crate.align_face_toward()`（v0.2.47）—— 贴面之后再绕法线转一次，让切面内的一条棱
+## 尽量指向摄像头。放置用的是后者（场景级行为见 test/scene/test_crate.gd）。
+##
+## 这两条都是纯几何，不碰物理：贴面算错、面内转角算错，场景用例会一起红，但在这里能
+## 直接量"四个候选里选了哪个""投影方向对不对"，不用等物理帧。
 
 const EPS := 0.0001
 ## 六个面法线里离目标最近的那个，与目标的夹角上界：acos(1/√3) = 54.7356°
@@ -25,6 +28,23 @@ func _best_face_dot(basis: Basis, direction: Vector3) -> float:
 ## 两次姿态之间的转角（度）
 func _angle_between(from: Basis, to: Basis) -> float:
 	return rad_to_deg(from.get_rotation_quaternion().angle_to(to.get_rotation_quaternion()))
+
+
+## 切面内的 4 条棱方向（±u、±v）里与 direction 最贴合的那个的点积。
+## 只取与法线垂直的轴：另外两个方向是立着的棱（与法线平行），不在切面里。
+func _best_in_plane_edge_dot(basis: Basis, normal: Vector3, direction: Vector3) -> float:
+	var best := -2.0
+	for axis in _face_normals(basis):
+		if absf(axis.dot(normal)) < 0.5:
+			best = maxf(best, axis.dot(direction))
+	return best
+
+
+## "落点 → 摄像头"在切面上的投影方向（单位向量）
+func _planar_camera_dir(point: Vector3, normal: Vector3, eye: Vector3) -> Vector3:
+	var n := normal.normalized()
+	var d := eye - point
+	return (d - n * d.dot(n)).normalized()
 
 
 func _assert_orthonormal(basis: Basis, why: String) -> void:
@@ -112,3 +132,94 @@ func test_normalizing_the_direction_does_not_matter() -> void:
 	var unit := Crate.align_face(Basis.IDENTITY, direction.normalized())
 	var raw := Crate.align_face(Basis.IDENTITY, direction)
 	assert_true(raw.is_equal_approx(unit), "非单位向量与归一化后应给出同一姿态")
+
+
+# --- 放置时的面内朝向（v0.2.47）：切面上的一条棱尽量指向摄像头 -------------------
+
+func test_placement_turns_an_edge_toward_the_camera() -> void:
+	var normal := Vector3.UP
+	var point := Vector3(1.0, 0.0, 2.0)
+	var eye := Vector3(3.0, 2.5, 6.0)
+	var placed := Crate.align_face_toward(Basis.IDENTITY, normal, point, eye)
+	var planar := _planar_camera_dir(point, normal, eye)
+	assert_almost_eq(_best_face_dot(placed, normal), 1.0, EPS,
+		"贴面这一步不能丢：必须有一个面正对法线（实测 %.6f）" % _best_face_dot(placed, normal))
+	assert_almost_eq(_best_in_plane_edge_dot(placed, normal, planar), 1.0, EPS,
+		"切面上应有一条棱精确指向摄像头投影方向（实测点积 %.6f）" % _best_in_plane_edge_dot(
+			placed, normal, planar))
+	_assert_orthonormal(placed, "贴面 + 指向摄像头")
+
+
+func test_the_chosen_edge_is_the_closest_of_the_four_candidates() -> void:
+	# 四个候选（±u、±v）里挑投影方向最接近的那个，等价于绕法线转得最少（≤45°）；
+	# 选完还要真的转过去，不能只是"挑了个候选"。
+	var normal := Vector3(0.3, 0.8, -0.5).normalized()
+	var basis := Basis(Vector3(0.2, 1.0, 0.4).normalized(), deg_to_rad(33.0))
+	var point := Vector3(0.4, -0.2, 1.3)
+	var eye := Vector3(-2.0, 1.0, 4.0)
+	var face := Crate.align_face(basis, normal)
+	var placed := Crate.align_face_toward(basis, normal, point, eye)
+	var yaw := _angle_between(face, placed)
+	assert_lte(yaw, 45.0 + 0.01,
+		"面内转角应取四个候选里最小的（≤45°，实测 %.4f°）" % yaw)
+	assert_almost_eq(_best_in_plane_edge_dot(placed, normal,
+			_planar_camera_dir(point, normal, eye)), 1.0, EPS,
+		"转角最小的那个候选必须真的转到投影方向上")
+	_assert_orthonormal(placed, "歪姿态 + 摄像头")
+
+
+func test_camera_on_the_face_normal_keeps_the_face_only_pose() -> void:
+	# 摄像头正好在落点的法线方向上：投影为零，面内没有"更该朝哪"的方向，
+	# 保留 align_face 的最小旋转（确定性，不能随手转一个角度）
+	var normal := Vector3(0.2, 0.9, 0.3).normalized()
+	var point := Vector3(1.0, 2.0, 3.0)
+	var eye := point + normal * 4.0
+	var face := Crate.align_face(Basis.IDENTITY, normal)
+	var placed := Crate.align_face_toward(Basis.IDENTITY, normal, point, eye)
+	assert_true(placed.is_equal_approx(face),
+		"投影为零时应原样保留贴面姿态（实测差 %.6f°）" % _angle_between(face, placed))
+
+
+func test_degenerate_camera_positions_fall_back_to_the_face_only_pose() -> void:
+	var normal := Vector3.UP
+	var point := Vector3(0.2, 0.0, -0.1)
+	var face := Crate.align_face(Basis.IDENTITY, normal)
+	assert_true(Crate.align_face_toward(Basis.IDENTITY, normal, point, point
+			).is_equal_approx(face), "摄像头与落点重合时不该产生 NaN 或乱转")
+	assert_true(Crate.align_face_toward(Basis.IDENTITY, normal, point, Vector3.INF
+			).is_equal_approx(face), "调用方没给摄像头位置时应退化成只贴面")
+
+
+func test_camera_distance_does_not_change_the_pose() -> void:
+	# 用的是"落点 → 摄像头"的**方向**，不是距离：同方向、不同距离必须给出同一姿态
+	var point := Vector3(0.3, 0.1, -0.4)
+	var normal := Vector3(0.2, 0.9, 0.3).normalized()
+	var offset := Vector3(1.0, 0.4, 0.6)
+	var near := Crate.align_face_toward(Basis.IDENTITY, normal, point, point + offset)
+	var far := Crate.align_face_toward(Basis.IDENTITY, normal, point, point + offset * 12.0)
+	assert_true(near.is_equal_approx(far),
+		"同方向不同距离应给出同一姿态（实测差 %.6f°）" % _angle_between(near, far))
+
+
+func test_placement_basis_is_orthonormal_for_normals_and_cameras_all_around() -> void:
+	# 扫一圈法线与摄像头方向：任何组合都必须是"纯旋转 + 一个面正对法线 + 一条棱指向投影"。
+	# 这条同时挡住投影为零时的 NaN、叉积退化、以及绕错轴导致的镜像/翻转。
+	var checked := 0
+	for phi_deg in range(0, 360, 45):
+		for theta_deg in range(-60, 61, 30):
+			var phi := deg_to_rad(float(phi_deg))
+			var theta := deg_to_rad(float(theta_deg))
+			var normal := Vector3(cos(theta) * cos(phi), sin(theta), cos(theta) * sin(phi))
+			var point := Vector3(0.2, 0.1, -0.3)
+			var eye := point + normal * 2.0 + Vector3(1.0, 0.5, 0.75)
+			var planar := _planar_camera_dir(point, normal, eye)
+			if planar.is_zero_approx():
+				continue
+			var placed := Crate.align_face_toward(Basis.IDENTITY, normal, point, eye)
+			_assert_orthonormal(placed, "法线 %s" % normal)
+			assert_almost_eq(_best_face_dot(placed, normal), 1.0, EPS,
+				"法线 %s：必须有一个面正对它" % normal)
+			assert_almost_eq(_best_in_plane_edge_dot(placed, normal, planar), 1.0, 0.001,
+				"法线 %s：必须有一条棱指向摄像头投影" % normal)
+			checked += 1
+	assert_gt(checked, 30, "应该扫过足够多的法线/摄像头组合（实测 %d 个）" % checked)

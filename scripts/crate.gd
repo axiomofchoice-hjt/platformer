@@ -12,10 +12,11 @@ extends Grabbable
 ##      玩家看到的是一个正对自己的正方形面、棱与屏幕的上下左右平行；转的过程与"飞进手里"
 ##      是同一帧同一个进度比例（player_controller._follow_held），所以两个动画同时开始、同时结束
 ##      （用户要求"一边飞到手里一边转，时间一致"）。
-##   ② **放下时贴住切面**（`aligned_basis()`）：射线打到斜面/墙上时，把最接近表面法线的那个面
+##   ② **放下时贴住切面**（`placement_basis()`）：射线打到斜面/墙上时，把最接近表面法线的那个面
 ##      转正贴上去——这个面的**面心落在射线的交点**上、面和切面相切（位置 = 交点 + 法线 ×
-##      半边长 + 余量），方块整体在表面外侧。朝向由**表面**定（切面法线），面内剩下那一个自由度
-##      由**物体自己的朝向**定，不额外引入"世界水平"的约束（那会让方块在斜面上突然转一下）。
+##      半边长 + 余量），方块整体在表面外侧。面法线由**表面**定；绕法线剩下的那一个自由度
+##      （v0.2.47）由**摄像头位置**定：把这个面上的两条棱方向（4 条平行棱）里最接近
+##      "落点 → 摄像头"投影的那个转过去，让一条棱尽量指向玩家（见 `align_face_toward()`）。
 ##
 ## ② 的"谁最接近就选谁"不需要"这是地面/这是墙"的分别：地面法线朝上、墙法线朝侧面、斜面法线朝
 ## 斜上，都是同一句"把最接近它的那个面转正"。夹角永远 < 55°（六个面里最近的一个轴点积 ≥ 1/√3），
@@ -73,9 +74,64 @@ static func align_face(basis: Basis, direction: Vector3) -> Basis:
 		acos(clampf(best.dot(target), -1.0, 1.0)))) * basis
 
 
-## 贴住切面（见文件头 ②）
+## 贴住切面（见文件头 ②）。只做"面法线"这一步；完整的放置姿态用它上面的
+## `placement_basis()`（还要按摄像头位置决定面内朝向）。
 func aligned_basis(direction: Vector3) -> Basis:
 	return align_face(global_transform.basis, direction)
+
+
+## 放置的完整朝向（v0.2.47）：先把面贴到切面，再让切面上的一条棱尽量指向摄像头。
+## point = 射线落点、eye_position = 摄像头位置；两者相减再投影到切面，
+## 就是"从落点看，摄像头在切面的哪个方向"。
+func placement_basis(point: Vector3, normal: Vector3, eye_position: Vector3) -> Basis:
+	return align_face_toward(global_transform.basis, normal, point, eye_position)
+
+
+## 纯函数版（见 `placement_basis()`）：先 `align_face()` 把最近的面转到 normal 上，
+## 再绕 normal 转一次，使**切面内**的一条棱指向"落点 → 摄像头"的投影方向。
+##
+## 为什么只能"尽量"：摄像头一般不在切面里（比如站在地板上方），所以"落点 → 摄像头"
+## 有一个垂直于切面的分量，任何切面内的棱都消不掉它；能对齐的是投影方向，剩下的
+## 夹角就是摄像头与切面的几何关系，不是这里能选的。
+##
+## 四个候选（±u、±v，u/v 是贴面后剩下的两条棱方向）里挑投影方向最接近的那个，
+## 再转它到投影方向上。挑最近的那个等价于"绕法线转得最少"，所以转角 ≤45°
+## （四个候选每隔 90° 一个，最近的一个必在半格内）；这也让方块不会在镜头前
+## 毫无必要地翻半圈。
+static func align_face_toward(basis: Basis, normal: Vector3, point: Vector3,
+		eye_position: Vector3) -> Basis:
+	var n := normal.normalized()
+	var face := align_face(basis, n)
+	# 摄像头就在落点上（或调用方没给位置）：没有"朝哪"可言，保留原来的最小旋转
+	if not eye_position.is_finite():
+		return face
+	var to_eye := eye_position - point
+	var planar := to_eye - n * to_eye.dot(n)
+	if planar.length_squared() < 0.000001:
+		return face
+	planar = planar.normalized()
+
+	# face 有一个轴正好是 n，另外两个轴就是切面内的两条棱方向（每轴 ± 共 4 条）。
+	# 先找哪个轴是法线，剩下的两个才参与"指向摄像头"的比较。
+	var aligned := face.x
+	var u := face.y
+	var v := face.z
+	if absf(face.y.dot(n)) > absf(aligned.dot(n)):
+		aligned = face.y
+		u = face.z
+		v = face.x
+	if absf(face.z.dot(n)) > absf(aligned.dot(n)):
+		aligned = face.z
+		u = face.x
+		v = face.y
+
+	var best := u
+	for candidate in [u, -u, v, -v]:
+		if candidate.dot(planar) > best.dot(planar):
+			best = candidate
+	# 绕 n 的有符号转角：把 best 转到 planar。世界空间左乘，面法线保持为 n。
+	var angle := atan2(n.dot(best.cross(planar)), best.dot(planar))
+	return Basis(n, angle) * face
 
 
 ## **抓在手里时正对屏幕**：相机坐标系里的姿态固定 = 单位阵（相机系 +Z 朝屏幕里，所以方块的
