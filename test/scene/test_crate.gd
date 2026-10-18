@@ -294,7 +294,7 @@ func test_a_moving_crate_pushes_the_player() -> void:
 
 
 ## 站在方块上短按 WASD 不能把方块推着走（v0.2.54 用户报告「站在方块上短按 wsad 移动，方块也
-## 会朝着某个方向滑动」，v0.2.55 起由"踩住即冻结"根治）。
+## 会朝着某个方向滑动」，v0.2.55 起玩家对道具零作用力、连"冻结"都不需要，见 v0.2.57）。
 ## 为什么夹具要摆 5° 坡面：方块在平地上时接触法线是正上方，旧的手写推力算出来本来就是 0；
 ## 一有坡度法线就带上水平分量（5° → 0.087），当年正是它把方块推着滑了 **1.624m**。
 func test_walking_while_standing_on_the_crate_does_not_slide_it() -> void:
@@ -336,10 +336,11 @@ func test_walking_while_standing_on_the_crate_does_not_slide_it() -> void:
 			_crate.global_position.distance_to(start)))
 
 
-## 玩家站在方块上时方块被**冻结**成静态（v0.2.55）：玩家对它是零作用力，
-## 站着/走动不能让它倾斜/旋转/滑动；离开后解冻，交回物理（"下方没支撑就不冻"那条分支
-## 只在跳到半空的道具上才走到，场景用例够不着，由代码里的注释说明意图）。
-func test_standing_on_the_crate_freezes_it_while_ridden() -> void:
+## 玩家站在方块上：站着、走、连跳都**不会**动它（v0.2.55 零作用力的行为契约）。
+## v0.2.55~v0.2.56 这里是靠"踩住即冻结"保证的；v0.2.57 把冻结关掉重测，十一个场景读数完全
+## 相同（0.0000m / 0.000°），于是整套冻结删掉——这条用例从此钉的是**行为**（方块不动），
+## 而不是机制（`freeze == true`），顺手也钉住"不需要冻结"这件事本身。
+func test_standing_on_the_crate_does_not_move_it() -> void:
 	_make_floor()
 	_crate = CrateScene.instantiate()
 	_crate.position = Vector3(0, HALF, 0)
@@ -350,12 +351,31 @@ func test_standing_on_the_crate_freezes_it_while_ridden() -> void:
 	await wait_physics_frames(60)
 
 	assert_true(_player.is_on_floor(), "玩家应站在方块上")
-	assert_true(_crate.freeze, "玩家踩着方块时，方块应冻结成静态（玩家对它是零作用力）")
+	# 关键区分：站在**方块顶面**（y≈1.0）而不是掉到地板（y≈0）——否则"方块不动"可能只是
+	# "玩家根本没碰到它"（方块被人推走时，这条断言会先红）
+	assert_almost_eq(_player.global_position.y, 1.0, 0.05,
+		"玩家脚底应贴在方块顶面 y=1.0（实测 %.3f）" % _player.global_position.y)
+	var start := _crate.global_transform
+	# 站着不动 120 帧
+	await wait_physics_frames(120)
+	# 在顶面上走一小段（4 帧 ≈ 0.37m，仍在这块 1m 见方的顶面内）
+	Input.action_press("move_forward")
+	await wait_physics_frames(4)
+	Input.action_release("move_forward")
+	# 原地连跳 3 次（每次落地都是一次带速度的接触）
+	for i in 3:
+		Input.action_press("jump")
+		await wait_physics_frames(3)
+		Input.action_release("jump")
+		await wait_physics_frames(40)
 
-	Input.action_press("jump")
-	await wait_physics_frames(2)
-	Input.action_release("jump")
-	assert_false(_crate.freeze, "跳离方块后应解冻，交回物理")
+	assert_almost_eq(_crate.global_position.distance_to(start.origin), 0.0, 0.001,
+		"站在方块上（走+连跳）不该让它移动（实测 %.4f m）"
+		% _crate.global_position.distance_to(start.origin))
+	assert_lt(rad_to_deg(start.basis.get_rotation_quaternion().angle_to(
+		_crate.global_transform.basis.get_rotation_quaternion())), 0.1,
+		"也不该让它转")
+	assert_false(_crate.freeze, "方块不该被冻结——玩家对它是零作用力，不需要把物理关掉")
 
 
 func test_player_can_stand_on_the_crate() -> void:

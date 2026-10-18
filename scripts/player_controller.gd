@@ -51,9 +51,6 @@ const INVALID_POSE := Transform3D(Basis(), Vector3.INF)
 @onready var _capsule: CapsuleShape3D = _capsule_node.shape as CapsuleShape3D
 
 var _held: Grabbable = null
-## 玩家此刻踩着的道具（null = 没踩着）。玩家对道具是零作用力，唯一会做的事就是把它冻结成
-## 静态碰撞体，见下面"玩家与道具的接触"一节
-var _ridden: RigidBody3D = null
 ## 当前被"可抓取"提示点亮的道具（null = 没点亮任何道具）
 var _highlighted: Grabbable = null
 ## 落点预览（球的线框球 / 方块的线框方块，同一个节点按手里的道具切换）
@@ -129,7 +126,7 @@ func _physics_process(delta: float) -> void:
 	# move_and_slide 会把撞到表面的速度分量削掉，所以先用入射速度算好反弹
 	var impact_velocity := velocity
 	move_and_slide()
-	_handle_slide_contacts(impact_velocity)
+	_apply_bounce(impact_velocity)
 	_handle_grab_click()
 	_update_grab_highlight()
 	# 手动插值的两个快照：这一物理帧结束时的位置成为"当前"，上一帧的成为"上一步"
@@ -189,59 +186,31 @@ func _follow_held(delta: float) -> void:
 	else:
 		_held.global_position = _camera.global_transform * _held_local
 
-## --- 玩家与道具的接触 ---------------------------------------------------------
+## --- 与弹跳方块的接触 ---------------------------------------------------------
 ##
-## 玩家对道具**不施加任何力**：推、顶、踩都不动，玩家是"质量 0"的物体（v0.2.55 用户要求）。
-## 反方向仍然成立——道具朝玩家运动时会把他推开（CharacterBody3D 被刚体挤出去，引擎行为）。
+## 玩家对道具**不施加任何力**（v0.2.55 用户要求：推、顶、踩都不动）。这不是"把力调小"，而是
+## **没有那条路径**：脚本里除抓/放之外，没有一行会改道具的物理状态。玩家是运动学体
+## （CharacterBody3D），`move_and_slide()` 只解算自己的位移——站稳时速度被清零、也不穿透，
+## 求解器手里根本没有能作用到刚体上的冲量。
+## v0.2.55~v0.2.56 曾在踩上道具时把它 `freeze = true`（怕求解器为了支撑玩家在接触点给它冲量）。
+## v0.2.57 把冻结整个关掉重测（探针 `probe_nofreeze.gd`，同一套夹具跑两遍）：站在方块上 300 帧、
+## 在顶面走、连跳 3 次、从 3.5m 砸下来、站在两层方块上、站在球上——方块/球的位移恒为
+## **0.0000m**、转角 **0.000°**，冻结与不冻结**读数完全相同**。于是整套冻结（连同"下方 6cm
+## 有没有支撑"的探针）删掉：玩家对道具零作用力现在不需要任何机制去保证。
 ##
-## 所以本帧要看的接触只有两件：撞到弹跳方块要反弹，踩在道具上要把它**冻结**成静态碰撞体。
-## 不冻结的话求解器为了支撑玩家就会在接触点上给它冲量，站着/走动就能让它倾斜、旋转、滑动
-## （v0.2.54 之前实测：5° 坡面上站着走一步，方块滑 1.0759m）。冻结只发生在道具下方 6cm 内有
-## 支撑的时候——跳到半空的箱子上不会把它冻在半空；离开时解冻，交回物理。
-
-## 一次遍历同时处理这两件事：两个判定本来就都写在"本帧的滑动碰撞"上
-func _handle_slide_contacts(impact_velocity: Vector3) -> void:
-	var ridden: RigidBody3D = null
-	var bounced := false
+## 反方向仍然成立——道具朝玩家运动时会把他推开（`move_and_slide` 对重叠刚体的挤出，引擎行为）。
+##
+## 所以这里只剩一件事：撞到弹跳方块时沿碰撞面法线反弹（在顶面横移不会被减速，见 BounceBlock）。
+## `move_and_slide` 会把撞到表面的速度分量削掉，所以入射速度要先存一份再传进来。
+func _apply_bounce(impact_velocity: Vector3) -> void:
 	for i in get_slide_collision_count():
 		var collision := get_slide_collision(i)
-		var normal := collision.get_normal()
 		var collider := collision.get_collider()
-		if not bounced and collider is BounceBlock \
-				and collider.should_bounce(impact_velocity, normal):
-			velocity = collider.reflect_velocity(impact_velocity, normal)
-			bounced = true
-		elif ridden == null and normal.y > 0.5 and collider is RigidBody3D \
-				and collider != _held:
-			ridden = collider
-	_ride(ridden)
-
-## 换成踩着的道具：先把上一个解冻，再按"下方有没有支撑"决定这一个冻不冻
-func _ride(body: RigidBody3D) -> void:
-	if body != _ridden:
-		_freeze_ridden(_ridden, false)
-		_ridden = body
-	_freeze_ridden(_ridden, _ridden != null and _is_supported(_ridden))
-
-func _freeze_ridden(body: RigidBody3D, on: bool) -> void:
-	if not is_instance_valid(body) or body == _held or body.freeze == on:
-		return
-	body.freeze = on
-	body.sleeping = false
-
-## 道具下方 6cm 内有没有支撑（地板/别的道具）。用道具自己的形状问空间，排除它自己和玩家，
-## 免得把"玩家正踩着它"当成支撑
-func _is_supported(body: RigidBody3D) -> bool:
-	var grabbable := body as Grabbable
-	if grabbable == null:
-		return false
-	var query := PhysicsShapeQueryParameters3D.new()
-	query.shape = grabbable.query_shape(0.0)
-	query.transform = Transform3D(body.global_transform.basis,
-		body.global_position + Vector3(0.0, -0.06, 0.0))
-	query.collision_mask = 3
-	query.exclude = [body.get_rid(), get_rid()]
-	return not get_world_3d().direct_space_state.intersect_shape(query, 1).is_empty()
+		if collider is BounceBlock:
+			var normal := collision.get_normal()
+			if collider.should_bounce(impact_velocity, normal):
+				velocity = collider.reflect_velocity(impact_velocity, normal)
+				return
 
 
 ## 单击左键：空手时拿起视线前方可抓取的刚体；已经在手里时**精确放置**（放到准星所指的表面上）。
