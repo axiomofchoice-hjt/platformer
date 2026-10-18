@@ -216,18 +216,15 @@ func test_rope_visual_is_segments_of_the_right_thickness() -> void:
 			- ball.global_position).length(), 0.05, "最后一段的下端应落在球心附近（多伸的 rope_radius 扎进球里）")
 
 
-func test_player_can_still_push_the_tethered_ball() -> void:
-	# 拴住 ≠ 钉死：球还是刚体，玩家走过去的推动（player_controller._push_rigid_bodies）照样有效
+## 玩家质量 0（v0.2.55）：走过去撞拴住的球，球同样不会被撞开（玩家对任何道具都不施力）。
+func test_the_player_does_not_push_the_tethered_ball() -> void:
 	var ball := await _spawn_tether(true)
 	var start := ball.global_position
-	var rope_length := _tether_anchor.distance_to(start)
 	_stand_in_front_of_tether(_tether_anchor)
 	await wait_physics_frames(5)
 	_aim_at(_player, ball.global_position)
 	Input.action_press("move_forward")
 	await wait_physics_frames(120)
 	Input.action_release("move_forward")
-	assert_gt(start.distance_to(ball.global_position), 0.3,
-		"玩家撞上去，拴住的球应该真的被撞开（v0.2.35 实测位移 1.8m）")
-	assert_lte(_tether_anchor.distance_to(ball.global_position), rope_length * ROPE_STRETCH_LIMIT,
-		"被撞开之后绳子也拉不长")
+	assert_lt(start.distance_to(ball.global_position), 0.05,
+		"玩家对球不施加任何力（球位移 %.3f m）" % start.distance_to(ball.global_position))

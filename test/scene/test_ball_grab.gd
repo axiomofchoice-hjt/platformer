@@ -1,6 +1,6 @@
 extends "res://test/scene_case.gd"
 
-## 手持球的全部契约：抓取/放下、跟随语义、在画面里的位置、投影、推动、碰撞分层。
+## 手持球的全部契约：抓取/放下、跟随语义、在画面里的位置、投影、零力接触、碰撞分层。
 ##
 ## 位置类断言用**精确轮廓**（_silhouette_bounds），而不是"球心夹角 + 角半径"：后者是方向圆锥的
 ## 极值、只对正对着屏幕边缘的方向成立，比真实渲染低 1~2 个百分点屏高（v0.2.19 记录过这笔错账）。
@@ -1011,18 +1011,19 @@ func test_looking_down_while_holding_does_not_push_player_back() -> void:
 
 # --- 推动与分层 ---------------------------------------------------------------
 
-func test_player_pushes_ball_on_floor() -> void:
-	# 回归：CharacterBody3D 是运动学的，move_and_slide 不会给刚体施力，
-	# 不主动推的话球只会把玩家挡住（实测球位移 0.000 且保持睡眠）
+## 玩家质量 0（v0.2.55）：走过去撞球，球纹丝不动，玩家被它挡住。
+func test_walking_into_the_ball_does_not_move_it() -> void:
 	await _setup()
 	var z0 := _ball.global_position.z
 	await _walk_forward()
-	assert_lt(_ball.global_position.z, z0 - 0.3,
-		"玩家走过去应能把球推走（球位移 %.3f）" % (z0 - _ball.global_position.z))
+	assert_almost_eq(_ball.global_position.z, z0, 0.02,
+		"玩家对球不施加任何力（球位移 %.4f m）" % (_ball.global_position.z - z0))
+	assert_gt(_player.global_position.z, -1.0,
+		"玩家应被球挡住（实测 z=%.3f）" % _player.global_position.z)
 
 
-func test_player_pushes_ball_on_block_top() -> void:
-	# 用户遇到的场景：球放在（橙色）方块顶面，玩家也站上去推
+## 球放在（橙色）方块顶面时同样：玩家走上去撞它，球不动。
+func test_walking_into_the_ball_on_a_block_does_not_move_it() -> void:
 	_make_floor()
 	_make_block(Vector3(0, 0.5, -2.5), Vector3(4, 1, 4))  # 顶面 y=1.0
 	_spawn_player(Vector3(0, 1.05, -1.5))
@@ -1034,8 +1035,10 @@ func test_player_pushes_ball_on_block_top() -> void:
 
 	var z0 := _ball.global_position.z
 	await _walk_forward()
-	assert_lt(_ball.global_position.z, z0 - 0.3,
-		"方块顶面也应能推动球（球位移 %.3f）" % (z0 - _ball.global_position.z))
+	assert_almost_eq(_ball.global_position.z, z0, 0.02,
+		"玩家对球不施加任何力（球位移 %.4f m）" % (_ball.global_position.z - z0))
+	assert_gt(_player.global_position.z, -3.0,
+		"玩家应被球挡住（实测 z=%.3f）" % _player.global_position.z)
 
 
 func test_standing_still_against_ball_does_not_push_it() -> void:

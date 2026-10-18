@@ -37,16 +37,6 @@ extends CharacterBody3D
 ## 跟随的一阶滞后时间常数（秒）：球永远在"赶路"，不会每帧被摆到目标点上。
 ## 0 = 硬贴在视角下方（看起来像粘在镜头上）；越大越像被绳子拖着，刚抓起时能明显看到它飞进手里
 @export var hold_follow_lag := 0.03
-## 推动撞到的刚体的强度（1.0 = 一帧内让物体达到玩家的推动速度）
-@export_range(0.0, 1.0, 0.05) var push_gain := 1.0
-
-## 冲量作用在**接触点**（而不是质心）所需的最小"向上占比"：push_dir.y 要超过它才算"顶撞"。
-## 0.5 = 推力至少 45° 朝上（法线至少 45° 朝下），也就是玩家确实在物体的下面往上顶。
-## 不能写成 > 0：行走推地上的方块时，胶囊体与方块侧面接触的法线 y 只有 −4e-6 量级的浮点噪声，
-## 旧判据会把它当成"顶撞"，于是一条**水平**冲量被作用在方块顶边（接触点 y=0.993，比质心高
-## 0.49m）→ 力矩 8.05 rad/s，方块跳起来 0.3775m 并翻转 179.5°（v0.2.53 修；用户报告
-## 「短按 w 走向地上的方块，方块有概率向前跳起来并旋转」，"有概率"就是噪声符号的随机性）。
-const CONTACT_POINT_PUSH_MIN_UP := 0.5
 
 ## 把道具挪出玩家胶囊体时留的余量（放下/放置都用它，见 _clear_of_player）
 const CAPSULE_CLEARANCE := 0.02
@@ -137,7 +127,7 @@ func _physics_process(delta: float) -> void:
 	var impact_velocity := velocity
 	move_and_slide()
 	_apply_bounce(impact_velocity)
-	_push_rigid_bodies(impact_velocity)
+	_update_ridden_body()
 	_handle_grab_click()
 	_update_grab_highlight()
 	# 手动插值的两个快照：这一物理帧结束时的位置成为"当前"，上一帧的成为"上一步"
@@ -197,56 +187,60 @@ func _follow_held(delta: float) -> void:
 	else:
 		_held.global_position = _camera.global_transform * _held_local
 
-## 推动撞到的刚体。CharacterBody3D 是运动学的，move_and_slide 不会给刚体施加任何力，
-## 不主动推的话球只会把玩家挡住（实测平地和方块顶面都推不动，且球保持睡眠）。
-## 做法是让物体的水平速度向玩家的推动速度靠拢；只在需要加速时施加，玩家停下后由摩擦自然减速。
-## 注意必须用移动前的速度：move_and_slide 已经把撞向物体的那个分量削成 0，
-## 用它算推动速度会永远得到 0（和反弹那里是同一个坑）。
-func _push_rigid_bodies(pre_velocity: Vector3) -> void:
-	# 同一刚体可能被多次滑动迭代重复报告，重复施加会让冲量叠加，故去重（防御性，当前未观测到重复）
-	var already_pushed: Array[RigidBody3D] = []
+## 玩家对道具**不施加任何力**（推、顶、踩都一样）：玩家是"质量 0"的。
+## 站到道具上时把它**冻结**成静态碰撞体，这样求解器不会为了支撑玩家而在接触点上给它冲量
+## ——站着、走动都不会让道具倾斜/旋转/滑动（v0.2.55 用户要求「玩家不对物体有任何作用力，
+## 不管是推还是踩，真正视玩家为质量 0 的物体」）。离开时解冻，交回物理。
+## 只在道具"下方有支撑"时冻结：跳到半空的箱子上不会把它冻在半空。
+var _ridden: RigidBody3D = null
+
+
+## 玩家脚下踩着的道具（本帧 move_and_slide 报告的、法线朝上的那个）。换人/离开时解冻旧的。
+func _update_ridden_body() -> void:
+	var ridden: RigidBody3D = null
 	for i in get_slide_collision_count():
 		var collision := get_slide_collision(i)
+		if collision.get_normal().y <= 0.5:
+			continue
 		var body := collision.get_collider() as RigidBody3D
-		if body == null or body == _held or body in already_pushed:
-			continue
-		already_pushed.append(body)
-		var normal := collision.get_normal()
-		# 站在/落在物体上（接触面朝上）不是"推"：胶囊的球底压在方块顶面、尤其是顶边时，
-		# 法线会带上最多约 0.2 的水平分量（实测 (0.204, 0.979, 0.005)，接触点在方块顶边），
-		# 旧逻辑把它当成推力方向 → 站在方块上短按 WASD 就会把方块推着走（v0.2.54 用户报告
-		# 「站在方块上短按 wsad 移动，方块也会朝着某个方向滑动」）。法线 y > 0.5（接触面偏离
-		# 水平不到 60°）一律视为"站在上面"，只负责支撑、不施加推力。
-		if normal.y > 0.5:
-			continue
-		# 推力方向 = 接触法线的反方向。**竖直分量只允许向上**（maxf(..., 0)）：
-		#   - 玩家在下面跳起来顶到上方的物体（法线朝下）→ 允许向上顶，否则纯竖直的顶撞
-		#     水平分量为 0、推力为 0，方块纹丝不动（v0.2.51 用户报告「方块放在蓝墙上，玩家在
-		#     下面用头顶方块，不会把方块撞开」——旧实现只看水平分量，这条路径压根不产生冲量）；
-		#   - 玩家站在/落在物体上（法线朝上）→ 竖直分量被夹成 0，仍然只按水平推，
-		#     不会把脚下的方块往地里按；水平方向的旧行为一位不变。
-		var push_dir := Vector3(-normal.x, maxf(-normal.y, 0.0), -normal.z)
-		if push_dir.is_zero_approx():
-			continue
-		push_dir = push_dir.normalized()
-		# 用**完整的三维速度**：向上顶时玩家的起跳速度、方块的竖直速度都要算进去
-		var want := push_dir.dot(pre_velocity)
-		var have := push_dir.dot(body.linear_velocity)
-		var delta_v := want - have
-		if delta_v <= 0.0:
-			continue
-		body.sleeping = false
-		# 冲量 = 质量 × 速度增量，所以实际速度增量是 delta_v × push_gain。
-		var impulse := push_dir * body.mass * delta_v * push_gain
-		if push_dir.y > CONTACT_POINT_PUSH_MIN_UP:
-			# 顶撞在**接触点**施力（相对刚体原点的全局偏移）：头顶方块的底面/边缘本来就该把它顶翻，
-			# 中心冲量只会让它笔直上升、一点不转（v0.2.52 用户反馈「还是头顶方块，方块就是中心
-			# 受力，没有旋转」）。水平推仍用中心冲量：玩家推方块是"贴着地面滑"，接触点在胸口高度、
-			# 高于方块中心，按接触点施力会把它推倒；球那边接触点偏移与推力平行、叉积为 0，
-			# 本来就没有力矩（旧注释的实测结论），现在只是把这条结论限定回水平推。
-			body.apply_impulse(impulse, collision.get_position() - body.global_position)
-		else:
-			body.apply_central_impulse(impulse)
+		if body != null and body != _held:
+			ridden = body
+			break
+	if ridden != _ridden:
+		_release_ridden()
+		_ridden = ridden
+	if _ridden == null:
+		return
+	if _is_supported(_ridden):
+		_ridden.freeze = true
+	elif _ridden.freeze:
+		# 支撑没了（被移走/走下平台）：解冻，让它照常掉
+		_ridden.freeze = false
+		_ridden.sleeping = false
+
+
+func _release_ridden() -> void:
+	if _ridden != null and is_instance_valid(_ridden) and _ridden != _held and _ridden.freeze:
+		_ridden.freeze = false
+		_ridden.sleeping = false
+	_ridden = null
+
+
+## 道具下方 6cm 内有没有支撑（地板/别的道具）。用道具自己的形状问空间，
+## 排除它自己和玩家，避免把"玩家正踩着它"当成支撑。
+func _is_supported(body: RigidBody3D) -> bool:
+	var grabbable := body as Grabbable
+	if grabbable == null:
+		return false
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = grabbable.query_shape(0.0)
+	query.transform = Transform3D(body.global_transform.basis,
+		body.global_position + Vector3(0.0, -0.06, 0.0))
+	query.collision_mask = 3
+	query.collide_with_areas = false
+	query.exclude = [body.get_rid(), get_rid()]
+	return not get_world_3d().direct_space_state.intersect_shape(query, 1).is_empty()
+
 
 ## 单击左键：空手时拿起视线前方可抓取的刚体；已经在手里时**精确放置**（放到准星所指的表面上）。
 ## 这里只管"抓/放"的判定（射线查询放物理帧更合适），球跟向手持点是 _process 里逐帧做的

@@ -1,6 +1,6 @@
 extends "res://test/scene_case.gd"
 
-## 方块（边长 1m 的正方体道具）的全部契约：尺寸/静止/掉落/重力、推动、垫脚、抓取（一边飞进手里
+## 方块（边长 1m 的正方体道具）的全部契约：尺寸/静止/掉落/重力、零力接触（玩家推不动）、垫脚、抓取（一边飞进手里
 ## 一边转向玩家）、放置（面心落在射线交点、面与切面相切）、抓取与放置共用的距离限制、
 ## 无法放置的三种条件、落点预览（线框方块含朝向）、与球的碰撞分层。
 ## 手持规格（v0.2.45 用户直接给的两条）：**中心与球的手持中心重合**（方块不覆盖 `hold_offset`）、
@@ -233,90 +233,63 @@ func test_crate_drops_off_a_ledge_onto_the_floor() -> void:
 	assert_lt(crate.global_position.z, -4.5, "应该已经离开平台（实测 z=%.2f）" % crate.global_position.z)
 
 
-# --- 推动与垫脚（可推动）-------------------------------------------------------
+# --- 质量 0 的玩家（不对道具施力，但会被道具推）---------------------------------
 
-func test_player_pushes_the_crate_on_the_floor() -> void:
+## 玩家对道具**不施加任何力**（v0.2.55）：走过去撞方块，方块应该纹丝不动，玩家被它挡住。
+## 旧实现（v0.2.39~v0.2.54）在这里会主动施加冲量把方块推走；现在推、顶、踩全部不生效。
+func test_walking_into_the_crate_does_not_move_it() -> void:
 	await _setup()
 	var z0 := _crate.global_position.z
 	await _walk_forward(60)
-	assert_lt(_crate.global_position.z, z0 - 0.3,
-		"玩家走过去应能把方块推走（实测推了 %.3f m）" % (z0 - _crate.global_position.z))
+	assert_almost_eq(_crate.global_position.z, z0, 0.01,
+		"玩家对道具不施加任何力（方块位移 %.4f m）" % (_crate.global_position.z - z0))
+	assert_gt(_player.global_position.z, -1.35,
+		"玩家仍应被方块挡住（实测 z=%.3f）" % _player.global_position.z)
 
 
-## 玩家在方块**下面**跳起来用头顶它，必须能把方块顶开（v0.2.51）。
-## 旧实现只取接触法线的**水平**分量当推力方向，纯竖直的顶撞水平分量为 0 → 推力为 0，
-## 方块纹丝不动（用户报告「方块放在蓝色的墙上，玩家在下面用头顶方块，不会把方块撞开」）。
-## 夹具：2.4m 深的台沿（顶面 y=2.1），方块放在台沿边缘、朝玩家一侧探出；玩家站在台沿外
-## （胶囊体不碰台沿），跳起来头顶正好从下方撞到方块的底面 → 期望方块被顶离原位。
-func test_headbutting_the_crate_from_below_knocks_it_away() -> void:
+## 玩家在方块下面跳起来用头顶它：玩家质量 0，方块同样纹丝不动，玩家被它挡住。
+## 夹具：2.4m 深的台沿（顶面 y=2.1），方块放在台沿边缘、朝玩家一侧探出；玩家站在台沿外，
+## 跳起来头顶从下方撞到方块底面。
+func test_headbutting_the_crate_does_not_move_it() -> void:
 	_make_floor(Vector3(40, 1, 40))
 	_make_block(Vector3(0, 2.0, -1.0), Vector3(2, 0.2, 2.4))
 	_spawn_crate(Vector3(0, 2.6, 0.15))
 	_spawn_player(Vector3(0, 0.05, 0.55))
 	await wait_physics_frames(30)
 
-	var start_y := _crate.global_position.y
-	var start_basis := _crate.global_transform.basis
-	var highest := start_y
-	var fastest_up := -INF
-	var fastest_spin := 0.0
-	var most_rotated := 0.0
+	var start := _crate.global_transform
+	var highest_player := _player.global_position.y
 	Input.action_press("jump")
 	for i in 90:
 		await wait_physics_frames(1)
 		if i == 3:
 			Input.action_release("jump")
-		highest = maxf(highest, _crate.global_position.y)
-		fastest_up = maxf(fastest_up, _crate.linear_velocity.y)
-		fastest_spin = maxf(fastest_spin, _crate.angular_velocity.length())
-		most_rotated = maxf(most_rotated, rad_to_deg(
-			start_basis.get_rotation_quaternion().angle_to(
-				_crate.global_transform.basis.get_rotation_quaternion())))
+		highest_player = maxf(highest_player, _player.global_position.y)
 
-	assert_gt(highest - start_y, 0.3,
-		"跳到方块下面顶它，方块应被顶起来（实测最高 +%.3f m）" % (highest - start_y))
-	assert_gt(fastest_up, 2.0,
-		"顶撞应给方块一个向上的速度（实测最大 vy=%.2f m/s）" % fastest_up)
-	# 顶的是方块底面偏一侧的点，冲量必须作用在**接触点**上：中心冲量只给线速度，
-	# 方块会笔直上升、一点都不转（v0.2.52 用户反馈「方块就是中心受力，没有旋转」）
-	assert_gt(fastest_spin, 2.0,
-		"顶在方块底面偏一侧处，应产生翻转的角速度（实测最大 %.2f rad/s）" % fastest_spin)
-	assert_gt(most_rotated, 30.0,
-		"方块被顶起后应明显翻转（实测转过 %.1f°）" % most_rotated)
+	assert_almost_eq(_crate.global_position.distance_to(start.origin), 0.0, 0.001,
+		"头顶也不能推动方块（实测位移 %.4f m）" % _crate.global_position.distance_to(start.origin))
+	assert_lt(rad_to_deg(start.basis.get_rotation_quaternion().angle_to(
+		_crate.global_transform.basis.get_rotation_quaternion())), 0.01,
+		"头顶也不能让方块转")
+	assert_lt(highest_player, 0.6,
+		"玩家应该被方块底面挡住（实测最高 y=%.3f）" % highest_player)
 
 
-## 走路推地上的方块不能把它"顶离地面 + 翻转"（v0.2.53）。
-## 旧判据用 `push_dir.y > 0` 决定"顶撞是否作用在接触点"：行走时胶囊体与方块侧面接触的法线
-## y 只有 −4e-6 量级的浮点噪声，于是水平冲量被作用在方块顶边（接触点 y=0.993，比质心高
-## 0.49m）→ 力矩 8.05 rad/s，方块跳起 0.3775m、翻转 179.5°（用户：「短按 w 走向地上的方块，
-## 方块有概率向前跳起来并旋转」）。现在要求 push_dir.y > 0.5（推力至少 45° 朝上）才算顶撞。
-func test_walking_into_the_crate_does_not_pop_it_up() -> void:
-	await _setup()
-	var start_y := _crate.global_position.y
-	var start_z := _crate.global_position.z
-	var start_basis := _crate.global_transform.basis
-	var highest := start_y
-	var fastest_spin := 0.0
-	var most_rotated := 0.0
-	Input.action_press("move_forward")
-	for i in 120:
-		await wait_physics_frames(1)
-		if i == 12:
-			Input.action_release("move_forward")
-		highest = maxf(highest, _crate.global_position.y)
-		fastest_spin = maxf(fastest_spin, _crate.angular_velocity.length())
-		most_rotated = maxf(most_rotated, rad_to_deg(
-			start_basis.get_rotation_quaternion().angle_to(
-				_crate.global_transform.basis.get_rotation_quaternion())))
-
-	assert_lt(_crate.global_position.z, start_z - 0.3,
-		"走路撞上去仍应把方块推走（实测推了 %.3f m）" % (start_z - _crate.global_position.z))
-	assert_lt(highest - start_y, 0.05,
-		"走路推方块不该把它顶离地面（实测最高 +%.3f m）" % (highest - start_y))
-	assert_lt(fastest_spin, 1.0,
-		"走路推方块不该给它翻转的角速度（实测最大 %.2f rad/s）" % fastest_spin)
-	assert_lt(most_rotated, 5.0,
-		"走路推方块不该让它翻转（实测转过 %.1f°）" % most_rotated)
+## 反过来是**强制**的：方块朝玩家滑过来时会把玩家推开（玩家对道具没有反作用力，但道具是实心的）。
+func test_a_moving_crate_pushes_the_player() -> void:
+	_make_floor(Vector3(40, 1, 40))
+	# 先设位姿再入树：用例基类的 _spawn_* 是先入树再设，方块会在原点嵌进地板一帧
+	_crate = CrateScene.instantiate()
+	_crate.position = Vector3(0, HALF, -1.0)
+	add_child_autofree(_crate)
+	_player = PlayerScene.instantiate()
+	_player.position = Vector3(0, 0.05, 0)
+	add_child_autofree(_player)
+	await wait_physics_frames(20)
+	_crate.linear_velocity = Vector3(0, 0, 10.0)
+	await wait_physics_frames(60)
+	assert_gt(_player.global_position.z, 0.1,
+		"方块朝玩家滑过来应把玩家推开（实测 z=%.3f）" % _player.global_position.z)
 
 
 ## 站在方块上短按 WASD 不能把方块推着走（v0.2.54）。
@@ -362,6 +335,28 @@ func test_walking_while_standing_on_the_crate_does_not_slide_it() -> void:
 	assert_lt(_crate.global_position.distance_to(start), 0.02,
 		"站在方块上走路不该把方块推着走（实测滑了 %.3f m）" % (
 			_crate.global_position.distance_to(start)))
+
+
+## 玩家站在方块上时方块被**冻结**成静态（v0.2.55）：玩家对它是零作用力，
+## 站着/走动不能让它倾斜/旋转/滑动；离开后解冻，交回物理。这条同时钉住"支撑检查"
+## （冻结只发生在方块下方有地板的情况下）。
+func test_standing_on_the_crate_freezes_it_while_ridden() -> void:
+	_make_floor()
+	_crate = CrateScene.instantiate()
+	_crate.position = Vector3(0, HALF, 0)
+	add_child_autofree(_crate)
+	_player = PlayerScene.instantiate()
+	_player.position = Vector3(0, 1.2, 0)
+	add_child_autofree(_player)
+	await wait_physics_frames(60)
+
+	assert_true(_player.is_on_floor(), "玩家应站在方块上")
+	assert_true(_crate.freeze, "玩家踩着方块时，方块应冻结成静态（玩家对它是零作用力）")
+
+	Input.action_press("jump")
+	await wait_physics_frames(2)
+	Input.action_release("jump")
+	assert_false(_crate.freeze, "跳离方块后应解冻，交回物理")
 
 
 func test_player_can_stand_on_the_crate() -> void:

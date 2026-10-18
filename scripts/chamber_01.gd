@@ -186,7 +186,7 @@ func _build_bounce_pads() -> void:
 ##
 ## 低位（球心 1.3m，球体范围 1.0~1.6m）是刻意的：玩家站在地上时胶囊体占 y∈[0,1.8]，
 ## 走路正好用胸口撞到它，能看着它荡起来、也能把它撞到别处去（球还能被玩家推，见
-## player_controller._push_rigid_bodies）。球在 x=-3.5 这一列、z=-2.6，底下没有别的几何。
+## 玩家对道具不施力（v0.2.55），撞不开它）。球在 x=-3.5 这一列、z=-2.6，底下没有别的几何。
 func _build_tether_ball() -> void:
 	var arm := _spawn_block(Vector3(-3.5, 3.9, -3.7), Vector3(0.4, 0.4, 2.6), BLUE)
 	var tether: TetherBall = TETHER_BALL_SCENE.instantiate()
