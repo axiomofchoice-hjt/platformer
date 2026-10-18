@@ -114,12 +114,10 @@ func _walk_forward(frames := 60) -> void:
 
 
 ## 道具是"以固定速度跟向手持点"的，不再瞬移，所以不能只等固定帧数——等到位为止。
-## 目标偏移优先用道具自己的（Grabbable.hold_offset 会覆盖玩家的默认值，方块就是这种情况；
-## 球是 Vector3.INF = 用玩家的默认值）。判断的是"相机坐标系里的偏差 < 5mm"。
+## 手持点全项目只有一个（玩家自己的 `hold_offset`，球和方块共用）。判断的是"相机坐标系里的
+## 偏差 < 5mm"。
 func _wait_until_in_hand(player: CharacterBody3D, body: RigidBody3D, max_frames := 240) -> bool:
-	var offset: Vector3 = body.get("hold_offset")
-	if not offset.is_finite():
-		offset = _hold_offset(player)
+	var offset := _hold_offset(player)
 	for i in max_frames:
 		if player.is_holding() and _camera_local(player, body.global_position).distance_to(
 				offset) < 0.005:

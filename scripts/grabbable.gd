@@ -12,9 +12,10 @@ extends RigidBody3D
 ## ③ **拿起/放下要用的几何**：支撑半径 `support()`、放置位姿 `placement_pose()`、
 ##    落点重叠查询的形状 `query_shape()`、落点预览 `show_preview()`。
 ##
-## 各向同性的道具（球）与各向异性的（方块）只在**两处**不同，都由子类覆盖，别的地方两边一样：
-##   - `aligned_basis()`：球原样返回；方块把"最接近目标方向的那个面"用最小旋转转正
-##     （抓在手里朝向玩家、放下时贴住切面，两处共用这一条规则）；
+## 各向同性的道具（球）与各向异性的（方块）只在**三处**不同，都由子类覆盖，别的地方两边一样：
+##   - `held_basis_local()`：球保持抓起来时的姿态；方块在相机坐标系里固定 = 单位阵（正对屏幕）；
+##   - `placement_basis()`：球朝向无意义（原样返回）；方块把最接近表面法线的那个面转正贴上去，
+##     再决定绕法线的面内朝向；
 ##   - `show_preview()`：球显示线框球；方块显示线框方块（要能看出朝向）。
 ##
 ## 外观（颜色 + emission_energy_multiplier = 0.15 的自发光）定义在各自 .tscn 的材质里，
@@ -51,15 +52,6 @@ const NO_SUPPORT := Basis(Vector3.ZERO, Vector3.ZERO, Vector3.ZERO)
 ## 谁用它：拴在方块上的球（scripts/tether_ball.gd）。它被一根绳子拴着，能被拿起来的话
 ## 抓取就是每物理帧直接摆位置，等于与绳约束抢同一个刚体（见 TetherBall 文件头的说明）。
 @export var grabbable := true
-
-## 这个道具自己的手持位（**相机坐标系**，x 右 / y 上 / -z 前）。`Vector3.INF`（默认）= 用玩家
-## player_controller.gd 里的 `hold_offset`——球和方块走的都是这条（v0.2.45 起方块也继承，
-## 因为用户要求「拿在手里的方块中心和拿在手里的球一样」）。
-##
-## 为什么要留这个覆盖口：手持位的合适距离跟**道具尺寸**绑定——球半径 0.3m 放在眼前 0.8m 处角半径
-## 17.2°，而边长 1m 的方块同样放 0.8m 角半径就是 32°、垂直半视野只有 37.5°，等于糊满屏幕。
-## v0.2.39~v0.2.44 的方块正是靠它给自己安排了一个更远的手持位，那一段的实测读数在 CHANGELOG 里。
-@export var hold_offset := Vector3.INF
 
 ## 拿在手里时整体缩到多少倍（1.0 = 不缩，`Vector3` 之外唯一的"手持外观"旋钮）。
 ##
@@ -155,14 +147,13 @@ var _in_contact := false
 
 
 func _ready() -> void:
-	# 自己的碰撞形状：放置位姿、落点查询、从玩家身上挪开都要用它
+	# 自己的碰撞形状（放置位姿、落点查询、从玩家身上挪开都要用）+ 手持缩放要作用的节点
+	# （视觉网格与碰撞形状的子节点，见 hold_scale / set_hold_scale）
 	for child in find_children("*", "CollisionShape3D", true, false):
-		_shape = (child as CollisionShape3D).shape
-		break
-	# 手持缩放要作用的节点（见 hold_scale / set_hold_scale）
-	for child in find_children("*", "MeshInstance3D", true, false):
+		if _shape == null:
+			_shape = (child as CollisionShape3D).shape
 		_scale_nodes.append(child as Node3D)
-	for child in find_children("*", "CollisionShape3D", true, false):
+	for child in find_children("*", "MeshInstance3D", true, false):
 		_scale_nodes.append(child as Node3D)
 
 	if grabbable:
@@ -272,29 +263,14 @@ func support(basis: Basis, direction: Vector3) -> float:
 	return 0.3
 
 
-## 当前姿态下的支撑半径（见 support）
-func support_here(direction: Vector3) -> float:
-	return support(global_transform.basis, direction)
-
-
-## 道具"最正的那个面朝向 direction"之后的姿态。球各向同性、朝向无意义，原样返回；
-## 方块覆盖它（Crate.aligned_basis）。这只是放置朝向的**第一步**：它保证有一个面正对
-## direction，但绕这个法线还能自由转。完整的放置姿态走下面的 `placement_basis()`。
-## （手持姿态是另一条规则，见下面的 held_basis_local：v0.2.39 起初两处共用本函数，
-## 实机发现「面朝向眼睛那个点」会让方块在屏幕上滚转，见 Crate.held_basis_local 的说明。）
-func aligned_basis(_direction: Vector3) -> Basis:
-	return global_transform.basis
-
-
-## 放置时的完整朝向：先把一个面转正贴到切面（`aligned_basis`），再决定绕法线的面内朝向。
-## 默认只做第一步（球朝向无意义）；方块覆盖它（Crate.placement_basis）：
+## 放置时的完整朝向。球各向同性、朝向无意义，原样返回；方块覆盖它（Crate.placement_basis）：
 ##   - 落点所在物体是长方体（support_basis 非零）→ 棱对齐到长方形的两条边（v0.2.48）；
 ##   - 否则 → 一条棱尽量指向摄像头（v0.2.47）。
 ## support_basis = 落点所在碰撞体的世界姿态（`box_basis_of()` 给的）；`NO_SUPPORT`（零基）
 ## = 不是长方体。
-func placement_basis(_point: Vector3, normal: Vector3, _eye_position: Vector3,
-		_support_basis := NO_SUPPORT) -> Basis:
-	return aligned_basis(normal)
+func placement_basis(_point: Vector3, _normal: Vector3, _eye_position: Vector3,
+		_support_basis: Basis) -> Basis:
+	return global_transform.basis
 
 
 ## 落点所在碰撞体如果是一个长方体（BoxShape3D），返回它碰撞形状的世界姿态（去掉缩放）；
@@ -332,19 +308,18 @@ func held_basis_local(camera_basis: Basis) -> Basis:
 ##     且这个面躺在切面里（面法线 = normal），方块整体在表面外侧。
 ## eye_position = 摄像头位置；support_basis = 落点所在长方体的世界姿态（`box_basis_of()`）。
 ## 两者用途不同：支持面是长方体时优先按它的棱对齐，否则才看摄像头（见 placement_basis）。
-## 省略时分别传 INF / 零基，方块退化成只对齐面法线（给不关心面内朝向的调用方留的兼容路径）。
 func placement_pose(point: Vector3, normal: Vector3,
-		eye_position := Vector3.INF, support_basis := NO_SUPPORT) -> Transform3D:
+		eye_position: Vector3, support_basis: Basis) -> Transform3D:
 	var n := normal.normalized()
 	var basis := placement_basis(point, n, eye_position, support_basis)
 	return Transform3D(basis, point + n * (support(basis, n) + PLACE_CLEARANCE))
 
 
-## 落点重叠查询用的形状：margin 归零，并按 clearance 缩小（默认 PLACE_CLEARANCE）。
+## 落点/支撑查询用的形状：margin 归零，并按 clearance 缩小。
 ## `clearance = 0` 就是**实际尺寸**——v0.2.49 起落点检查用它做严格判定，避免方块底部
 ## 借"缩小 4cm"的容差扎进地板；支撑面本身在查询里排除，所以贴面的 4cm 余量不会被误判。
 ## 球缩半径、方块三个方向各缩 2×clearance（保守：贴面方向留够，切向也不多占）。
-func query_shape(clearance := PLACE_CLEARANCE) -> Shape3D:
+func query_shape(clearance: float) -> Shape3D:
 	if _shape is SphereShape3D:
 		var sphere := SphereShape3D.new()
 		sphere.radius = maxf((_shape as SphereShape3D).radius - clearance, 0.05)

@@ -17,9 +17,9 @@ extends CharacterBody3D
 ## 可抓取提示」三件事共用这一个数——射线打得到 = 够得着。v0.2.28 按用户要求由 2.5m 调大到 4.0m。
 @export var grab_range := 4.0
 ## 手持物体在相机坐标系中的位置：视角**右下角**（x 向右、y 向上、-z 向前）。
-## 这是**球**的手持位；道具也可以自己覆盖它（`Grabbable.hold_offset`）。方块走的就是这一条：
-## v0.2.45 起 `Crate` **不再覆盖**手持位（用户要求「拿在手里的方块中心和拿在手里的球一样」），
-## 所以两个道具的手持中心是同一个点——这里一改，球和方块一起走。
+## 球和方块**共用这一个点**（v0.2.45 用户要求「拿在手里的方块中心和拿在手里的球一样」；
+## 道具自己的覆盖口 `Grabbable.hold_offset` 因此成了没人用的分支，v0.2.56 删掉了）。
+## 所以这里一改，两个道具一起走。
 ## 历次取值：v0.2.17 (0.38,-0.28,-0.8) → v0.2.19 (0.50,-0.30,-0.8) → v0.2.20 (0.50,-0.38,-0.8)，
 ## 后两次是用户"再往右下一点 / 更下"的要求。
 ##
@@ -51,6 +51,9 @@ const INVALID_POSE := Transform3D(Basis(), Vector3.INF)
 @onready var _capsule: CapsuleShape3D = _capsule_node.shape as CapsuleShape3D
 
 var _held: Grabbable = null
+## 玩家此刻踩着的道具（null = 没踩着）。玩家对道具是零作用力，唯一会做的事就是把它冻结成
+## 静态碰撞体，见下面"玩家与道具的接触"一节
+var _ridden: RigidBody3D = null
 ## 当前被"可抓取"提示点亮的道具（null = 没点亮任何道具）
 var _highlighted: Grabbable = null
 ## 落点预览（球的线框球 / 方块的线框方块，同一个节点按手里的道具切换）
@@ -60,7 +63,7 @@ var _place_preview: PlacementPreview
 ## 只有刚抓起那一瞬间（局部偏移还停在球原来所在的方向和距离上）才需要"按固定速度赶路"。
 var _held_local := Vector3.ZERO
 ## 手持期间"朝向玩家"那个姿态，同样存在**相机坐标系**里：抓起的瞬间算好（用道具自己的
-## aligned_basis，球是"原样不动"），之后每渲染帧由「相机变换 × 它」还原成世界姿态。
+## held_basis_local，球是"原样不动"），之后每渲染帧由「相机变换 × 它」还原成世界姿态。
 ## 和位置一样放在相机坐标系里，转视角/走动才不会让道具在画面里一边转一边晃。
 var _held_basis_local := Basis()
 ## 手持期间要不要转：球是各向同性的，抓起来时朝向已经"对齐"（目标 = 当前），这里保持 false，
@@ -126,8 +129,7 @@ func _physics_process(delta: float) -> void:
 	# move_and_slide 会把撞到表面的速度分量削掉，所以先用入射速度算好反弹
 	var impact_velocity := velocity
 	move_and_slide()
-	_apply_bounce(impact_velocity)
-	_update_ridden_body()
+	_handle_slide_contacts(impact_velocity)
 	_handle_grab_click()
 	_update_grab_highlight()
 	# 手动插值的两个快照：这一物理帧结束时的位置成为"当前"，上一帧的成为"上一步"
@@ -163,7 +165,7 @@ func _update_camera() -> void:
 func _follow_held(delta: float) -> void:
 	if _held == null:
 		return
-	var to_target := _active_hold_offset() - _held_local
+	var to_target := hold_offset - _held_local
 	var fraction := 1.0
 	if not to_target.is_zero_approx():
 		var step := to_target * (1.0 - exp(-delta / maxf(hold_follow_lag, 0.001)))
@@ -187,47 +189,48 @@ func _follow_held(delta: float) -> void:
 	else:
 		_held.global_position = _camera.global_transform * _held_local
 
-## 玩家对道具**不施加任何力**（推、顶、踩都一样）：玩家是"质量 0"的。
-## 站到道具上时把它**冻结**成静态碰撞体，这样求解器不会为了支撑玩家而在接触点上给它冲量
-## ——站着、走动都不会让道具倾斜/旋转/滑动（v0.2.55 用户要求「玩家不对物体有任何作用力，
-## 不管是推还是踩，真正视玩家为质量 0 的物体」）。离开时解冻，交回物理。
-## 只在道具"下方有支撑"时冻结：跳到半空的箱子上不会把它冻在半空。
-var _ridden: RigidBody3D = null
+## --- 玩家与道具的接触 ---------------------------------------------------------
+##
+## 玩家对道具**不施加任何力**：推、顶、踩都不动，玩家是"质量 0"的物体（v0.2.55 用户要求）。
+## 反方向仍然成立——道具朝玩家运动时会把他推开（CharacterBody3D 被刚体挤出去，引擎行为）。
+##
+## 所以本帧要看的接触只有两件：撞到弹跳方块要反弹，踩在道具上要把它**冻结**成静态碰撞体。
+## 不冻结的话求解器为了支撑玩家就会在接触点上给它冲量，站着/走动就能让它倾斜、旋转、滑动
+## （v0.2.54 之前实测：5° 坡面上站着走一步，方块滑 1.0759m）。冻结只发生在道具下方 6cm 内有
+## 支撑的时候——跳到半空的箱子上不会把它冻在半空；离开时解冻，交回物理。
 
-
-## 玩家脚下踩着的道具（本帧 move_and_slide 报告的、法线朝上的那个）。换人/离开时解冻旧的。
-func _update_ridden_body() -> void:
+## 一次遍历同时处理这两件事：两个判定本来就都写在"本帧的滑动碰撞"上
+func _handle_slide_contacts(impact_velocity: Vector3) -> void:
 	var ridden: RigidBody3D = null
+	var bounced := false
 	for i in get_slide_collision_count():
 		var collision := get_slide_collision(i)
-		if collision.get_normal().y <= 0.5:
-			continue
-		var body := collision.get_collider() as RigidBody3D
-		if body != null and body != _held:
-			ridden = body
-			break
-	if ridden != _ridden:
-		_release_ridden()
-		_ridden = ridden
-	if _ridden == null:
+		var normal := collision.get_normal()
+		var collider := collision.get_collider()
+		if not bounced and collider is BounceBlock \
+				and collider.should_bounce(impact_velocity, normal):
+			velocity = collider.reflect_velocity(impact_velocity, normal)
+			bounced = true
+		elif ridden == null and normal.y > 0.5 and collider is RigidBody3D \
+				and collider != _held:
+			ridden = collider
+	_ride(ridden)
+
+## 换成踩着的道具：先把上一个解冻，再按"下方有没有支撑"决定这一个冻不冻
+func _ride(body: RigidBody3D) -> void:
+	if body != _ridden:
+		_freeze_ridden(_ridden, false)
+		_ridden = body
+	_freeze_ridden(_ridden, _ridden != null and _is_supported(_ridden))
+
+func _freeze_ridden(body: RigidBody3D, on: bool) -> void:
+	if not is_instance_valid(body) or body == _held or body.freeze == on:
 		return
-	if _is_supported(_ridden):
-		_ridden.freeze = true
-	elif _ridden.freeze:
-		# 支撑没了（被移走/走下平台）：解冻，让它照常掉
-		_ridden.freeze = false
-		_ridden.sleeping = false
+	body.freeze = on
+	body.sleeping = false
 
-
-func _release_ridden() -> void:
-	if _ridden != null and is_instance_valid(_ridden) and _ridden != _held and _ridden.freeze:
-		_ridden.freeze = false
-		_ridden.sleeping = false
-	_ridden = null
-
-
-## 道具下方 6cm 内有没有支撑（地板/别的道具）。用道具自己的形状问空间，
-## 排除它自己和玩家，避免把"玩家正踩着它"当成支撑。
+## 道具下方 6cm 内有没有支撑（地板/别的道具）。用道具自己的形状问空间，排除它自己和玩家，
+## 免得把"玩家正踩着它"当成支撑
 func _is_supported(body: RigidBody3D) -> bool:
 	var grabbable := body as Grabbable
 	if grabbable == null:
@@ -237,7 +240,6 @@ func _is_supported(body: RigidBody3D) -> bool:
 	query.transform = Transform3D(body.global_transform.basis,
 		body.global_position + Vector3(0.0, -0.06, 0.0))
 	query.collision_mask = 3
-	query.collide_with_areas = false
 	query.exclude = [body.get_rid(), get_rid()]
 	return not get_world_3d().direct_space_state.intersect_shape(query, 1).is_empty()
 
@@ -432,10 +434,6 @@ func _capsule_closest(center: Vector3) -> Vector3:
 	return Geometry3D.get_closest_point_to_segment(center,
 			middle + Vector3(0.0, -half, 0.0), middle + Vector3(0.0, half, 0.0))
 
-## 中心 center、外接半径 radius 时该处与玩家胶囊体之间的间隙（负值 = 两者重叠）
-func _capsule_gap(center: Vector3, radius: float) -> float:
-	return center.distance_to(_capsule_closest(center)) - (_capsule.radius + radius)
-
 ## 把道具从玩家胶囊体里挪出来（只沿水平方向推，竖直方向推会把它顶进地板/天花板）。
 ## 为什么必须做：手持点是相机坐标系里的右下 0.8~1.6m，低头时会转到玩家胶囊体内部；手持期间这一对
 ## 碰撞被豁免了，一放下豁免就取消，物理引擎只能靠穿透恢复把它挤出去——实测偶尔会把它整个困在
@@ -452,7 +450,8 @@ func _clear_of_player(position: Vector3, basis: Basis) -> Vector3:
 		away = Vector3.FORWARD
 	away = away.normalized()
 	var radius := _held.support(basis, away)
-	if _capsule_gap(position, radius) >= CAPSULE_CLEARANCE:
+	# 间隙 = 中心到胶囊体的距离 −（胶囊半径 + 道具在这个方向上的外接量）
+	if position.distance_to(closest) - (_capsule.radius + radius) >= CAPSULE_CLEARANCE:
 		return position
 	return closest + away * (_capsule.radius + radius + CAPSULE_CLEARANCE)
 
@@ -463,30 +462,13 @@ func is_holding() -> bool:
 func held_local_deviation() -> float:
 	if _held == null:
 		return 0.0
-	return _held_local.distance_to(_active_hold_offset())
-
-## 当前手持点在相机坐标系里的偏移：道具可以覆盖玩家的默认值（Grabbable.hold_offset 的说明）
-func _active_hold_offset() -> Vector3:
-	if _held != null and _held.hold_offset.is_finite():
-		return _held.hold_offset
-	return hold_offset
+	return _held_local.distance_to(hold_offset)
 
 ## 手持点在全局空间中的位置（视线中心下方）。
 ## 相机自己的物理插值被关掉了（见 _ready），所以它的节点变换就是渲染时用的变换
 ## （探针实测 get_camera_transform() 与节点变换差值恒为 0.000000m），用它算目标不会差一帧。
 func hold_point() -> Vector3:
-	return _camera.global_transform * _active_hold_offset()
-
-# 撞到弹跳方块时沿碰撞面法线反弹（在方块顶面横移不会被减速，见 BounceBlock.reflect_velocity）
-func _apply_bounce(impact_velocity: Vector3) -> void:
-	for i in get_slide_collision_count():
-		var collision := get_slide_collision(i)
-		var collider := collision.get_collider()
-		if collider is BounceBlock:
-			var normal := collision.get_normal()
-			if collider.should_bounce(impact_velocity, normal):
-				velocity = collider.reflect_velocity(impact_velocity, normal)
-				return
+	return _camera.global_transform * hold_offset
 
 ## 本帧的移动输入，转成世界空间的水平方向（x = 世界 x，y = 世界 z）
 func movement_direction() -> Vector2:

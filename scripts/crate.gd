@@ -4,8 +4,8 @@ extends Grabbable
 ## 边长 1m 的正方体道具（`scenes/crate.tscn`）：可掉落、可抓取；玩家对道具不施加任何力
 ## （推/顶/踩都不动，v0.2.55），只能靠抓/放/放置移动它。
 ##
-## 手持位**和球完全一样**（见下面"手持位"一段），所以与球（ball.gd）的差别只剩"有朝向"带来的
-## 两件事，各是一条规则：
+## 手持位**和球完全一样**（同一个 `player_controller.hold_offset`），所以与球（ball.gd）的差别
+## 只剩"有朝向"带来的两件事，各是一条规则：
 ##   ⓪ **拿在手里时整体缩到 0.51×**（`HOLD_SCALE` / `Grabbable.hold_scale`）：用户要求
 ##      「边长是球直径的 0.85 倍」（0.85 × 0.6m = 0.51m）。这段缩放和"飞进手里/转正"是同一帧
 ##      同一个进度比例，放下/放置时立即还原成 1m。
@@ -32,13 +32,11 @@ extends Grabbable
 ##   - **比球更容易卡住玩家**：它的碰撞形状是方的，棱角顶住胶囊体时 move_and_slide 会直接
 ##     取消位移；玩家推不动它，只能抓/放/放置。
 
-## **手持位：不覆盖，直接继承玩家的默认值**（= 球的手持点，相机坐标系 (0.50, −0.38, −0.80)）。
-## 用户要求「拿在手里的方块中心和拿在手里的球一样」，所以这里**既不写常量也不复制数字**：
-## `hold_offset` 保持 `Grabbable` 的默认值 `Vector3.INF`，`player_controller._active_hold_offset()`
-## 就返回玩家自己的 `hold_offset`——球走的正是同一条路，所以"和球一样"是**构造上成立**的，
-## 玩家的默认手持位一改，球和方块一起走。用例里另有一条**实测两个中心重合**（同一个场景里
-## 先拿球、再拿方块，比较相机坐标系里的中心；顺序反过来会被"方块 release 时顶开玩家 0.30m"干扰，
-## 见 test/scene/test_crate.gd 里那条用例的注释）。
+## **手持位：和球是同一个点**（`player_controller.hold_offset`，相机坐标系 (0.50, −0.38, −0.80)）。
+## 用户要求「拿在手里的方块中心和拿在手里的球一样」，所以本质只有一个手持位定义：v0.2.45 起
+## `Grabbable` 的那个覆盖口没人用了，v0.2.56 直接删掉——"和球一样"从此是**构造上成立**的。
+## 用例里另有一条**实测两个中心重合**（同一个场景里先拿球、再拿方块，比较相机坐标系里的中心；
+## 顺序反过来会被"方块 release 时顶开玩家 0.30m"干扰，见 test/scene/test_crate.gd 里那条用例的注释）。
 ## 历史（v0.2.39~v0.2.44）：方块曾有自己的手持位 (0.95,−0.44,−1.80)，理由是"边长 1m 放在球的
 ## 0.8m 处角半径 32°、会糊满屏幕"；之后用户依次要求"拿着的时候方块低一点""离摄像头近一点"
 ## "再近"，一路把三个分量同乘系数调到 (0.41,−0.30,−0.85)；v0.2.45 用户直接给了终点：和球同心。
@@ -55,7 +53,7 @@ const HOLD_SCALE := 0.51
 
 func _ready() -> void:
 	# 手持缩放是"这一种道具"的属性（各个方块一样），写在代码里而不是场景里，改的时候理由就在旁边；
-	# 手持位**故意不设**——保持 Vector3.INF 才会继承玩家的默认值 = 球的手持点（见上面那一段）
+	# 手持位不在这里——它只有玩家那一个定义，就是球的手持点（见上面"手持位"一段）
 	hold_scale = HOLD_SCALE
 	super()
 
@@ -78,18 +76,12 @@ static func align_face(basis: Basis, direction: Vector3) -> Basis:
 		acos(clampf(best.dot(target), -1.0, 1.0)))) * basis
 
 
-## 贴住切面（见文件头 ②）。只做"面法线"这一步；完整的放置姿态用它上面的
-## `placement_basis()`（还要按摄像头位置决定面内朝向）。
-func aligned_basis(direction: Vector3) -> Basis:
-	return align_face(global_transform.basis, direction)
-
-
 ## 放置的完整朝向：先把面贴到切面，再决定面内朝向（v0.2.48）：
 ##   - support_basis 非零（落点所在物体是长方体）→ 棱平行/垂直于它的两条面内边；
 ##   - 否则 → 一条棱尽量指向摄像头（v0.2.47）。
 ## support_basis 由 Grabbable.box_basis_of() 给；`Grabbable.NO_SUPPORT`（零基）= 不是长方体。
 func placement_basis(point: Vector3, normal: Vector3, eye_position: Vector3,
-		support_basis := Grabbable.NO_SUPPORT) -> Basis:
+		support_basis: Basis) -> Basis:
 	var n := normal.normalized()
 	if support_basis.determinant() != 0.0:
 		return align_face_to_box(global_transform.basis, n, support_basis)
