@@ -12,7 +12,7 @@ export XDG_DATA_HOME ?= $(USER_DATA_HOME)
 REAL_DATA_HOME := $(HOME)/.local/share
 TEMPLATES_LINK := $(USER_DATA_HOME)/godot/export_templates
 
-.PHONY: import test run run-frames export-win export-debug-win link-templates
+.PHONY: import test test-realtime run run-frames export-win export-debug-win link-templates
 
 # 幂等：把真实导出模板链接到 user:// 目录下（导出目标的前置步骤）
 link-templates:
@@ -25,7 +25,16 @@ link-templates:
 import:
 	$(GODOT) --headless --import --path $(PROJECT)
 
+# --fixed-fps 60：物理仍按 60Hz 模拟，但主循环**不再按墙钟等**——GUT 的
+# wait_physics_frames(60) 会尽快跑完 60 个物理步。全量 195 用例 209.7s → 4.8s。
+# 测试里没有墙钟依赖（grep Time./OS. 只有截图路径）；将来若出现依赖真实时间的
+# 用例，用 test-realtime 跑旧行为。
 test:
+	$(GODOT) --headless --fixed-fps 60 -s addons/gut/gut_cmdln.gd --path $(PROJECT) -gdir=res://test -ginclude_subdirs -gexit
+
+# 旧的实时跑法（每个 wait_physics_frames 都按 60Hz 墙钟等），只在排查
+# "固定步长下才出现"的时序问题时用；正常跑 make test。
+test-realtime:
 	$(GODOT) --headless -s addons/gut/gut_cmdln.gd --path $(PROJECT) -gdir=res://test -ginclude_subdirs -gexit
 
 run:
