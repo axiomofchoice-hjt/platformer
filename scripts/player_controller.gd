@@ -272,8 +272,8 @@ func try_grab() -> bool:
 
 ## 把道具**精确放置**到准星所指的障碍表面上：位姿由道具自己算（Grabbable.placement_pose），
 ## 球是"球心离面一个半径"、方块是"最接近表面法线的那个面转正贴上去（面心落在交点、面与切面相切）"；
-## 方块绕面法线的朝向（v0.2.47）还会按摄像头位置定——让切面上的一条棱尽量指向玩家。
-## 落点不合法时什么都不做——道具继续留在手里，玩家可以再瞄一次。
+## 方块绕面法线的朝向：落点所在物体是长方体时棱平行/垂直于它（v0.2.48），否则按摄像头位置定、
+## 让一条棱尽量指向玩家（v0.2.47）。落点不合法时什么都不做——道具继续留在手里，玩家可以再瞄一次。
 func try_place() -> bool:
 	var pose := _placement_pose()
 	if not pose.origin.is_finite():
@@ -293,8 +293,10 @@ func _placement_pose() -> Transform3D:
 	_grab_ray.force_raycast_update()
 	if not _grab_ray.is_colliding():
 		return INVALID_POSE
+	var support_basis := Grabbable.box_basis_of(
+		_grab_ray.get_collider() as CollisionObject3D)
 	var pose := _held.placement_pose(_grab_ray.get_collision_point(),
-		_grab_ray.get_collision_normal(), _camera.global_position)
+		_grab_ray.get_collision_normal(), _camera.global_position, support_basis)
 	if not _is_place_spot_clear(pose):
 		return INVALID_POSE
 	return pose

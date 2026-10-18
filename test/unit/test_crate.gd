@@ -47,6 +47,28 @@ func _planar_camera_dir(point: Vector3, normal: Vector3, eye: Vector3) -> Vector
 	return (d - n * d.dot(n)).normalized()
 
 
+## 长方体支持面里与法线垂直的两条边（单位向量）
+func _box_face_axes(box_basis: Basis, normal: Vector3) -> Array[Vector3]:
+	var axes: Array[Vector3] = []
+	for axis: Vector3 in [box_basis.x, box_basis.y, box_basis.z]:
+		var planar := axis - normal * axis.dot(normal)
+		if planar.length_squared() > 0.000001:
+			axes.append(planar.normalized())
+	return axes
+
+
+## 方块每条面内棱与 targets 里最接近的一条的 |dot| 取最小；1 = 全部平行/垂直
+func _worst_edge_alignment(basis: Basis, normal: Vector3, targets: Array[Vector3]) -> float:
+	var worst := 1.0
+	for axis in [basis.x, -basis.x, basis.y, -basis.y, basis.z, -basis.z]:
+		if absf(axis.dot(normal)) < 0.5:
+			var best := 0.0
+			for target in targets:
+				best = maxf(best, absf(axis.dot(target)))
+			worst = minf(worst, best)
+	return worst
+
+
 func _assert_orthonormal(basis: Basis, why: String) -> void:
 	assert_almost_eq(basis.determinant(), 1.0, EPS,
 		"%s：必须是纯旋转（行列式 +1，不能出镜像），实测 %.6f" % [why, basis.determinant()])
@@ -223,3 +245,82 @@ func test_placement_basis_is_orthonormal_for_normals_and_cameras_all_around() ->
 				"法线 %s：必须有一条棱指向摄像头投影" % normal)
 			checked += 1
 	assert_gt(checked, 30, "应该扫过足够多的法线/摄像头组合（实测 %d 个）" % checked)
+
+
+# --- 长方体支持面（v0.2.48）：棱平行/垂直于长方形的边 -------------------------
+
+func test_box_support_aligns_the_crate_edges_to_the_rectangle() -> void:
+	var normal := Vector3.UP
+	var box_basis := Basis(Vector3.UP, deg_to_rad(30.0))     # 长方形绕竖轴转 30°
+	var placed := Crate.align_face_to_box(Basis.IDENTITY, normal, box_basis)
+	var axes := _box_face_axes(box_basis, normal)
+	assert_eq(axes.size(), 2, "长方体的面应有两条边")
+	assert_almost_eq(_best_face_dot(placed, normal), 1.0, EPS,
+		"贴面这一步不能丢：必须有一个面正对法线")
+	assert_almost_eq(_worst_edge_alignment(placed, normal, axes), 1.0, EPS,
+		"方块的棱必须平行/垂直于长方形的两条边（实测最小对齐 %.6f）" % _worst_edge_alignment(
+			placed, normal, axes))
+	assert_almost_eq(_angle_between(Crate.align_face(Basis.IDENTITY, normal), placed),
+		30.0, 0.01, "对齐到转 30° 的长方形只需绕法线转 30°")
+	_assert_orthonormal(placed, "长方体对齐")
+
+
+func test_box_support_picks_the_smallest_of_the_four_alignments() -> void:
+	# 长方形转 50°，方块的棱在 0°/90°：对齐它有 40°（90°→50°）和 50°（0°→50°）两种，
+	# 必须挑 40° 那个，才能既是平行/垂直、又转得最少。
+	var normal := Vector3.UP
+	var box_basis := Basis(Vector3.UP, deg_to_rad(50.0))
+	var placed := Crate.align_face_to_box(Basis.IDENTITY, normal, box_basis)
+	var axes := _box_face_axes(box_basis, normal)
+	assert_almost_eq(_worst_edge_alignment(placed, normal, axes), 1.0, EPS,
+		"棱必须对齐长方形")
+	var yaw := _angle_between(Crate.align_face(Basis.IDENTITY, normal), placed)
+	assert_almost_eq(yaw, 40.0, 0.01,
+		"四个对齐组合里应取转角最小的 40°（实测 %.4f°）" % yaw)
+	assert_lte(yaw, 45.0 + 0.01, "长方体对齐的转角也不会超过 45°")
+
+
+func test_box_support_handles_a_tilted_rectangle() -> void:
+	# 任意倾斜的长方体：法线取它的一个面轴，另外两个轴就是这个面的两条边
+	var box_basis := Basis(Vector3(0.2, 1.0, 0.3).normalized(), deg_to_rad(37.0)) \
+		* Basis(Vector3.UP, deg_to_rad(20.0))
+	var normal := box_basis.y
+	var crate_basis := Basis(Vector3(0.4, -0.2, 1.0).normalized(), deg_to_rad(23.0))
+	var placed := Crate.align_face_to_box(crate_basis, normal, box_basis)
+	var axes := _box_face_axes(box_basis, normal)
+	assert_almost_eq(_best_face_dot(placed, normal), 1.0, EPS,
+		"倾斜长方体的面法线也必须对上")
+	assert_almost_eq(_worst_edge_alignment(placed, normal, axes), 1.0, 0.001,
+		"棱应平行/垂直于倾斜长方体的两条边")
+	var yaw := _angle_between(Crate.align_face(crate_basis, normal), placed)
+	assert_lte(yaw, 45.0 + 0.01, "转角应取四个候选里最小的（实测 %.4f°）" % yaw)
+	_assert_orthonormal(placed, "倾斜长方体对齐")
+
+
+func test_box_support_with_a_degenerate_basis_falls_back_to_the_face() -> void:
+	# 零基 = 不是长方体；这个纯函数本身也应当安全退化成只贴面
+	var normal := Vector3.UP
+	var face := Crate.align_face(Basis.IDENTITY, normal)
+	assert_true(Crate.align_face_to_box(Basis.IDENTITY, normal, Grabbable.NO_SUPPORT).is_equal_approx(face),
+		"没有长方体支持时不该产生 NaN 或乱转")
+
+
+func test_box_basis_of_detects_box_shapes_and_ignores_spheres() -> void:
+	var box_body := StaticBody3D.new()
+	var box_shape := CollisionShape3D.new()
+	box_shape.shape = BoxShape3D.new()
+	box_body.add_child(box_shape)
+	add_child_autofree(box_body)
+	box_body.position = Vector3(1.0, 2.0, 3.0)
+	box_body.rotation = Vector3(0.1, 0.2, 0.3)
+	var box_basis := Grabbable.box_basis_of(box_body)
+	assert_ne(box_basis.determinant(), 0.0, "BoxShape3D 应被识别为长方体")
+	assert_almost_eq(box_basis.y.length(), 1.0, EPS)
+
+	var sphere_body := StaticBody3D.new()
+	var sphere_shape := CollisionShape3D.new()
+	sphere_shape.shape = SphereShape3D.new()
+	sphere_body.add_child(sphere_shape)
+	add_child_autofree(sphere_body)
+	assert_true(Grabbable.box_basis_of(sphere_body).is_equal_approx(Grabbable.NO_SUPPORT),
+		"球不是长方体，应返回零基（让方块回退到摄像头规则）")

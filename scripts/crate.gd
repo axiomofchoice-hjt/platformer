@@ -14,9 +14,10 @@ extends Grabbable
 ##      （用户要求"一边飞到手里一边转，时间一致"）。
 ##   ② **放下时贴住切面**（`placement_basis()`）：射线打到斜面/墙上时，把最接近表面法线的那个面
 ##      转正贴上去——这个面的**面心落在射线的交点**上、面和切面相切（位置 = 交点 + 法线 ×
-##      半边长 + 余量），方块整体在表面外侧。面法线由**表面**定；绕法线剩下的那一个自由度
-##      （v0.2.47）由**摄像头位置**定：把这个面上的两条棱方向（4 条平行棱）里最接近
-##      "落点 → 摄像头"投影的那个转过去，让一条棱尽量指向玩家（见 `align_face_toward()`）。
+##      半边长 + 余量），方块整体在表面外侧。面法线由**表面**定；绕法线剩下的那一个自由度：
+##      落点所在物体是长方体（BoxShape3D，v0.2.48）时，把棱对齐到它的两条面内边，即
+##      **平行/垂直**于这个长方形（`align_face_to_box()`）；否则（球等非长方体）保持 v0.2.47 的
+##      "一条棱尽量指向摄像头投影"（`align_face_toward()`）。
 ##
 ## ② 的"谁最接近就选谁"不需要"这是地面/这是墙"的分别：地面法线朝上、墙法线朝侧面、斜面法线朝
 ## 斜上，都是同一句"把最接近它的那个面转正"。夹角永远 < 55°（六个面里最近的一个轴点积 ≥ 1/√3），
@@ -80,11 +81,33 @@ func aligned_basis(direction: Vector3) -> Basis:
 	return align_face(global_transform.basis, direction)
 
 
-## 放置的完整朝向（v0.2.47）：先把面贴到切面，再让切面上的一条棱尽量指向摄像头。
-## point = 射线落点、eye_position = 摄像头位置；两者相减再投影到切面，
-## 就是"从落点看，摄像头在切面的哪个方向"。
-func placement_basis(point: Vector3, normal: Vector3, eye_position: Vector3) -> Basis:
-	return align_face_toward(global_transform.basis, normal, point, eye_position)
+## 放置的完整朝向：先把面贴到切面，再决定面内朝向（v0.2.48）：
+##   - support_basis 非零（落点所在物体是长方体）→ 棱平行/垂直于它的两条面内边；
+##   - 否则 → 一条棱尽量指向摄像头（v0.2.47）。
+## support_basis 由 Grabbable.box_basis_of() 给；`Grabbable.NO_SUPPORT`（零基）= 不是长方体。
+func placement_basis(point: Vector3, normal: Vector3, eye_position: Vector3,
+		support_basis := Grabbable.NO_SUPPORT) -> Basis:
+	var n := normal.normalized()
+	if support_basis.determinant() != 0.0:
+		return align_face_to_box(global_transform.basis, n, support_basis)
+	return align_face_toward(global_transform.basis, n, point, eye_position)
+
+
+## 贴面后切面内的两条棱方向（u, v）。face 有一个轴正好是法线，另外两个就是这两条；
+## 先找哪个轴是法线，剩下的两个才参与面内朝向的比较。
+static func _in_plane_axes(face: Basis, normal: Vector3) -> Array[Vector3]:
+	var aligned := face.x
+	var u := face.y
+	var v := face.z
+	if absf(face.y.dot(normal)) > absf(aligned.dot(normal)):
+		aligned = face.y
+		u = face.z
+		v = face.x
+	if absf(face.z.dot(normal)) > absf(aligned.dot(normal)):
+		aligned = face.z
+		u = face.x
+		v = face.y
+	return [u, v]
 
 
 ## 纯函数版（见 `placement_basis()`）：先 `align_face()` 把最近的面转到 normal 上，
@@ -111,27 +134,64 @@ static func align_face_toward(basis: Basis, normal: Vector3, point: Vector3,
 		return face
 	planar = planar.normalized()
 
-	# face 有一个轴正好是 n，另外两个轴就是切面内的两条棱方向（每轴 ± 共 4 条）。
-	# 先找哪个轴是法线，剩下的两个才参与"指向摄像头"的比较。
-	var aligned := face.x
-	var u := face.y
-	var v := face.z
-	if absf(face.y.dot(n)) > absf(aligned.dot(n)):
-		aligned = face.y
-		u = face.z
-		v = face.x
-	if absf(face.z.dot(n)) > absf(aligned.dot(n)):
-		aligned = face.z
-		u = face.x
-		v = face.y
-
-	var best := u
-	for candidate in [u, -u, v, -v]:
+	var axes := _in_plane_axes(face, n)
+	var best := axes[0]
+	for candidate in [axes[0], -axes[0], axes[1], -axes[1]]:
 		if candidate.dot(planar) > best.dot(planar):
 			best = candidate
 	# 绕 n 的有符号转角：把 best 转到 planar。世界空间左乘，面法线保持为 n。
 	var angle := atan2(n.dot(best.cross(planar)), best.dot(planar))
 	return Basis(n, angle) * face
+
+
+## 纯函数版（v0.2.48）：贴面后把棱对齐到长方体支持面的两条边。
+## support_basis 是长方体碰撞形状的世界姿态；这个面的法线已经由 normal 给出，
+## 所以只取与 normal 垂直的两条轴 a/b 当长方形的边。方块贴面后的两条棱是 u/v，
+## 在 (u→±a/±b, v→±a/±b) 的组合里挑转角最小的那个——结果就是棱与长方形的边
+## 平行/垂直，而且转角 ≤45°（两组正交方向之间必有一对夹角 ≤45°）。
+static func align_face_to_box(basis: Basis, normal: Vector3, support_basis: Basis) -> Basis:
+	var n := normal.normalized()
+	var face := align_face(basis, n)
+
+	# 先找支持面里与法线最平行的那个轴（它就是面的法线轴），另外两个才是矩形的边。
+	# 不能简单地"取前两个投影"：法线稍微偏离轴时，法线轴自己也会留下一点投影，
+	# 会把真正的边挤掉。
+	var box_axes: Array[Vector3] = [support_basis.x, support_basis.y, support_basis.z]
+	var normal_index := 0
+	for i in 3:
+		if absf(box_axes[i].dot(n)) > absf(box_axes[normal_index].dot(n)):
+			normal_index = i
+	var a := Vector3.ZERO
+	var b := Vector3.ZERO
+	for i in 3:
+		if i == normal_index:
+			continue
+		var planar := box_axes[i] - n * box_axes[i].dot(n)
+		if planar.length_squared() < 0.000001:
+			continue
+		planar = planar.normalized()
+		if a.is_zero_approx():
+			a = planar
+		elif b.is_zero_approx():
+			b = planar
+	if a.is_zero_approx() or b.is_zero_approx():
+		return face
+	# 投影误差可能让 a/b 差一点点不正交；用 b 去掉 a 的分量，退化就放弃
+	var b_ortho := b - a * b.dot(a)
+	if b_ortho.length_squared() < 0.5:
+		return face
+	b = b_ortho.normalized()
+
+	var axes := _in_plane_axes(face, n)
+	var best_angle := INF
+	for crate_axis in axes:
+		for target in [a, -a, b, -b]:
+			var angle := atan2(n.dot(crate_axis.cross(target)), crate_axis.dot(target))
+			if absf(angle) < absf(best_angle):
+				best_angle = angle
+	if not is_finite(best_angle):
+		return face
+	return Basis(n, best_angle) * face
 
 
 ## **抓在手里时正对屏幕**：相机坐标系里的姿态固定 = 单位阵（相机系 +Z 朝屏幕里，所以方块的

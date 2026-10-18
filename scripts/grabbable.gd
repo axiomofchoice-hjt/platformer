@@ -36,6 +36,11 @@ const HIGHLIGHT_LIGHTEN := 0.35
 ## 正好贴住会被重叠检测判成碰撞，那样所有贴面放置都会失败（见 query_shape）。
 const PLACE_CLEARANCE := 0.04
 
+## "落点所在物体不是长方体"的哨兵基：**零矩阵**（行列式 0），不是 Godot 默认的 `Basis()`
+## ——`Basis()` 是单位阵！如果拿它当哨兵，球面支持会被误认成"朝世界轴的长方体"，
+## 于是球上放置会错误地按世界轴对齐。`box_basis_of()` 找不到 BoxShape3D 时返回这个。
+const NO_SUPPORT := Basis(Vector3.ZERO, Vector3.ZERO, Vector3.ZERO)
+
 ## 这颗道具能不能被玩家抓起（v0.2.35）。false = **另一种球**：不能被拿。
 ##
 ## 实现只有一件事——`_ready` 里**不加入可抓取组**。因为"什么算可抓取"全项目只有一处定义
@@ -282,10 +287,31 @@ func aligned_basis(_direction: Vector3) -> Basis:
 
 
 ## 放置时的完整朝向：先把一个面转正贴到切面（`aligned_basis`），再决定绕法线的面内朝向。
-## 默认只做第一步（球朝向无意义）；方块覆盖它（Crate.placement_basis），让切面上的一条棱
-## 尽量指向摄像头。eye_position 是摄像头位置，point 是射线落点（两者一起定"朝哪看"）。
-func placement_basis(_point: Vector3, normal: Vector3, _eye_position: Vector3) -> Basis:
+## 默认只做第一步（球朝向无意义）；方块覆盖它（Crate.placement_basis）：
+##   - 落点所在物体是长方体（support_basis 非零）→ 棱对齐到长方形的两条边（v0.2.48）；
+##   - 否则 → 一条棱尽量指向摄像头（v0.2.47）。
+## support_basis = 落点所在碰撞体的世界姿态（`box_basis_of()` 给的）；`NO_SUPPORT`（零基）
+## = 不是长方体。
+func placement_basis(_point: Vector3, normal: Vector3, _eye_position: Vector3,
+		_support_basis := NO_SUPPORT) -> Basis:
 	return aligned_basis(normal)
+
+
+## 落点所在碰撞体如果是一个长方体（BoxShape3D），返回它碰撞形状的世界姿态（去掉缩放）；
+## 不是长方体（球、胶囊等）或没有碰撞体时返回 `NO_SUPPORT`（零基，不是 `Basis()`）。
+##
+## 为什么看碰撞形状而不是节点：关卡里的白盒、平台、墙、坡道全是带 BoxShape3D 的
+## StaticBody3D，方块自己是带 BoxShape3D 的 RigidBody3D——"这个面是不是长方形"只能由
+## 形状回答。当前项目每个刚体只有一个碰撞形状，所以取第一个 BoxShape3D 就够；以后有多形状的
+## 物体要按射线命中的 shape index 细分（`RayCast3D.get_collider_shape()`）。
+static func box_basis_of(collider: CollisionObject3D) -> Basis:
+	if collider == null:
+		return NO_SUPPORT
+	for child in collider.find_children("*", "CollisionShape3D", true, false):
+		var shape_node := child as CollisionShape3D
+		if shape_node.shape is BoxShape3D:
+			return shape_node.global_transform.basis.orthonormalized()
+	return NO_SUPPORT
 
 
 ## 手持期间"我该以什么姿态待在手里"，用**相机坐标系**表达（和位置目标同一套坐标：
@@ -299,16 +325,18 @@ func held_basis_local(camera_basis: Basis) -> Basis:
 
 
 ## 把"视线与障碍的交点 point + 表面法线 normal"变成"我放下后的位姿"：
-## 朝向 = placement_basis(point, normal, eye_position)，位置 = 交点 + 法线 × (支撑半径 + 余量)。
+## 朝向 = placement_basis(point, normal, eye_position, support_basis)，
+## 位置 = 交点 + 法线 × (支撑半径 + 余量)。
 ##   - 球：支撑半径 = 半径 ⇒ 球心离面一个半径，球面与切面相切；
 ##   - 方块：支撑半径 = 被转正的那个面的半厚 ⇒ **这个面的面心正好落在交点处**，
 ##     且这个面躺在切面里（面法线 = normal），方块整体在表面外侧。
-## eye_position = 摄像头位置：方块用它决定面内朝向（一条棱指向摄像头），球忽略。
-## 省略时传 INF，方块退化成只对齐面法线（给不关心面内朝向的调用方留的兼容路径）。
+## eye_position = 摄像头位置；support_basis = 落点所在长方体的世界姿态（`box_basis_of()`）。
+## 两者用途不同：支持面是长方体时优先按它的棱对齐，否则才看摄像头（见 placement_basis）。
+## 省略时分别传 INF / 零基，方块退化成只对齐面法线（给不关心面内朝向的调用方留的兼容路径）。
 func placement_pose(point: Vector3, normal: Vector3,
-		eye_position := Vector3.INF) -> Transform3D:
+		eye_position := Vector3.INF, support_basis := NO_SUPPORT) -> Transform3D:
 	var n := normal.normalized()
-	var basis := placement_basis(point, n, eye_position)
+	var basis := placement_basis(point, n, eye_position, support_basis)
 	return Transform3D(basis, point + n * (support(basis, n) + PLACE_CLEARANCE))
 
 
