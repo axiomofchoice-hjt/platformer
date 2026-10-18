@@ -285,6 +285,40 @@ func test_headbutting_the_crate_from_below_knocks_it_away() -> void:
 		"方块被顶起后应明显翻转（实测转过 %.1f°）" % most_rotated)
 
 
+## 走路推地上的方块不能把它"顶离地面 + 翻转"（v0.2.53）。
+## 旧判据用 `push_dir.y > 0` 决定"顶撞是否作用在接触点"：行走时胶囊体与方块侧面接触的法线
+## y 只有 −4e-6 量级的浮点噪声，于是水平冲量被作用在方块顶边（接触点 y=0.993，比质心高
+## 0.49m）→ 力矩 8.05 rad/s，方块跳起 0.3775m、翻转 179.5°（用户：「短按 w 走向地上的方块，
+## 方块有概率向前跳起来并旋转」）。现在要求 push_dir.y > 0.5（推力至少 45° 朝上）才算顶撞。
+func test_walking_into_the_crate_does_not_pop_it_up() -> void:
+	await _setup()
+	var start_y := _crate.global_position.y
+	var start_z := _crate.global_position.z
+	var start_basis := _crate.global_transform.basis
+	var highest := start_y
+	var fastest_spin := 0.0
+	var most_rotated := 0.0
+	Input.action_press("move_forward")
+	for i in 120:
+		await wait_physics_frames(1)
+		if i == 12:
+			Input.action_release("move_forward")
+		highest = maxf(highest, _crate.global_position.y)
+		fastest_spin = maxf(fastest_spin, _crate.angular_velocity.length())
+		most_rotated = maxf(most_rotated, rad_to_deg(
+			start_basis.get_rotation_quaternion().angle_to(
+				_crate.global_transform.basis.get_rotation_quaternion())))
+
+	assert_lt(_crate.global_position.z, start_z - 0.3,
+		"走路撞上去仍应把方块推走（实测推了 %.3f m）" % (start_z - _crate.global_position.z))
+	assert_lt(highest - start_y, 0.05,
+		"走路推方块不该把它顶离地面（实测最高 +%.3f m）" % (highest - start_y))
+	assert_lt(fastest_spin, 1.0,
+		"走路推方块不该给它翻转的角速度（实测最大 %.2f rad/s）" % fastest_spin)
+	assert_lt(most_rotated, 5.0,
+		"走路推方块不该让它翻转（实测转过 %.1f°）" % most_rotated)
+
+
 func test_player_can_stand_on_the_crate() -> void:
 	# 边长 1m 正好在玩家跳高 1.27m 之内：它是能踩的台阶。这条同时钉住"方块在 Layer 2、
 	# 玩家的 platform_floor_layers 不含它"之后仍**能站**（不当移动平台 ≠ 不能站）

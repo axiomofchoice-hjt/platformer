@@ -40,6 +40,14 @@ extends CharacterBody3D
 ## 推动撞到的刚体的强度（1.0 = 一帧内让物体达到玩家的推动速度）
 @export_range(0.0, 1.0, 0.05) var push_gain := 1.0
 
+## 冲量作用在**接触点**（而不是质心）所需的最小"向上占比"：push_dir.y 要超过它才算"顶撞"。
+## 0.5 = 推力至少 45° 朝上（法线至少 45° 朝下），也就是玩家确实在物体的下面往上顶。
+## 不能写成 > 0：行走推地上的方块时，胶囊体与方块侧面接触的法线 y 只有 −4e-6 量级的浮点噪声，
+## 旧判据会把它当成"顶撞"，于是一条**水平**冲量被作用在方块顶边（接触点 y=0.993，比质心高
+## 0.49m）→ 力矩 8.05 rad/s，方块跳起来 0.3775m 并翻转 179.5°（v0.2.53 修；用户报告
+## 「短按 w 走向地上的方块，方块有概率向前跳起来并旋转」，"有概率"就是噪声符号的随机性）。
+const CONTACT_POINT_PUSH_MIN_UP := 0.5
+
 ## 把道具挪出玩家胶囊体时留的余量（放下/放置都用它，见 _clear_of_player）
 const CAPSULE_CLEARANCE := 0.02
 ## 落点不合法时返回的哨兵位姿（origin = INF）：用 `origin.is_finite()` 判有没有落点
@@ -223,7 +231,7 @@ func _push_rigid_bodies(pre_velocity: Vector3) -> void:
 		body.sleeping = false
 		# 冲量 = 质量 × 速度增量，所以实际速度增量是 delta_v × push_gain。
 		var impulse := push_dir * body.mass * delta_v * push_gain
-		if push_dir.y > 0.0:
+		if push_dir.y > CONTACT_POINT_PUSH_MIN_UP:
 			# 顶撞在**接触点**施力（相对刚体原点的全局偏移）：头顶方块的底面/边缘本来就该把它顶翻，
 			# 中心冲量只会让它笔直上升、一点不转（v0.2.52 用户反馈「还是头顶方块，方块就是中心
 			# 受力，没有旋转」）。水平推仍用中心冲量：玩家推方块是"贴着地面滑"，接触点在胸口高度、
