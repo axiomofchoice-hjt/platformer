@@ -67,6 +67,16 @@ func _best_face_dot(basis: Basis, direction: Vector3) -> float:
 	return best
 
 
+## 位姿下实际立方体（半边长 half）的最低角 y——用来判断方块/预览有没有沉进地面
+func _lowest_corner_y(pose: Transform3D, half := HALF) -> float:
+	var lowest := INF
+	for sx in [-1.0, 1.0]:
+		for sy in [-1.0, 1.0]:
+			for sz in [-1.0, 1.0]:
+				lowest = minf(lowest, (pose * Vector3(sx * half, sy * half, sz * half)).y)
+	return lowest
+
+
 ## 切面内的 4 条棱方向（±u、±v）里与 direction 最贴合的那个的点积。
 ## 只取与法线垂直的轴：另外两个方向是立着的棱（与法线平行），不在切面里。
 func _best_in_plane_edge_dot(basis: Basis, normal: Vector3, direction: Vector3) -> float:
@@ -708,6 +718,36 @@ func test_clicking_while_holding_places_the_crate_against_a_wall() -> void:
 		"落点应正对视线（实测 y=%.2f）" % _crate.global_position.y)
 	assert_almost_eq(_best_face_dot(_crate.global_transform.basis, Vector3.BACK), 1.0, 0.01,
 		"贴墙的那个面法线应水平朝 +z")
+
+
+func test_wall_placement_is_rejected_when_the_crate_would_sink_below_the_floor() -> void:
+	# v0.2.49：看墙足够低时，方块的底部会低于地面（比看地时的底部 0 还低）。
+	# 以前落点查询形状缩了 4cm，这个容差会让"底部已经扎进地板"的落点通过；
+	# 现在用实际尺寸查、并排除支撑面本身，所以必须拒绝（预览也不显示）。
+	await _setup()
+	_make_block(Vector3(0, 2.0, -3.0), Vector3(4, 4, 0.5))
+	await wait_physics_frames(2)
+	await _grab_and_pitch(deg_to_rad(-22.5))    # 墙面 z=-2.75、眼高 1.62 → 交点 y≈0.481
+	var cam: Camera3D = _player.get_node("Camera3D")
+	var ray: RayCast3D = _player.get_node("Camera3D/GrabRay")
+	ray.force_raycast_update()
+	var hit := ray.get_collision_point()
+	var normal := ray.get_collision_normal()
+	assert_almost_eq(normal.dot(Vector3.BACK), 1.0, 0.01, "这条用例必须看墙")
+
+	var support := Grabbable.box_basis_of(ray.get_collider() as CollisionObject3D)
+	var candidate: Transform3D = _crate.placement_pose(
+		hit, normal, cam.global_position, support)
+	var bottom := _lowest_corner_y(candidate)
+	assert_lt(bottom, -0.001,
+		"这个俯角下实际方块底部应低于地面（实测 %.4f）" % bottom)
+	assert_false(_player._placement_pose().origin.is_finite(),
+		"方块底部低于地面时不该有合法落点")
+	assert_false(_preview().visible, "方块底部低于地面时不该显示预览")
+
+	_click_again()
+	await wait_physics_frames(1)
+	assert_true(_player.is_holding(), "方块底部低于地面时按左键不该放出去")
 
 
 func test_placing_on_a_ramp_lies_flat_on_the_tangent_plane() -> void:

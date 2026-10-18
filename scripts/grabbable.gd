@@ -340,23 +340,23 @@ func placement_pose(point: Vector3, normal: Vector3,
 	return Transform3D(basis, point + n * (support(basis, n) + PLACE_CLEARANCE))
 
 
-## 落点重叠查询用的形状：真正的形状**缩小** PLACE_CLEARANCE、margin 归零。
-## 为什么缩小：落点是"正好贴住目标表面"的，而物理引擎判定接触带一个 Shape3D.margin 的余量
-## （默认 0.04），拿实际尺寸去测的话所有贴面放置都会被判成碰撞、永远放不下去。
-## 球缩半径、方块三个方向各缩 2×PLACE_CLEARANCE（保守：贴面方向留够，切向也不多占）。
-func query_shape() -> Shape3D:
+## 落点重叠查询用的形状：margin 归零，并按 clearance 缩小（默认 PLACE_CLEARANCE）。
+## `clearance = 0` 就是**实际尺寸**——v0.2.49 起落点检查用它做严格判定，避免方块底部
+## 借"缩小 4cm"的容差扎进地板；支撑面本身在查询里排除，所以贴面的 4cm 余量不会被误判。
+## 球缩半径、方块三个方向各缩 2×clearance（保守：贴面方向留够，切向也不多占）。
+func query_shape(clearance := PLACE_CLEARANCE) -> Shape3D:
 	if _shape is SphereShape3D:
 		var sphere := SphereShape3D.new()
-		sphere.radius = maxf((_shape as SphereShape3D).radius - PLACE_CLEARANCE, 0.05)
+		sphere.radius = maxf((_shape as SphereShape3D).radius - clearance, 0.05)
 		sphere.margin = 0.0
 		return sphere
 	if _shape is BoxShape3D:
 		var size := (_shape as BoxShape3D).size
 		var shrunk := BoxShape3D.new()
 		shrunk.size = Vector3(
-			maxf(size.x - PLACE_CLEARANCE * 2.0, 0.05),
-			maxf(size.y - PLACE_CLEARANCE * 2.0, 0.05),
-			maxf(size.z - PLACE_CLEARANCE * 2.0, 0.05))
+			maxf(size.x - clearance * 2.0, 0.05),
+			maxf(size.y - clearance * 2.0, 0.05),
+			maxf(size.z - clearance * 2.0, 0.05))
 		shrunk.margin = 0.0
 		return shrunk
 	return _shape

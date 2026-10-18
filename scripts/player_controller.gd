@@ -311,18 +311,25 @@ func _update_place_preview() -> void:
 	else:
 		_place_preview.visible = false
 
-## 落点是否放得下：用道具自己的形状（缩小 PLACE_CLEARANCE、margin 归零，见 Grabbable.query_shape）
-## 做一次形状查询，mask = 地形层 1 + 道具层 2，**只排除手里的道具**——玩家自己是层 1、不排除，
-## 所以"落点与玩家重叠"由同一个查询一起判掉，②③ 是一条路径、两种道具共用。
-## 为什么查询形状要比落点本身小 0.04m：落点已经离目标面 0.04m 了，若拿实际尺寸去测，
-## "正好贴住"会被引擎的 Shape3D.margin 余量判成碰撞，那样所有贴面放置都会失败。
+## 落点是否放得下：用道具**实际尺寸**的形状（`query_shape(0.0)`，margin 归零）做一次查询，
+## mask = 地形层 1 + 道具层 2。排除两样东西：
+##   ① 手里的道具自己（它悬在镜头前，不是落点障碍）；
+##   ② **射线命中的支撑物**（墙/地板/坡道…）——落点本来就离它的表面 PLACE_CLEARANCE，
+##      支撑面自身的 Shape3D.margin 余量会把这 4cm 判成接触；排除它以后就能用实际尺寸，
+##      于是"方块底部扎进地板"这种真实重叠会被下面的其它地形抓住（v0.2.49 修的：
+##      以前查询形状缩了 4cm，方块底部可以借这个容差沉进地板而不被拒绝）。
+## 玩家自己是层 1、不排除，所以"落点与玩家重叠"由同一个查询一起判掉。
 func _is_place_spot_clear(pose: Transform3D) -> bool:
 	var query := PhysicsShapeQueryParameters3D.new()
-	query.shape = _held.query_shape()
+	query.shape = _held.query_shape(0.0)
 	query.transform = pose
 	query.collision_mask = 3           # 地形层 1 + 道具层 2（玩家也在层 1，故意不排除）
 	query.collide_with_areas = false
-	query.exclude = [_held.get_rid()]
+	var excluded: Array[RID] = [_held.get_rid()]
+	var support := _grab_ray.get_collider() as CollisionObject3D
+	if support != null:
+		excluded.append(support.get_rid())
+	query.exclude = excluded
 	return get_world_3d().direct_space_state.intersect_shape(query, 1).is_empty()
 
 ## "可抓取"提示：准星指着可抓取的道具、且它在抓取距离内（射线只走 grab_range）时，把它提亮成
