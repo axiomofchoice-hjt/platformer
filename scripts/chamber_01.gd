@@ -65,6 +65,7 @@ func _ready() -> void:
 	_build_tether_ball()
 	_build_lights()
 	_build_version_label()
+	_watch_player()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -75,6 +76,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		_save_screenshot()
 	elif key.keycode == KEY_F3:
 		_toggle_record()
+	elif key.keycode == KEY_R and _player_dead:
+		get_tree().reload_current_scene()
 
 
 ## 记录时长上限（秒）：到点自动停，免得忘了关把文件写大。
@@ -307,6 +310,47 @@ func _build_version_label() -> void:
 	_record_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layer.add_child(_record_label)
 	add_child(layer)
+
+
+## 玩家被两个对向的物体夹住时切失败状态（v0.2.61）：压停 + 红屏提示 + R 重开。
+## 判定在 player_controller 里（见那边的长注释），这里只管"死给你看"。
+var _player_dead := false
+
+
+func _watch_player() -> void:
+	var player := get_node_or_null("Player")
+	if player != null and player.has_signal("crushed"):
+		player.crushed.connect(_on_player_crushed)
+
+
+func _on_player_crushed() -> void:
+	if _player_dead:
+		return
+	_player_dead = true
+	var layer := CanvasLayer.new()
+	layer.name = "FailOverlay"
+	layer.layer = 20
+	var tint := ColorRect.new()
+	tint.color = Color(0.25, 0.0, 0.0, 0.45)
+	tint.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	tint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(tint)
+	var label := Label.new()
+	label.name = "Message"
+	label.text = "被压碎了\n\n按 R 重开"
+	label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	label.add_theme_font_size_override("font_size", 42)
+	label.add_theme_color_override("font_color", Color(1.0, 0.95, 0.95))
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(label)
+	add_child(layer)
+	print("玩家被夹住了：失败（按 R 重开）")
+
+
+func is_player_dead() -> bool:
+	return _player_dead
 
 
 func _build_lights() -> void:

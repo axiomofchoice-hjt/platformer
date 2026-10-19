@@ -75,6 +75,13 @@ var _held_shadow_backup: Dictionary[GeometryInstance3D, int] = {}
 var _pitch := 0.0
 ## 相机在玩家局部空间里的偏移（= 场景里的眼高 1.62m），_ready 时从场景读一次
 var _eye_offset := Vector3.ZERO
+## 被夹（压碎）判定的连续帧数与死亡状态（v0.2.61）
+const CRUSH_FRAMES := 3
+var _crush_frames := 0
+var _dead := false
+## 被两个对向物体夹住、玩家被压碎时发出（chamber_01 接它，切失败状态）
+signal crushed
+
 ## 手动插值用的两个物理位置快照（上一步 / 当前步，都是玩家节点位置）
 var _prev_physics_position := Vector3.ZERO
 var _curr_physics_position := Vector3.ZERO
@@ -106,10 +113,14 @@ func _ready() -> void:
 	add_child(_place_preview)
 
 func _unhandled_input(event: InputEvent) -> void:
+	if _dead:
+		return
 	if event is InputEventMouseMotion:
 		apply_mouse_look(event.relative)
 
 func _physics_process(delta: float) -> void:
+	if _update_crush():
+		return
 	# 每帧都施加重力。若写成 if not is_on_floor()，反弹帧之后那一帧 is_on_floor() 仍为真，
 	# 会漏掉一次重力，每次弹跳白赚 g*dt，把 95% 的损失补回来，收敛成永不停止的恒定弹跳。
 	velocity.y -= gravity * delta
@@ -185,6 +196,76 @@ func _follow_held(delta: float) -> void:
 			_camera.global_transform * _held_local)
 	else:
 		_held.global_position = _camera.global_transform * _held_local
+
+## --- 被夹（压碎）----------------------------------------------------------------
+##
+## 判定（v0.2.61）：① 玩家的胶囊与某个**道具**（layer 2）重叠；② 从道具中心指向玩家的方向
+## 上、玩家的**另一侧**有支撑（地板/墙/别的道具）。两条同时成立才算"被两个对向的物体夹住"。
+##
+## 为什么这样判：实机里玩家被砸时，`move_and_slide` 的穿透恢复会把他**瞬移**出去（实测方块砸头
+## 位移 0.801m、球砸头**向下 1.0m 穿过地板**），这不能靠"接触法线"抓——那一下根本不出现在
+## `get_slide_collision()` 里（只有地板那条）。所以用形状查询直接看"有没有和道具重叠"。
+## 验证（`build/.tmp-check/probe_crush2.gd`）：站地上被方块砸 **12/90 帧**、靠墙被滚球撞
+## **8/120 帧**命中；正常走过去顶方块、站在方块上、空地上被球撞 **0 帧**（不会误杀）。
+##
+## 连续 CRUSH_FRAMES 帧才判死：避免"擦一下"就死（60Hz 下 3 帧 = 50ms）。
+func _update_crush() -> bool:
+	if _dead:
+		return true
+	if not _overlaps_a_prop():
+		_crush_frames = 0
+		return false
+	_crush_frames += 1
+	if _crush_frames < CRUSH_FRAMES:
+		return false
+	_die()
+	return true
+
+## 胶囊与道具重叠，且被挤向的那一侧有支撑 → 被夹。返回 true 表示这一帧"被夹"
+func _overlaps_a_prop() -> bool:
+	var space := get_world_3d().direct_space_state
+	var center := _capsule_node.global_position
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = _capsule
+	query.transform = Transform3D(Basis(), center)
+	query.collision_mask = 2
+	query.exclude = [get_rid()]
+	for hit in space.intersect_shape(query, 8):
+		var body := hit.get("collider") as RigidBody3D
+		if body == null:
+			continue
+		var direction := center - body.global_position
+		if direction.length_squared() < 0.0001:
+			continue
+		direction = direction.normalized()
+		# 胶囊在这个方向上的支撑距离（朝下时是 0.9、水平时是 0.3）
+		var reach := _capsule.radius \
+			+ (_capsule.height * 0.5 - _capsule.radius) * absf(direction.y)
+		var sphere := SphereShape3D.new()
+		sphere.radius = 0.06
+		var probe := PhysicsShapeQueryParameters3D.new()
+		probe.shape = sphere
+		probe.transform = Transform3D(Basis(), center + direction * (reach + 0.02))
+		probe.collision_mask = 3          # 地形 1 + 道具 2
+		probe.exclude = [get_rid()]
+		if not space.intersect_shape(probe, 1).is_empty():
+			return true
+	return false
+
+## 被压碎：停掉物理/视角，把鼠标还给玩家，通知关卡切失败状态
+func _die() -> void:
+	if _dead:
+		return
+	_dead = true
+	velocity = Vector3.ZERO
+	set_physics_process(false)
+	set_process(false)
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	crushed.emit()
+
+func is_dead() -> bool:
+	return _dead
+
 
 ## --- 与弹跳方块的接触 ---------------------------------------------------------
 ##

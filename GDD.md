@@ -1,6 +1,6 @@
 # GDD：platformer（工作名）
 
-> 版本：v0.2.60（逐版本变更见 [`CHANGELOG.md`](CHANGELOG.md)——每个改动是谁提的、改了什么旋钮、实测数据、反向验证都记在那里）
+> 版本：v0.2.61（逐版本变更见 [`CHANGELOG.md`](CHANGELOG.md)——每个改动是谁提的、改了什么旋钮、实测数据、反向验证都记在那里）
 > 类型：单人 3D 第一人称机关解谜（Portal 风）
 > 平台：Windows（PC）
 > 引擎：Godot 4.7.1（GDScript，Mobile 渲染器）
