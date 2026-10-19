@@ -21,6 +21,31 @@ func test_floor_exists_and_player_stands_on_it() -> void:
 
 ## 左上角必须有版本号，且它显示的就是 project.godot 里那一个（v0.2.58 加）。
 ## 这条用例挡的是"版本号写死在两个地方、各说各的"——实机反馈时它是我唯一的依据。
+## F3 记录器（v0.2.59）：开 → 跑几帧 → 关，文件里要有 18 列的表头和数据行。
+## 它是排查"道具被玩家推动/转动"唯一的实机证据来源，坏了就等于又回到靠猜。
+func test_the_prop_recorder_writes_a_csv() -> void:
+	var chamber := _spawn_chamber_with_player()
+	await wait_physics_frames(5)
+	chamber._toggle_record()
+	var path: String = chamber._record_path
+	assert_ne(path, "", "记录器应给出文件路径")
+	await wait_physics_frames(5)
+	chamber._toggle_record()
+	var file := FileAccess.open(path, FileAccess.READ)
+	assert_not_null(file, "记录文件应可读（%s）" % path)
+	if file == null:
+		return
+	var header := file.get_csv_line()
+	assert_eq(header.size(), 18, "表头应有 18 列（frame/name/位姿/速度/玩家位置）")
+	assert_eq(header[1], "name")
+	var rows := 0
+	while not file.eof_reached():
+		var line := file.get_csv_line()
+		if line.size() >= 18 and line[0] != "":
+			rows += 1
+	assert_gt(rows, 0, "至少应写进一帧数据（实测 %d 行）" % rows)
+
+
 func test_the_version_label_shows_the_project_version() -> void:
 	var chamber := _spawn_chamber()
 	await wait_physics_frames(2)

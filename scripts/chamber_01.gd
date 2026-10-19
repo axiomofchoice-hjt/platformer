@@ -3,6 +3,8 @@ extends Node3D
 ## 白盒试炼场。场景文件里只放玩家、球、方块、环境光和太阳，其余几何体全部在这里用代码生成。
 ##
 ## F12 = 把当前画面存成 platformer_shot_N.png（无头环境看不到画面，实机留证只能靠它）。
+## F3 = 把场上每个刚体道具**每物理帧**的位姿/速度写进 exe 同目录的 CSV（v0.2.59）。
+## 起因：用户报"绿块上的方块能被推动/转动"，但脚本化场景（21 组）都量不出推力——只能用实机数据。
 ## v0.2.21 删掉了排查"深色残影"期间临时加的 F1~F4（灯光投影开关 / 球隐藏 / 5 秒诊断记录 /
 ## 自发光档位轮换）：结论早已定案（见 CHANGELOG v0.2.16），而"球在画面里到底在哪"现在由
 ## test_ball_grab.gd 的精确轮廓用例在无头环境里自动算，不再需要实机记录。需要时从 git 历史取回。
@@ -67,8 +69,90 @@ func _ready() -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	var key := event as InputEventKey
-	if key != null and key.pressed and key.echo == false and key.keycode == KEY_F12:
+	if key == null or not key.pressed or key.echo:
+		return
+	if key.keycode == KEY_F12:
 		_save_screenshot()
+	elif key.keycode == KEY_F3:
+		_toggle_record()
+
+
+## 记录时长上限（秒）：到点自动停，免得忘了关把文件写大。
+const RECORD_SECONDS := 30.0
+## 记录中的刚体道具（开始记录时抓一次；中途新生成的道具不会进来，够用）
+var _record_bodies: Array[RigidBody3D] = []
+var _record: FileAccess
+var _record_frame := 0
+var _record_path := ""
+var _record_label: Label
+## 记录状态行的剩余显示帧数（停止后把"已保存 xxx.csv"留 4 秒）
+var _record_status_left := 0
+
+
+## F3：开始/停止记录。写的是**物理帧**（与渲染帧无关），每行一个道具：
+## frame, name, px,py,pz, qx,qy,qz,qw, vx,vy,vz, wx,wy,wz, player_x,player_y,player_z
+## 位置/四元数/线速度/角速度都是世界空间的，直接看角速度那一列就知道"什么时候开始转、绕哪个轴"。
+func _toggle_record() -> void:
+	if _record != null:
+		_record.close()
+		_record = null
+		print("F3 记录结束：%s（%d 帧）" % [_record_path, _record_frame])
+		if _record_label != null:
+			_record_label.text = "已保存 %s（%d 帧，F3 再录）" % [
+				_record_path.get_file(), _record_frame]
+			_record_status_left = 240
+		return
+	_record_path = OS.get_executable_path().get_base_dir().path_join(
+		"platformer_props_%d.csv" % Time.get_unix_time_from_system())
+	_record = FileAccess.open(_record_path, FileAccess.WRITE)
+	if _record == null:
+		_record_path = OS.get_user_data_dir().path_join("platformer_props.csv")
+		_record = FileAccess.open(_record_path, FileAccess.WRITE)
+		if _record == null:
+			print("F3 记录失败：写不了文件（%s）" % _record_path)
+			return
+	_record.store_csv_line(PackedStringArray(["frame", "name", "px", "py", "pz",
+		"qx", "qy", "qz", "qw", "vx", "vy", "vz", "wx", "wy", "wz",
+		"player_x", "player_y", "player_z"]))
+	_record_bodies.clear()
+	for child in find_children("*", "RigidBody3D", true, false):
+		_record_bodies.append(child as RigidBody3D)
+	_record_frame = 0
+	print("F3 记录开始：%s（%d 个刚体道具，最多 %.0f 秒）" % [
+		_record_path, _record_bodies.size(), RECORD_SECONDS])
+	if _record_label != null:
+		_record_label.text = "● 记录中（F3 停止）"
+
+
+func _physics_process(_delta: float) -> void:
+	if _record_status_left > 0:
+		_record_status_left -= 1
+		if _record_status_left == 0 and _record == null and _record_label != null:
+			_record_label.text = ""
+	if _record == null:
+		return
+	_record_frame += 1
+	var player_pos := Vector3.ZERO
+	var player := get_node_or_null("Player") as Node3D
+	if player != null:
+		player_pos = player.global_position
+	for body in _record_bodies:
+		if not is_instance_valid(body):
+			continue
+		var xform := body.global_transform
+		var q := xform.basis.get_rotation_quaternion()
+		var v := body.linear_velocity
+		var w := body.angular_velocity
+		_record.store_csv_line(PackedStringArray([
+			str(_record_frame), str(body.name),
+			"%.6f" % xform.origin.x, "%.6f" % xform.origin.y, "%.6f" % xform.origin.z,
+			"%.6f" % q.x, "%.6f" % q.y, "%.6f" % q.z, "%.6f" % q.w,
+			"%.6f" % v.x, "%.6f" % v.y, "%.6f" % v.z,
+			"%.6f" % w.x, "%.6f" % w.y, "%.6f" % w.z,
+			"%.6f" % player_pos.x, "%.6f" % player_pos.y, "%.6f" % player_pos.z]))
+	if _record_frame >= int(RECORD_SECONDS * Engine.physics_ticks_per_second):
+		print("F3 记录达到 %.0f 秒上限，自动停止" % RECORD_SECONDS)
+		_toggle_record()
 
 
 ## 让物理和渲染同步：物理频率直接取显示器刷新率（拿不到就保持项目里的 60Hz）。
@@ -214,6 +298,14 @@ func _build_version_label() -> void:
 	label.add_theme_color_override("font_color", Color(0.25, 0.25, 0.25, 0.6))
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layer.add_child(label)
+	# 记录状态行（F3）：开着的时候红字提示，停止后显示文件名、4 秒后淡出
+	_record_label = Label.new()
+	_record_label.name = "RecordLabel"
+	_record_label.position = Vector2(10.0, 26.0)
+	_record_label.add_theme_font_size_override("font_size", 12)
+	_record_label.add_theme_color_override("font_color", Color(0.6, 0.1, 0.1, 0.8))
+	_record_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(_record_label)
 	add_child(layer)
 
 
