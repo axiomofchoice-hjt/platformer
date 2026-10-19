@@ -1143,6 +1143,40 @@ func test_place_does_nothing_when_the_crate_would_overlap_the_player() -> void:
 	assert_true(_player.is_holding(), "落点在玩家胶囊体里时不该把方块放出去")
 
 
+## 落点检查通过的位姿**不许再被挪动**（v0.2.63）：预览框画在哪，方块就必须落在哪。
+##
+## 用户报的原话：「拿着方块在平地上跳，并且视角朝下，然后在特定位置放下，方块就会出现在前面
+## 而不是脚下」+「预览框在那儿，方块却落到别处」。根因在 `_detach()`：它对**所有**放下路径都调
+## `_clear_of_player()`，而那个判断是"道具中心到胶囊体**轴线**的距离"（球/胶囊的保守外接），
+## **看不见竖直方向的间隙**；落点检查却是按真实形状算的。于是"方块正好塞在脚下"这种**合法**
+## 位姿会被它判成"在胶囊体里"，挪到"轴线最近点 + 0.82m"：
+##   脚高 1.06m（方块顶面 1.04m ⇒ 脚下 2cm 的缝，落点检查**通过**）
+##   位姿 (0.000, 0.540, 0.000) → 推送后 (0.000, **1.353**, −0.820)，位移 **1.155m**
+##   y=1.353 = 脚高 + 0.3（胶囊体下半球球心）；方向是世界 −z——低头到 −90° 时"相机水平前方"
+##   退化成零，兜底退到世界 FORWARD，跟玩家朝哪看都没关系
+## 实机就是：预览框在脚下，方块却出现在**胸口前方、悬空**，然后掉到地上。
+## 修法：放置路径不再调 `_clear_of_player()`（位姿已经过真实形状检查），只有 `release()` 还调。
+##
+## 这里直接喂 `_detach()` 那个**合法**位姿（不经过鼠标：走鼠标时落点由 _placement_pose() 算，
+## 而这台机器上"正好塞在脚下 2cm"那个窗口只存在于跳跃弧线的一两帧里，做不成确定性用例）。
+func test_a_validated_placement_pose_is_not_nudged() -> void:
+	await _setup()
+	await _grab_and_pitch(deg_to_rad(-90.0))
+	# 正下方、方块顶面 1.04m 对脚高 1.06m 的**合法**落点
+	var pose := Transform3D(Basis(), Vector3(0.0, 0.54, 0.0))
+	_player.global_position = Vector3(0.0, 1.06, 0.0)
+	_player.velocity = Vector3.ZERO
+	_player._detach(pose, Vector3.ZERO)
+
+	var off := _crate.global_position.distance_to(pose.origin)
+	assert_almost_eq(off, 0.0, 0.001, "合法位姿必须原样使用（实测偏 %.3fm）" % off)
+	assert_lt(Vector2(_crate.global_position.x, _crate.global_position.z).length(), 0.001,
+		"方块应落在脚下，不该被推到前面（实测 x=%.3f z=%.3f）" % [
+			_crate.global_position.x, _crate.global_position.z])
+	assert_almost_eq(_crate.global_position.y, 0.54, 0.001,
+		"方块不该被抬到胸口高度（实测 y=%.3f）" % _crate.global_position.y)
+
+
 # --- 落点预览（线框方块，含朝向）------------------------------------------------
 
 func _preview() -> PlacementPreview:

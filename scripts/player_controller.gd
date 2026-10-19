@@ -448,15 +448,27 @@ func _restore_held_shadows() -> void:
 			geometry.cast_shadow = _held_shadow_backup[geometry]
 	_held_shadow_backup.clear()
 
-## 放下手持物体，并让它继承玩家当前速度（走路时撒手会顺势抛出）
+## 放下手持物体，并让它继承玩家当前速度（走路时撒手会顺势抛出）。
+## 和放置的区别：这里没有"落点检查"，位置就是手持位——低头时手持位在玩家胶囊体内部，
+## 所以**只有这条路径**要先把它挪出胶囊体（见 _clear_of_player）。
 func release() -> void:
 	if _held == null:
 		return
-	_detach(_held.global_transform, velocity)
+	_detach(Transform3D(_held.global_transform.basis,
+		_clear_of_player(_held.global_position, _held.global_transform.basis)), velocity)
 
-## 解除手持：把道具摆到 pose（位置 + 朝向）、以 launch_velocity 交给物理，并清掉手持期间的
-## 所有临时状态。位置要先挪出玩家胶囊体（否则会把它困在里面，见 _clear_of_player）。
-## 朝向照 pose 给：放置用的是算好的落点姿态（方块要"这个面贴住切面"），release 用的是它当前姿态。
+## 解除手持：把道具**原样**摆到 pose（位置 + 朝向）、以 launch_velocity 交给物理，并清掉手持期间
+## 的所有临时状态。朝向照 pose 给：放置用的是算好的落点姿态（方块要"这个面贴住切面"），
+## release 用的是它当前姿态。
+##
+## pose **不允许在这里再被挪动**（v0.2.63）。放置路径的 pose 已经过 `_is_place_spot_clear()`
+## 的真实形状检查（含玩家层），一定是合法的；在这里再按"到胶囊体轴线的距离"做一次保守的
+## 挤出（旧代码调的 `_clear_of_player()`）会把**合法落点**挪走：脚高 1.06m 时方块正好塞在脚下
+## 2cm 的缝里（合法），那个判断看不见竖直间隙，把方块挪到"胶囊体轴线最近点 +0.82m"——
+## 实测位移 **1.155m**、y 从 0.540 变成 1.353（胶囊体下半球球心高度）、方向是世界 −z。
+## 于是玩家看到的是"预览框画在脚下、方块却出现在胸口前方（悬空）、再掉到地上"（用户报的
+## 「拿着方块跳起来低头放下，方块出现在前面而不是脚下」）。落点预览画的也是 pose，
+## 所以这条同时保证"框在哪、方块就落在哪"。`release()` 那条没有落点检查，自己挪（见那里）。
 func _detach(pose: Transform3D, launch_velocity: Vector3) -> void:
 	_restore_held_shadows()
 	# 尺寸还原成原样：拿着时是缩小过的（见 Grabbable.hold_scale），放下/放置必须回到真实大小
@@ -466,7 +478,7 @@ func _detach(pose: Transform3D, launch_velocity: Vector3) -> void:
 	# 碰撞恢复：放下/放置的那一刻它立刻又能与地形、别的道具（和玩家）碰撞
 	_held.set_held_collisions_disabled(false)
 	_grab_ray.remove_exception(_held)
-	_held.global_transform = Transform3D(pose.basis, _clear_of_player(pose.origin, pose.basis))
+	_held.global_transform = pose
 	_held.freeze = false
 	# 显式唤醒：睡眠刚体不积分重力，写 linear_velocity 也不会唤醒它（见 Grabbable.can_sleep 的说明）
 	_held.sleeping = false
@@ -485,26 +497,36 @@ func _capsule_closest(center: Vector3) -> Vector3:
 	return Geometry3D.get_closest_point_to_segment(center,
 			middle + Vector3(0.0, -half, 0.0), middle + Vector3(0.0, half, 0.0))
 
-## 把道具从玩家胶囊体里挪出来（只沿水平方向推，竖直方向推会把它顶进地板/天花板）。
-## 为什么必须做：手持点是相机坐标系里的右下 0.8~1.6m，低头时会转到玩家胶囊体内部；手持期间这一对
-## 碰撞被豁免了，一放下豁免就取消，物理引擎只能靠穿透恢复把它挤出去——实测偶尔会把它整个困在
+## 把道具从玩家胶囊体里挪出来（**只沿水平方向推**，竖直方向推会把它顶进地板/天花板）。
+##
+## 只有 `release()` 用它（v0.2.63）：放置路径的落点已经过真实形状检查，不该再被挪（见 _detach）。
+## release 为什么必须做：手持点是相机坐标系里的右下 0.8~1.6m，低头时会转到玩家胶囊体内部；手持期间
+## 这一对碰撞被豁免了，一放下豁免就取消，物理引擎只能靠穿透恢复把它挤出去——实测偶尔会把它整个困在
 ## 胶囊体里：球停在半空一动不动（用户报告的"放下时球悬空"，30 次重复能复现 2 次）。
 ## 外接量用形状在"推开方向"上的**支撑半径**（球 = 半径；方块 = 那个方向上半边长之和，比球宽，
 ## 同一个点可能要推更远才不贴着）——它同时是支撑函数，正好只用一处定义。
+##
+## 返回值的 **y 用道具自己的 y**，不用胶囊体轴线最近点的 y（v0.2.63 修）：最近点可能落在轴线的
+## **端点**上——放置路径以前踩到的那个例子是 y 从 0.540 直接变成 1.353（= 脚高 + 0.3，胶囊体
+## 下半球球心）。放置路径现在已经不调这个函数了，但"只沿水平方向推"是它自己的约定，
+## 留着"顺手把竖直方向也摆到端点高度"的写法就是陷阱（朝上看时最近点会落在轴线的**上端**）。
 func _clear_of_player(position: Vector3, basis: Basis) -> Vector3:
 	var closest := _capsule_closest(position)
-	# 朝远离胶囊体的水平方向推；道具正好在轴线上时（水平分量为 0）退到相机的水平朝向前方
+	# 朝远离胶囊体的水平方向推；道具正好在轴线上时（水平分量为 0）退到**玩家自己**的水平朝向前方。
+	# 不能再退到相机的水平前方：低头到 −90° 时相机前向是纯竖直的，水平分量也是零，
+	# 那样就会落到世界 −z 上（跟玩家朝哪看毫无关系）。玩家的 basis 永远有水平分量。
 	var away := Vector3(position.x - closest.x, 0.0, position.z - closest.z)
 	if away.is_zero_approx():
-		away = Vector3(-_camera.global_transform.basis.z.x, 0.0, -_camera.global_transform.basis.z.z)
+		away = Vector3(-global_transform.basis.z.x, 0.0, -global_transform.basis.z.z)
 	if away.is_zero_approx():
 		away = Vector3.FORWARD
 	away = away.normalized()
 	var radius := _held.support(basis, away)
 	# 间隙 = 中心到胶囊体的距离 −（胶囊半径 + 道具在这个方向上的外接量）
+	var flat := Vector3(closest.x, position.y, closest.z)
 	if position.distance_to(closest) - (_capsule.radius + radius) >= CAPSULE_CLEARANCE:
 		return position
-	return closest + away * (_capsule.radius + radius + CAPSULE_CLEARANCE)
+	return flat + away * (_capsule.radius + radius + CAPSULE_CLEARANCE)
 
 func is_holding() -> bool:
 	return _held != null
