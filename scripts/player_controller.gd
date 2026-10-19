@@ -324,7 +324,8 @@ func _is_place_spot_clear(pose: Transform3D) -> bool:
 	var query := PhysicsShapeQueryParameters3D.new()
 	query.shape = _held.query_shape(0.0)
 	query.transform = pose
-	query.collision_mask = 3           # 地形层 1 + 道具层 2（玩家也在层 1，故意不排除）
+	# 地形层 1 + 道具层 2 + **玩家层 4**（v0.2.60 起玩家单独一层，故意不排除）
+	query.collision_mask = 7
 	query.collide_with_areas = false
 	var excluded: Array[RID] = [_held.get_rid()]
 	var support := _grab_ray.get_collider() as CollisionObject3D

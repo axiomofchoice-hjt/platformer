@@ -378,6 +378,53 @@ func test_standing_on_the_crate_does_not_move_it() -> void:
 	assert_false(_crate.freeze, "方块不该被冻结——玩家对它是零作用力，不需要把物理关掉")
 
 
+## 玩家胶囊**整个嵌在方块体积里**时，方块不能被求解器踢走（v0.2.60）。
+## 这是实机 CSV 抓到的真凶：第 926 帧方块在一帧内从静止变成 v=2.5 m/s、ω=5.7 rad/s，
+## 而当时玩家整个在方块内部（x/z 都在方块范围内、脚底 y=0.79 也在方块的高度范围内）。
+## 机制：运动学体与刚体被求解器配成接触对时，刚体会被"从运动学体里挤出去"，
+## 轻的箱子就会被一帧踹飞。改法是让**刚体的 mask 不含玩家层**（玩家单独 layer 4），
+## 求解器根本不会把两者配对；而玩家自己的 move_and_slide 仍与方块碰撞（它的 mask 含道具层 2），
+## 所以站立、阻挡、被推走这些行为一条不变。
+func test_a_player_inside_the_crate_does_not_push_or_spin_it() -> void:
+	# 绿块顶面 y=0.3（和实机一样让方块坐在弹跳块上，信号最大）
+	var pad := BounceBlock.new()
+	pad.position = Vector3(0, 0.15, 0)
+	var pad_shape := CollisionShape3D.new()
+	var pad_box := BoxShape3D.new()
+	pad_box.size = Vector3(3, 0.3, 3)
+	pad_shape.shape = pad_box
+	pad.add_child(pad_shape)
+	add_child_autofree(pad)
+	_make_floor()
+	_crate = CrateScene.instantiate()
+	_crate.position = Vector3(0, HALF + 0.3, 0)
+	add_child_autofree(_crate)
+	_player = PlayerScene.instantiate()
+	_player.position = Vector3(0, 0.79, 0.25)   # 胶囊整个落在方块体积内
+	add_child_autofree(_player)
+	await wait_physics_frames(5)
+
+	var start := _crate.global_transform
+	var max_spin := 0.0
+	var max_speed := 0.0
+	for i in 120:
+		await wait_physics_frames(1)
+		max_spin = maxf(max_spin, _crate.angular_velocity.length())
+		max_speed = maxf(max_speed, _crate.linear_velocity.length())
+
+	assert_eq(_player.collision_layer, 4, "玩家应单独占一层（Layer 4）")
+	assert_eq(_crate.collision_mask & _player.collision_layer, 0,
+		"道具的 mask 不该含玩家层——否则求解器会把刚体从玩家身体里挤出去（%d）"
+		% _crate.collision_mask)
+	assert_lt(max_spin, 0.35, "嵌在方块里也不能让它转起来（实测峰值 ω=%.3f rad/s）" % max_spin)
+	assert_lt(max_speed, 0.40, "也不能给它速度（实测峰值 |v|=%.3f m/s）" % max_speed)
+	assert_lt(rad_to_deg(start.basis.get_rotation_quaternion().angle_to(
+		_crate.global_transform.basis.get_rotation_quaternion())), 1.0,
+		"转过不到 1°（实机那次是 2.57°+）")
+	assert_lt(_crate.global_position.distance_to(start.origin), 0.01,
+		"位移 < 1cm（实测 %.4f m）" % _crate.global_position.distance_to(start.origin))
+
+
 func test_player_can_stand_on_the_crate() -> void:
 	# 边长 1m 正好在玩家跳高 1.27m 之内：它是能踩的台阶。这条同时钉住"方块在 Layer 2、
 	# 玩家的 platform_floor_layers 不含它"之后仍**能站**（不当移动平台 ≠ 不能站）
