@@ -21,7 +21,7 @@ func test_floor_exists_and_player_stands_on_it() -> void:
 
 ## 左上角必须有版本号，且它显示的就是 project.godot 里那一个（v0.2.58 加）。
 ## 这条用例挡的是"版本号写死在两个地方、各说各的"——实机反馈时它是我唯一的依据。
-## F3 记录器（v0.2.59）：开 → 跑几帧 → 关，文件里要有 18 列的表头和数据行。
+## 道具记录器（v0.2.59，v0.2.64 起从 F3 挪到 F4）：开 → 跑几帧 → 关，文件里要有 18 列的表头和数据行。
 ## 它是排查"道具被玩家推动/转动"唯一的实机证据来源，坏了就等于又回到靠猜。
 func test_the_prop_recorder_writes_a_csv() -> void:
 	var chamber := _spawn_chamber_with_player()
@@ -152,3 +152,63 @@ func test_wedged_player_does_not_accumulate_unbounded_speed() -> void:
 		"楔住时下坠速度应被上限按住（上限 %.1f，实测 %.3f）" % [cap, _player.velocity.y])
 	# 反向对照：没有上限的话这里会读到 −47.6 左右（见 CHANGELOG v0.2.34 的实测）
 	assert_gt(cap, 20.0, "上限应高于关卡内可达的最大下坠速率，否则会削到正常跌落")
+
+
+## F3 调试读数（v0.2.64，起因：实机看到 GPU 40%、问"正常吗"，答案必须有实机数字支撑）。
+## 这条用例钉的是"按 F3 真的能看到读数"，而且读数里必须有那几项——少一项，实机就没法判断
+## 是 GPU 在填像素（帧时间 >> CPU 时间）还是场景太复杂（draw call 上千）。
+func test_f3_toggles_the_debug_readout() -> void:
+	var chamber := _spawn_chamber_with_player()
+	await wait_physics_frames(3)
+	var label := chamber.get_node_or_null("VersionLabel/DebugLabel") as Label
+	assert_not_null(label, "调试读数面板应挂在 VersionLabel 层里（与版本号同一个 CanvasLayer）")
+	if label == null:
+		return
+	assert_false(label.visible, "默认不该显示（不能白占着画面）")
+
+	chamber._toggle_debug()
+	assert_true(label.visible, "按 F3 应显示读数")
+	var text := label.text
+	assert_true(text.contains("FPS"), "读数里应有 FPS：%s" % text)
+	assert_true(text.contains("CPU"), "读数里应有 CPU 帧时间（判断卡在哪一侧）：%s" % text)
+	assert_true(text.contains("draw"), "读数里应有每帧 draw call：%s" % text)
+	assert_true(text.contains("图元"), "读数里应有图元数：%s" % text)
+	assert_true(text.contains("MB"), "读数里应有显存：%s" % text)
+	assert_true(text.contains("窗口"), "读数里应有实际渲染的窗口像素数：%s" % text)
+	# 投影 pass 数：这是"40% GPU 花在哪"的那笔账（4 盏点光 × 6 面 + 太阳 4 级 = 28）
+	assert_true(text.contains("28 pass"), "读数里应有每帧投影 pass 数（实测应为 28）：%s" % text)
+	# 记录状态行（F4）必须让开，否则两行字会叠在一起
+	assert_gte(chamber._record_label.position.y, 100.0, "记录状态行应让开读数面板")
+
+	chamber._toggle_debug()
+	assert_false(label.visible, "再按 F3 应收起")
+	assert_almost_eq(chamber._record_label.position.y, 26.0, 0.001, "收起后记录状态行回到原位")
+
+
+## 按键分工（v0.2.64）：F3 = 调试读数、F4 = 道具记录。这条挡的是"记录器还挂在 F3 上"
+## 或者两个键接到同一个函数——那会让实机一边看读数一边意外开始写 CSV。
+func test_f3_no_longer_records_and_f4_does() -> void:
+	var chamber := _spawn_chamber_with_player()
+	await wait_physics_frames(3)
+
+	chamber._unhandled_input(_key_event(KEY_F3))
+	assert_null(chamber._record, "F3 不该再开始记录")
+	assert_eq(chamber._record_path, "", "F3 不该给出记录文件路径")
+	assert_true(chamber._debug_visible, "F3 应打开调试读数")
+
+	chamber._unhandled_input(_key_event(KEY_F4))
+	assert_not_null(chamber._record, "F4 应开始记录")
+	var path: String = chamber._record_path
+	await wait_physics_frames(4)
+	chamber._unhandled_input(_key_event(KEY_F4))
+	assert_null(chamber._record, "再按 F4 应停止记录")
+	assert_gt(chamber._record_frame, 0, "记录期间应至少写进一帧（实测 %d）" % chamber._record_frame)
+	if path != "" and FileAccess.file_exists(path):
+		DirAccess.remove_absolute(path)  # 别把用例写出来的 CSV 留在工作区里
+
+
+func _key_event(code: Key) -> InputEventKey:
+	var event := InputEventKey.new()
+	event.keycode = code
+	event.pressed = true
+	return event
