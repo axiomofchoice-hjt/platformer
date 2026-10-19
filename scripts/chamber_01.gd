@@ -62,6 +62,7 @@ func _ready() -> void:
 	_build_bounce_pads()
 	_build_tether_ball()
 	_build_lights()
+	_build_version_label()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -193,6 +194,27 @@ func _build_tether_ball() -> void:
 	# 位置必须在 add_child 之前设好：TetherBall._ready() 会用**当时的**全局位置当锚点、并据此取绳长
 	tether.position = Vector3(0.0, -0.2, 1.1)
 	arm.add_child(tether)
+
+
+## 左上角的版本号（v0.2.58 起）。实机反馈时必须能一眼确认"跑的是哪个包"——之前只能靠猜
+## （用户报的"绿块上的方块能推动/转动"在当前代码里复现不出来，而症状与 v0.2.52 的手写推力
+## 一模一样，见 CHANGELOG v0.2.58）。版本号的唯一来源是 project.godot 的
+## `application/config/version`，这里只负责显示；导出包里同一个字符串也在。
+func _build_version_label() -> void:
+	var version := str(ProjectSettings.get_setting("application/config/version", "?"))
+	print("platformer v%s" % version)
+	var layer := CanvasLayer.new()
+	layer.name = "VersionLabel"
+	var label := Label.new()
+	label.name = "Label"
+	label.text = "v%s" % version
+	label.position = Vector2(10.0, 6.0)
+	label.add_theme_font_size_override("font_size", 14)
+	# 关卡主色是 #F2F2F2：深灰半透明在白墙上看得见、又不抢视线（准星在画面中心）
+	label.add_theme_color_override("font_color", Color(0.25, 0.25, 0.25, 0.6))
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(label)
+	add_child(layer)
 
 
 func _build_lights() -> void:

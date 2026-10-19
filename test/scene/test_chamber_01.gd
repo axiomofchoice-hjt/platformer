@@ -19,6 +19,17 @@ func test_floor_exists_and_player_stands_on_it() -> void:
 	assert_true(_player.is_on_floor())
 
 
+## 左上角必须有版本号，且它显示的就是 project.godot 里那一个（v0.2.58 加）。
+## 这条用例挡的是"版本号写死在两个地方、各说各的"——实机反馈时它是我唯一的依据。
+func test_the_version_label_shows_the_project_version() -> void:
+	var chamber := _spawn_chamber()
+	await wait_physics_frames(2)
+	var label := chamber.get_node_or_null("VersionLabel/Label") as Label
+	assert_not_null(label, "左上角应显示版本号（区分实机跑的是哪个包）")
+	assert_eq(label.text, "v" + str(ProjectSettings.get_setting("application/config/version")),
+		"版本号应与 project.godot 的 application/config/version 一致")
+
+
 func test_chamber_has_interior_lights() -> void:
 	var chamber := _spawn_chamber()
 	await wait_physics_frames(2)

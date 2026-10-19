@@ -1,6 +1,6 @@
 # GDD：platformer（工作名）
 
-> 版本：v0.2.57（逐版本变更见 [`CHANGELOG.md`](CHANGELOG.md)——每个改动是谁提的、改了什么旋钮、实测数据、反向验证都记在那里）
+> 版本：v0.2.58（逐版本变更见 [`CHANGELOG.md`](CHANGELOG.md)——每个改动是谁提的、改了什么旋钮、实测数据、反向验证都记在那里）
 > 类型：单人 3D 第一人称机关解谜（Portal 风）
 > 平台：Windows（PC）
 > 引擎：Godot 4.7.1（GDScript，Mobile 渲染器）
@@ -113,7 +113,7 @@
 ## 5. 技术方案摘要
 
 - player.tscn：CharacterBody3D + 胶囊碰撞 + 子节点 Camera3D（眼高 1.62m），scripts/player_controller.gd
-- 关卡脚本 chamber_01.gd 用 _box(position/size/color/rotation) 辅助函数程序化生成 StaticBody3D
+- 关卡脚本 chamber_01.gd 用 _box(position/size/color/rotation) 辅助函数程序化生成 StaticBody3D；左上角画版本号（`_build_version_label()`，唯一来源是 `project.godot` 的 `application/config/version`，v0.2.58）
 - player_controller.gd：把"手持点 / 朝向玩家 / 落点位姿 / 落点是否放得下"全部做成**道具自己回答**的问题（`hold_scale` / `held_basis_local()` / `box_basis_of()` / `placement_basis()` / `placement_pose()` / `query_shape()` / `show_preview()`），玩家侧只剩"射线 + 跟手 + 查询"三段。手持期间位置与姿态共用同一个进度比例（`_follow_held`），所以方块"一边飞进手里一边转"是同时开始、同时结束的
 - grabbable.gd（class_name `Grabbable`，v0.2.39 从 ball.gd 抽出的公共行为）+ ball.gd（`Ball`，各向同性，什么都不用覆盖）+ crate.gd（`Crate`，覆盖 `placement_basis()` 与 `show_preview()` 两处）+ scenes/ball.tscn、scenes/crate.tscn：可抓取刚体的公共部分 = 可抓取组与提亮提示、重力对齐玩家、只在接触时生效的阻尼、速度上限、禁止睡眠、接触数据开关，以及拿起/放下要用的几何（支撑半径 `support()`、放置位姿 `placement_pose()`、落点查询形状 `query_shape()`、落点预览 `show_preview()`）。`Grabbable.box_basis_of()` 从射线命中的碰撞体上取 BoxShape3D 的世界姿态，`NO_SUPPORT`（零基）表示不是长方体。**新增一种道具只需要写它自己"有朝向"的那部分**（方块的 `align_face()` 最小旋转 + v0.2.48 的 `align_face_to_box()` 长方体棱对齐 / v0.2.47 的 `align_face_toward()` 摄像头回退 + `show_preview()` 线框方块）
 - 支撑半径 `support(basis, direction)`：球 = 半径（与方向无关）、方块 = Σ|局部轴·direction| × 半边长，也就是"哪个面正对方向，结果就是那个面的半厚"。放置位姿与"从玩家身上挪开"的外接量共用它（前者要精确、后者只要保守）
