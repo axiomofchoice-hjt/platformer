@@ -45,6 +45,25 @@ func test_a_ball_rolling_into_the_player_against_a_wall_crushes_him() -> void:
 	assert_true(chamber.is_player_dead(), "被球压在墙上应判定被夹住（失败）")
 
 
+## 死了以后还能转视角（v0.2.62）：失败画面上四处看看，只是不能移动/抓放
+func test_the_view_can_still_rotate_after_death() -> void:
+	var chamber := _spawn_chamber_with_player()
+	await wait_physics_frames(20)
+	var crate: RigidBody3D = chamber.get_node("Crate")
+	crate.global_position = _player.global_position + Vector3(0.0, 3.5, 0.0)
+	crate.linear_velocity = Vector3.ZERO
+	await wait_physics_frames(150)
+	assert_true(chamber.is_player_dead(), "先确认已经判死（否则这条用例测的是活人）")
+
+	var yaw0: float = _player.rotation.y
+	var event := InputEventMouseMotion.new()
+	event.relative = Vector2(200.0, 0.0)
+	Input.parse_input_event(event)
+	await wait_physics_frames(2)
+	assert_ne(_player.rotation.y, yaw0,
+		"死亡后鼠标仍应能转视角（实测 Δyaw=%.3f rad）" % (_player.rotation.y - yaw0))
+
+
 ## 对照①：在空地上走过去顶方块（只有地面一条支撑，不构成"对向"）→ 不能死
 func test_walking_into_a_crate_in_the_open_does_not_kill_the_player() -> void:
 	var chamber := _spawn_chamber_with_player()

@@ -113,8 +113,7 @@ func _ready() -> void:
 	add_child(_place_preview)
 
 func _unhandled_input(event: InputEvent) -> void:
-	if _dead:
-		return
+	# 死了以后**仍然**可以转视角（v0.2.62）：失败画面上还能四处看看，只是不能移动/抓放
 	if event is InputEventMouseMotion:
 		apply_mouse_look(event.relative)
 
@@ -252,7 +251,7 @@ func _overlaps_a_prop() -> bool:
 			return true
 	return false
 
-## 被压碎：停掉物理/视角，把鼠标还给玩家，通知关卡切失败状态
+## 被压碎：停掉物理，但**保留视角控制**，通知关卡切失败状态
 func _die() -> void:
 	if _dead:
 		return
@@ -260,7 +259,8 @@ func _die() -> void:
 	velocity = Vector3.ZERO
 	set_physics_process(false)
 	set_process(false)
-	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	# 鼠标保持捕获：死了也还能转视角（鼠标移到窗口外就没法看了）
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	crushed.emit()
 
 func is_dead() -> bool:
