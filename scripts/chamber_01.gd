@@ -2,9 +2,8 @@ extends Node3D
 
 ## 白盒试炼场。场景文件里只放玩家、球、方块、环境光和太阳，其余几何体全部在这里用代码生成。
 ##
-## F12 = 把当前画面存成 platformer_shot_N.png（无头环境看不到画面，实机留证只能靠它）。
-## F4 = 把场上每个刚体道具**每物理帧**的位姿/速度写进 exe 同目录的 CSV（v0.2.59；
-## v0.2.64 起从 F3 挪到 F4，F3 让给调试读数）。F3 = 左上角调试读数面板（v0.2.64）。
+## 开发期观测（F3 读数 / F4 刚体记录 / F12 截图）在 scripts/dev_tools.gd，不在这里；
+## 本脚本在 _ready 里创建它、在 _unhandled_input 里分发按键。
 ## 起因：用户报"绿块上的方块能被推动/转动"，但脚本化场景（21 组）都量不出推力——只能用实机数据。
 ## v0.2.21 删掉了排查"深色残影"期间临时加的 F1~F4（灯光投影开关 / 球隐藏 / 5 秒诊断记录 /
 ## 自发光档位轮换）：结论早已定案（见 CHANGELOG v0.2.16），而"球在画面里到底在哪"现在由
@@ -41,9 +40,10 @@ const LIGHT_CORNERS: Array[Vector3] = [
 ## 用一根**只能拉不能推的绳子**（v0.2.37）拴在横臂末端。见 scripts/tether_ball.gd 的实测刻度。
 const TETHER_BALL_SCENE := preload("res://scenes/tether_ball.tscn")
 
-var _materials: Dictionary[String, StandardMaterial3D] = {}
+var _materials: Dictionary[Color, StandardMaterial3D] = {}
 var _block_index := 0
-var _shot_index := 0
+## 开发期观测工具（F3/F4/F12）：它自己建面板、处理记录与截图，关卡只负责按键分发
+var _dev: DevTools
 
 
 ## 白盒表面的物理材质（摩擦沿用默认值 1.0，与弹跳方块一致）。做成静态工厂是为了让
@@ -65,7 +65,8 @@ func _ready() -> void:
 	_build_bounce_pads()
 	_build_tether_ball()
 	_build_lights()
-	_build_version_label()
+	var hud := _build_version_label()
+	_build_dev_tools(hud)
 	_watch_player()
 
 
@@ -73,92 +74,28 @@ func _unhandled_input(event: InputEvent) -> void:
 	var key := event as InputEventKey
 	if key == null or not key.pressed or key.echo:
 		return
-	if key.keycode == KEY_F12:
-		_save_screenshot()
-	elif key.keycode == KEY_F3:
-		_toggle_debug()
-	elif key.keycode == KEY_F4:
-		_toggle_record()
-	elif key.keycode == KEY_R and _player_dead:
-		get_tree().reload_current_scene()
+	match key.keycode:
+		KEY_F12:
+			_dev.save_screenshot()
+		KEY_F3:
+			_dev.toggle_debug()
+		KEY_F4:
+			_dev.toggle_record()
+		KEY_R:
+			if _player_dead:
+				get_tree().reload_current_scene()
 
 
-## 记录时长上限（秒）：到点自动停，免得忘了关把文件写大。
-const RECORD_SECONDS := 30.0
-## 记录中的刚体道具（开始记录时抓一次；中途新生成的道具不会进来，够用）
-var _record_bodies: Array[RigidBody3D] = []
-var _record: FileAccess
-var _record_frame := 0
-var _record_path := ""
-var _record_label: Label
-## 记录状态行的剩余显示帧数（停止后把"已保存 xxx.csv"留 4 秒）
-var _record_status_left := 0
-
-
-## F4：开始/停止记录（v0.2.64 之前是 F3）。写的是**物理帧**（与渲染帧无关），每行一个道具：
-## frame, name, px,py,pz, qx,qy,qz,qw, vx,vy,vz, wx,wy,wz, player_x,player_y,player_z
-## 位置/四元数/线速度/角速度都是世界空间的，直接看角速度那一列就知道"什么时候开始转、绕哪个轴"。
-func _toggle_record() -> void:
-	if _record != null:
-		_record.close()
-		_record = null
-		print("F4 记录结束：%s（%d 帧）" % [_record_path, _record_frame])
-		if _record_label != null:
-			_record_label.text = "已保存 %s（%d 帧，F4 再录）" % [
-				_record_path.get_file(), _record_frame]
-			_record_status_left = 240
-		return
-	_record_path = OS.get_executable_path().get_base_dir().path_join(
-		"platformer_props_%d.csv" % Time.get_unix_time_from_system())
-	_record = FileAccess.open(_record_path, FileAccess.WRITE)
-	if _record == null:
-		_record_path = OS.get_user_data_dir().path_join("platformer_props.csv")
-		_record = FileAccess.open(_record_path, FileAccess.WRITE)
-		if _record == null:
-			print("F4 记录失败：写不了文件（%s）" % _record_path)
-			return
-	_record.store_csv_line(PackedStringArray(["frame", "name", "px", "py", "pz",
-		"qx", "qy", "qz", "qw", "vx", "vy", "vz", "wx", "wy", "wz",
-		"player_x", "player_y", "player_z"]))
-	_record_bodies.clear()
-	for child in find_children("*", "RigidBody3D", true, false):
-		_record_bodies.append(child as RigidBody3D)
-	_record_frame = 0
-	print("F4 记录开始：%s（%d 个刚体道具，最多 %.0f 秒）" % [
-		_record_path, _record_bodies.size(), RECORD_SECONDS])
-	if _record_label != null:
-		_record_label.text = "● 记录中（F4 停止）"
-
-
-func _physics_process(_delta: float) -> void:
-	if _record_status_left > 0:
-		_record_status_left -= 1
-		if _record_status_left == 0 and _record == null and _record_label != null:
-			_record_label.text = ""
-	if _record == null:
-		return
-	_record_frame += 1
-	var player_pos := Vector3.ZERO
-	var player := get_node_or_null("Player") as Node3D
-	if player != null:
-		player_pos = player.global_position
-	for body in _record_bodies:
-		if not is_instance_valid(body):
-			continue
-		var xform := body.global_transform
-		var q := xform.basis.get_rotation_quaternion()
-		var v := body.linear_velocity
-		var w := body.angular_velocity
-		_record.store_csv_line(PackedStringArray([
-			str(_record_frame), str(body.name),
-			"%.6f" % xform.origin.x, "%.6f" % xform.origin.y, "%.6f" % xform.origin.z,
-			"%.6f" % q.x, "%.6f" % q.y, "%.6f" % q.z, "%.6f" % q.w,
-			"%.6f" % v.x, "%.6f" % v.y, "%.6f" % v.z,
-			"%.6f" % w.x, "%.6f" % w.y, "%.6f" % w.z,
-			"%.6f" % player_pos.x, "%.6f" % player_pos.y, "%.6f" % player_pos.z]))
-	if _record_frame >= int(RECORD_SECONDS * Engine.physics_ticks_per_second):
-		print("F4 记录达到 %.0f 秒上限，自动停止" % RECORD_SECONDS)
-		_toggle_record()
+## 开发期观测工具：面板挂在版本号那个 CanvasLayer 下，与版本号共用坐标原点
+func _build_dev_tools(hud: CanvasLayer) -> void:
+	_dev = DevTools.new()
+	_dev.name = "DevTools"
+	_dev.ui_layer = hud
+	# 记录器要跑在玩家/道具的物理步**之前**（以前它是关卡自己的 _physics_process，
+	# 父节点先于子节点处理）。现在它是子节点，用负优先级把顺序钉回原样，
+	# 否则 CSV 里记的是这一帧积分之后的位置、与旧数据差一帧。
+	_dev.process_physics_priority = -100
+	add_child(_dev)
 
 
 ## 让物理和渲染同步：物理频率直接取显示器刷新率（拿不到就保持项目里的 60Hz）。
@@ -211,17 +148,17 @@ func _spawn_block(pos: Vector3, size: Vector3, color: Color,
 	return body
 
 
-## 同色方块共用一份材质（玻璃额外要透明度 + 低粗糙度）
+## 同色方块共用一份材质（玻璃额外要透明度 + 低粗糙度）。Color 本身可作字典键，
+## 不用再转成 HTML 字符串（转字符串反而会把颜色精度截到 8 位）。
 func _material(color: Color) -> StandardMaterial3D:
-	var key := color.to_html()
-	if not _materials.has(key):
+	if not _materials.has(color):
 		var mat := StandardMaterial3D.new()
 		mat.albedo_color = color
 		if color.a < 1.0:
 			mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 			mat.roughness = 0.1
-		_materials[key] = mat
-	return _materials[key]
+		_materials[color] = mat
+	return _materials[color]
 
 
 func _build_room() -> void:
@@ -290,7 +227,7 @@ func _build_tether_ball() -> void:
 ## （用户报的"绿块上的方块能推动/转动"在当前代码里复现不出来，而症状与 v0.2.52 的手写推力
 ## 一模一样，见 CHANGELOG v0.2.58）。版本号的唯一来源是 project.godot 的
 ## `application/config/version`，这里只负责显示；导出包里同一个字符串也在。
-func _build_version_label() -> void:
+func _build_version_label() -> CanvasLayer:
 	var version := str(ProjectSettings.get_setting("application/config/version", "?"))
 	print("platformer v%s" % version)
 	var layer := CanvasLayer.new()
@@ -304,129 +241,8 @@ func _build_version_label() -> void:
 	label.add_theme_color_override("font_color", Color(0.25, 0.25, 0.25, 0.6))
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layer.add_child(label)
-	# 记录状态行（F4，v0.2.64 起）：开着的时候红字提示，停止后显示文件名、4 秒后淡出
-	_record_label = Label.new()
-	_record_label.name = "RecordLabel"
-	_record_label.position = Vector2(10.0, 26.0)
-	_record_label.add_theme_font_size_override("font_size", 12)
-	_record_label.add_theme_color_override("font_color", Color(0.6, 0.1, 0.1, 0.8))
-	_record_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	layer.add_child(_record_label)
-	# 调试读数面板（F3，v0.2.64）：默认隐藏；5 行、12px，紧贴版本号下面
-	_debug_label = Label.new()
-	_debug_label.name = "DebugLabel"
-	_debug_label.position = Vector2(10.0, 26.0)
-	_debug_label.add_theme_font_size_override("font_size", 12)
-	_debug_label.add_theme_color_override("font_color", Color(0.1, 0.1, 0.1, 0.8))
-	_debug_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_debug_label.visible = false
-	layer.add_child(_debug_label)
 	add_child(layer)
-
-
-# --- F3 调试读数（v0.2.64）-----------------------------------------------------
-#
-# 起因：实机看到 GPU 占用 40%、问"正常吗"。当时能给的答案是"这份白盒场每帧算 28 次投影"
-# （4 盏点光 × 6 面立方体阴影 + 太阳 4 级 PSSM），可那是**数代码**数出来的，不是从实机读出来的。
-# 这个面板把运行时读数摆到画面上，两个用途：
-#   ① 判断卡在哪：帧时间 16.7ms 而 CPU 只有几 ms ⇒ GPU 侧在填（分辨率/帧率/阴影），反之在 CPU；
-#   ② 判断画面到底多不多：draw call 与图元数。白盒场本该是几百次 draw 的量级，若读到几千，
-#      说明"简单场景"的假设本身不成立。
-#
-# 只刷新 4 Hz：读数是给人看的，没必要每帧重排文字，否则"面板自己在吃性能"会变成噪声。
-# 面板收起时 _process 第一行就返回，零开销。
-
-## 刷新间隔（秒）
-const DEBUG_REFRESH_SECONDS := 0.25
-
-var _debug_label: Label
-var _debug_visible := false
-var _debug_elapsed := 0.0
-## 场景一侧的静态读数（投影 pass / 网格数）：光源配置运行期不变，打开面板时算一次就够
-var _debug_scene_text := ""
-
-
-func _process(delta: float) -> void:
-	if not _debug_visible:
-		return
-	_debug_elapsed += delta
-	if _debug_elapsed < DEBUG_REFRESH_SECONDS:
-		return
-	_debug_elapsed = 0.0
-	_refresh_debug()
-
-
-## F3：开关调试读数面板。打开的那一瞬间就填好读数（不等 0.25 秒），收起再打开也不会停在旧数字上。
-func _toggle_debug() -> void:
-	_debug_visible = not _debug_visible
-	if _debug_label != null:
-		_debug_label.visible = _debug_visible
-		if _debug_visible:
-			_debug_scene_text = _debug_scene_summary()
-			_refresh_debug()
-	# 记录状态行（F4）让开面板：读数 5 行约 90px，26 + 90 之后是 118
-	if _record_label != null:
-		_record_label.position = Vector2(10.0, 118.0 if _debug_visible else 26.0)
-	print("F3 调试读数：%s" % ("开" if _debug_visible else "关"))
-
-
-func _refresh_debug() -> void:
-	if _debug_label == null:
-		return
-	var fps := Engine.get_frames_per_second()
-	# 帧时间由帧率反算：屏幕上那两个数必须自洽（16.67ms ⇔ 60fps），否则读数没法用来判断
-	var frame_ms := 1000.0 / maxf(fps, 0.001)
-	var cpu_ms := Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0
-	var draws := int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
-	var prims := Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)
-	var objects := int(Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME))
-	var vram_mb := Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0
-	var nodes := int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))
-	var active := int(Performance.get_monitor(Performance.PHYSICS_3D_ACTIVE_OBJECTS))
-	# 窗口像素数就是 3D 的实际渲染像素数：项目里 stretch 是 disabled（默认），3D 不缩放
-	var window: Vector2i = get_viewport().size
-	var megapixels: float = window.x * window.y / 1000000.0
-	var scale := float(ProjectSettings.get_setting("rendering/scaling_3d/scale", 1.0))
-	var method := str(ProjectSettings.get_setting("rendering/renderer/rendering_method", "?"))
-	_debug_label.text = "\n".join(PackedStringArray([
-		"FPS %6.1f   帧 %6.2f ms   CPU %5.2f ms" % [fps, frame_ms, cpu_ms],
-		"draw %6d   图元 %6.1fk   物体 %5d" % [draws, prims / 1000.0, objects],
-		"显存 %6.1f MB   节点 %5d   活跃刚体 %3d" % [vram_mb, nodes, active],
-		"窗口 %dx%d (%.2f MP)   缩放 %.2f   %s" % [window.x, window.y, megapixels, scale, method],
-		_debug_scene_text,
-	]))
-
-
-## 每帧投影 pass 数 = 点光盏数 × 每盏面数 + 太阳盏数 × PSSM 级数。立方体阴影一盏 6 面、
-## 双抛物面 2 面；PSSM 正交 1 级、2 级、4 级（Godot 4 默认 4 级）。这是"40% GPU 花在哪"的那笔账。
-func _debug_scene_summary() -> String:
-	var meshes := find_children("*", "MeshInstance3D", true, false)
-	var casters := 0
-	for mesh in meshes:
-		if (mesh as MeshInstance3D).cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
-			casters += 1
-	var omnis := 0
-	var omni_faces := 0
-	var suns := 0
-	var sun_splits := 0
-	for light in find_children("*", "Light3D", true, false):
-		if not (light as Light3D).shadow_enabled:
-			continue
-		if light is OmniLight3D:
-			omnis += 1
-			omni_faces = 6 if (light as OmniLight3D).omni_shadow_mode == OmniLight3D.SHADOW_CUBE else 2
-		elif light is DirectionalLight3D:
-			suns += 1
-			match (light as DirectionalLight3D).directional_shadow_mode:
-				DirectionalLight3D.SHADOW_ORTHOGONAL:
-					sun_splits = 1
-				DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS:
-					sun_splits = 2
-				_:
-					sun_splits = 4
-	return "投影 %d 盏×%d 面 + 太阳×%d 级 = %d pass   网格 %d（投阴影 %d）" % [
-		omnis, omni_faces, sun_splits, omnis * omni_faces + suns * sun_splits,
-		meshes.size(), casters]
+	return layer
 
 
 ## 玩家被两个对向的物体夹住时切失败状态（v0.2.61）：压停 + 红屏提示 + R 重开。
@@ -479,21 +295,3 @@ func _build_lights() -> void:
 		light.light_energy = 2.5
 		light.shadow_enabled = true
 		add_child(light)
-
-
-# --- 截图（临时排查用，无头环境看不到画面）-------------------------------------
-
-## F12：把当前画面存成 exe 同目录的 platformer_shot_N.png；那里写不了就退到 user://
-func _save_screenshot() -> void:
-	_shot_index += 1
-	var file_name := "platformer_shot_%d.png" % _shot_index
-	await RenderingServer.frame_post_draw
-	var texture := get_viewport().get_texture()
-	if texture == null:
-		return
-	var image := texture.get_image()
-	if image == null:
-		return
-	var path := OS.get_executable_path().get_base_dir().path_join(file_name)
-	if image.save_png(path) != OK:
-		image.save_png(OS.get_user_data_dir().path_join(file_name))

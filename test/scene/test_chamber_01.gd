@@ -26,11 +26,12 @@ func test_floor_exists_and_player_stands_on_it() -> void:
 func test_the_prop_recorder_writes_a_csv() -> void:
 	var chamber := _spawn_chamber_with_player()
 	await wait_physics_frames(5)
-	chamber._toggle_record()
-	var path: String = chamber._record_path
+	var dev := chamber.get_node("DevTools") as DevTools
+	dev.toggle_record()
+	var path: String = dev._record_path
 	assert_ne(path, "", "记录器应给出文件路径")
 	await wait_physics_frames(5)
-	chamber._toggle_record()
+	dev.toggle_record()
 	var file := FileAccess.open(path, FileAccess.READ)
 	assert_not_null(file, "记录文件应可读（%s）" % path)
 	if file == null:
@@ -160,13 +161,14 @@ func test_wedged_player_does_not_accumulate_unbounded_speed() -> void:
 func test_f3_toggles_the_debug_readout() -> void:
 	var chamber := _spawn_chamber_with_player()
 	await wait_physics_frames(3)
+	var dev := chamber.get_node("DevTools") as DevTools
 	var label := chamber.get_node_or_null("VersionLabel/DebugLabel") as Label
 	assert_not_null(label, "调试读数面板应挂在 VersionLabel 层里（与版本号同一个 CanvasLayer）")
 	if label == null:
 		return
 	assert_false(label.visible, "默认不该显示（不能白占着画面）")
 
-	chamber._toggle_debug()
+	dev.toggle_debug()
 	assert_true(label.visible, "按 F3 应显示读数")
 	var text := label.text
 	assert_true(text.contains("FPS"), "读数里应有 FPS：%s" % text)
@@ -178,11 +180,11 @@ func test_f3_toggles_the_debug_readout() -> void:
 	# 投影 pass 数：这是"40% GPU 花在哪"的那笔账（4 盏点光 × 6 面 + 太阳 4 级 = 28）
 	assert_true(text.contains("28 pass"), "读数里应有每帧投影 pass 数（实测应为 28）：%s" % text)
 	# 记录状态行（F4）必须让开，否则两行字会叠在一起
-	assert_gte(chamber._record_label.position.y, 100.0, "记录状态行应让开读数面板")
+	assert_gte(dev._record_label.position.y, 100.0, "记录状态行应让开读数面板")
 
-	chamber._toggle_debug()
+	dev.toggle_debug()
 	assert_false(label.visible, "再按 F3 应收起")
-	assert_almost_eq(chamber._record_label.position.y, 26.0, 0.001, "收起后记录状态行回到原位")
+	assert_almost_eq(dev._record_label.position.y, 26.0, 0.001, "收起后记录状态行回到原位")
 
 
 ## 按键分工（v0.2.64）：F3 = 调试读数、F4 = 道具记录。这条挡的是"记录器还挂在 F3 上"
@@ -190,19 +192,20 @@ func test_f3_toggles_the_debug_readout() -> void:
 func test_f3_no_longer_records_and_f4_does() -> void:
 	var chamber := _spawn_chamber_with_player()
 	await wait_physics_frames(3)
+	var dev := chamber.get_node("DevTools") as DevTools
 
 	chamber._unhandled_input(_key_event(KEY_F3))
-	assert_null(chamber._record, "F3 不该再开始记录")
-	assert_eq(chamber._record_path, "", "F3 不该给出记录文件路径")
-	assert_true(chamber._debug_visible, "F3 应打开调试读数")
+	assert_null(dev._record, "F3 不该再开始记录")
+	assert_eq(dev._record_path, "", "F3 不该给出记录文件路径")
+	assert_true(dev._debug_visible, "F3 应打开调试读数")
 
 	chamber._unhandled_input(_key_event(KEY_F4))
-	assert_not_null(chamber._record, "F4 应开始记录")
-	var path: String = chamber._record_path
+	assert_not_null(dev._record, "F4 应开始记录")
+	var path: String = dev._record_path
 	await wait_physics_frames(4)
 	chamber._unhandled_input(_key_event(KEY_F4))
-	assert_null(chamber._record, "再按 F4 应停止记录")
-	assert_gt(chamber._record_frame, 0, "记录期间应至少写进一帧（实测 %d）" % chamber._record_frame)
+	assert_null(dev._record, "再按 F4 应停止记录")
+	assert_gt(dev._record_frame, 0, "记录期间应至少写进一帧（实测 %d）" % dev._record_frame)
 	if path != "" and FileAccess.file_exists(path):
 		DirAccess.remove_absolute(path)  # 别把用例写出来的 CSV 留在工作区里
 

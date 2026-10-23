@@ -92,18 +92,29 @@ func placement_basis(point: Vector3, normal: Vector3, eye_position: Vector3,
 ## 贴面后切面内的两条棱方向（u, v）。face 有一个轴正好是法线，另外两个就是这两条；
 ## 先找哪个轴是法线，剩下的两个才参与面内朝向的比较。
 static func _in_plane_axes(face: Basis, normal: Vector3) -> Array[Vector3]:
-	var aligned := face.x
-	var u := face.y
-	var v := face.z
-	if absf(face.y.dot(normal)) > absf(aligned.dot(normal)):
-		aligned = face.y
-		u = face.z
-		v = face.x
-	if absf(face.z.dot(normal)) > absf(aligned.dot(normal)):
-		aligned = face.z
-		u = face.x
-		v = face.y
-	return [u, v]
+	var axes: Array[Vector3] = [face.x, face.y, face.z]
+	var normal_axis := 0
+	for i in 3:
+		if absf(axes[i].dot(normal)) > absf(axes[normal_axis].dot(normal)):
+			normal_axis = i
+	return [axes[(normal_axis + 1) % 3], axes[(normal_axis + 2) % 3]]
+
+
+## 贴面之后绕法线转一次：在两条棱的 ± 方向里挑一个，转到 targets 里与它最接近的方向上，
+## 取转角最小的组合（≤45°）。`align_face_toward()` 与 `align_face_to_box()` 只负责准备 targets，
+## "怎么转"的规则只有这一份——两条规则以前各写了一遍挑轴/算角，改一处很容易忘另一处。
+static func _rotate_in_plane(face: Basis, normal: Vector3, targets: Array[Vector3]) -> Basis:
+	var n := normal.normalized()
+	var axes := _in_plane_axes(face, n)
+	var best_angle := INF
+	for axis in axes:
+		for target in targets:
+			var angle := atan2(n.dot(axis.cross(target)), axis.dot(target))
+			if absf(angle) < absf(best_angle):
+				best_angle = angle
+	if not is_finite(best_angle):
+		return face
+	return Basis(n, best_angle) * face
 
 
 ## 纯函数版（见 `placement_basis()`）：先 `align_face()` 把最近的面转到 normal 上，
@@ -128,16 +139,8 @@ static func align_face_toward(basis: Basis, normal: Vector3, point: Vector3,
 	var planar := to_eye - n * to_eye.dot(n)
 	if planar.length_squared() < 0.000001:
 		return face
-	planar = planar.normalized()
-
-	var axes := _in_plane_axes(face, n)
-	var best := axes[0]
-	for candidate in [axes[0], -axes[0], axes[1], -axes[1]]:
-		if candidate.dot(planar) > best.dot(planar):
-			best = candidate
-	# 绕 n 的有符号转角：把 best 转到 planar。世界空间左乘，面法线保持为 n。
-	var angle := atan2(n.dot(best.cross(planar)), best.dot(planar))
-	return Basis(n, angle) * face
+	var targets: Array[Vector3] = [planar.normalized()]
+	return _rotate_in_plane(face, n, targets)
 
 
 ## 纯函数版（v0.2.48）：贴面后把棱对齐到长方体支持面的两条边。
@@ -178,16 +181,8 @@ static func align_face_to_box(basis: Basis, normal: Vector3, support_basis: Basi
 		return face
 	b = b_ortho.normalized()
 
-	var axes := _in_plane_axes(face, n)
-	var best_angle := INF
-	for crate_axis in axes:
-		for target in [a, -a, b, -b]:
-			var angle := atan2(n.dot(crate_axis.cross(target)), crate_axis.dot(target))
-			if absf(angle) < absf(best_angle):
-				best_angle = angle
-	if not is_finite(best_angle):
-		return face
-	return Basis(n, best_angle) * face
+	var targets: Array[Vector3] = [a, -a, b, -b]
+	return _rotate_in_plane(face, n, targets)
 
 
 ## **抓在手里时正对屏幕**：相机坐标系里的姿态固定 = 单位阵（相机系 +Z 朝屏幕里，所以方块的
