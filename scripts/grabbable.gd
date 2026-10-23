@@ -6,7 +6,7 @@ extends RigidBody3D
 ## ① **可抓取**：`_ready` 里加入 GROUP，玩家用视线射线在这个组里找道具
 ##    （player_controller.gd 的 `_grabbable_under_crosshair()`）；准星指着它、且在抓取距离内时
 ##    被提亮成同色系的浅色（v0.2.22），作为"这个能拿"的提示。
-## ② **刚体调校**：重力对齐玩家（GRAVITY_SCALE）、只在接触时生效的阻尼
+## ② **刚体调校**：重力走项目默认值（= 玩家的 24 m/s²）、只在接触时生效的阻尼
 ##    （contact_damp / impact_keep）、线速度上限（max_speed）、禁止睡眠、接触数据开关。
 ##    这些刻度都是在**球**上量的（数字见各常量的注释），方块共用同一套规则。
 ## ③ **拿起/放下要用的几何**：支撑半径 `support()`、放置位姿 `placement_pose()`、
@@ -115,17 +115,10 @@ var integrate_hook: Callable
 ## 角速度不设上限：球滚到最快也只有 v/r ≈ 100 rad/s 量级，且接触阻尼一直在压它。
 @export_range(0.0, 200.0, 1.0) var max_speed := 30.0
 
-## 道具的重力缩放（v0.2.33）。项目默认重力 `physics/3d/default_gravity` 是 9.8，而玩家用的是
-## player_controller.gd 里为手感调过的 `gravity = 24`（2.45g，见 CHANGELOG v0.2.1）——同一个房间里
-## 两个重力的话球从台面掉下来会比玩家慢 2.45 倍：实测同样 0.5s，玩家落 2.90m、球只落 1.18m
-## （差 1.72m），玩家凭直觉预判的落点全是错的。这里让**道具**跟上玩家：24 / 9.8 = 2.449，
-## 缩放后同样 0.5s 两边都落 3.10m、末速都是 12.00 m/s（逐帧完全一致）。
-##
-## 玩家那个 24 是刻意的"游戏重力"——它是「1.27m 跳高 + 0.63s 滞空」两个约束反解出来的
-## （关卡平台顶面 1.0m，跳不上去就得重做关卡），不该动；跟不上的是道具。
-## 三个数（玩家的 gravity、项目默认重力、这里的缩放）动任何一个都要重新自洽：
-## 用例 test_ball_gravity_scale_matches_the_player 按前两者反推应有的缩放，漂了立刻失败。
-const GRAVITY_SCALE := 2.449
+## 重力不再逐体缩放（v0.2.65）：项目默认重力 `physics/3d/default_gravity` 已经就是玩家的
+## 游戏重力 24 m/s²，所有刚体默认 `gravity_scale = 1`。v0.2.33 的 `GRAVITY_SCALE = 24/9.8`
+## 是在项目重力还是 9.8 时用来对齐玩家的；那种写法的代价是同一个世界里有两套重力来源，
+## 任何一处改了都要记得同步缩放。现在世界重力只有一个来源，见 project.godot 的 [physics]。
 
 @onready var _mesh: MeshInstance3D = $MeshInstance3D
 
@@ -169,8 +162,7 @@ func _ready() -> void:
 	# 实测开着与关着 get_contact_count() 的结果完全一样，所以不必打开（省掉每帧的信号开销）。
 	max_contacts_reported = 4
 
-	# 重力与玩家一致（见 GRAVITY_SCALE 的长注释）：不改的话道具是 1g、玩家是 2.45g
-	gravity_scale = GRAVITY_SCALE
+	# 重力用项目默认值（v0.2.65 起 = 玩家的 24 m/s²），不再逐体设 gravity_scale（见上面的说明）
 
 	# 引擎的 linear_damp/angular_damp 是全程生效的（含空中），所以必须归零，
 	# 衰减全部由 _integrate_forces 在接触时施加。mode 仍设 REPLACE：

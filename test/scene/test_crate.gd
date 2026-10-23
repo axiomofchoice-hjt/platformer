@@ -192,19 +192,22 @@ func test_crate_rests_on_the_floor_at_half_height() -> void:
 			_crate.global_transform.basis, Vector3.UP))
 
 
-func test_crate_gravity_scale_matches_the_player() -> void:
-	# 与球同一条：项目默认重力 9.8、玩家为手感调成 24，道具必须按比值缩放，否则一个房间两个重力
+func test_crate_gravity_matches_the_player() -> void:
+	# 与球同一条：v0.2.65 起项目默认重力就是玩家的 24，道具不再按比值缩放
 	var player := _spawn_player()
 	var world_gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
-	var expected := float(player.get("gravity")) / world_gravity
 	var crate := _spawn_crate(Vector3(0, 1.0, 0))
-	assert_almost_eq(crate.gravity_scale, expected, 0.01,
-		"方块的重力缩放应为 玩家重力 %.1f / 项目默认重力 %.1f = %.4f（实测 %.4f）" % [
-			float(player.get("gravity")), world_gravity, expected, crate.gravity_scale])
+	assert_almost_eq(world_gravity, float(player.get("gravity")), 0.01,
+		"项目默认重力 %.2f 应等于玩家 gravity %.2f（否则同一个房间两套重力）" % [
+			world_gravity, float(player.get("gravity"))])
+	assert_almost_eq(crate.gravity_scale, 1.0, 0.01,
+		"道具不再需要逐体缩放（实测 %.4f）" % crate.gravity_scale)
+	assert_almost_eq(world_gravity * crate.gravity_scale, float(player.get("gravity")), 0.01,
+		"方块感受到的有效重力必须与玩家一致")
 
 
 func test_crate_falls_at_the_same_rate_as_the_player() -> void:
-	# 行为版：同一高度同时放手，玩家（代码里自己积分 gravity）与方块（靠 gravity_scale）必须同速下落
+	# 行为版：同一高度同时放手，玩家（代码里自己积分 gravity）与方块（走项目默认重力）必须同速下落
 	var player := _spawn_player(Vector3(0, 40, 0))
 	var crate := _spawn_crate(Vector3(6, 40, 0))
 	await wait_physics_frames(2)

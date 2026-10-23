@@ -182,23 +182,25 @@ func _first_rebound_speeds(balls: Array[Ball], frames: int) -> Array[float]:
 	return speeds
 
 
-# --- 重力：与玩家一致（v0.2.33）--------------------------------------------------
+# --- 重力：与玩家一致（v0.2.33；v0.2.65 起项目默认重力就是玩家的 24）--------------
 
-func test_ball_gravity_scale_matches_the_player() -> void:
-	# 项目默认重力（球的来源）与玩家的 gravity 旋钮不是一个数：玩家为手感调成了 24（2.45g），
-	# 项目默认是 9.8。球必须按两者的比值缩放，否则同一个房间里两个重力。
-	# 这里**不写死 2.449**，而是从这两处反推应有的缩放——任何一处改了、球没跟着改就失败。
+func test_ball_gravity_matches_the_player() -> void:
+	# v0.2.65：项目默认重力就是玩家的 24 m/s²，道具不再按比值缩放。
+	# 这条钉住"世界只有一个重力来源"：项目默认值必须等于玩家 gravity，球必须是 1.0。
 	var player := _spawn_player()
 	var world_gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
-	var expected := float(player.get("gravity")) / world_gravity
 	var ball := _make_ball()
-	assert_almost_eq(ball.gravity_scale, expected, 0.01,
-		"球的重力缩放应为 玩家重力 %.1f / 项目默认重力 %.1f = %.4f（实测 %.4f）" % [
-			float(player.get("gravity")), world_gravity, expected, ball.gravity_scale])
+	assert_almost_eq(world_gravity, float(player.get("gravity")), 0.01,
+		"项目默认重力 %.2f 应等于玩家 gravity %.2f（否则同一个房间两套重力）" % [
+			world_gravity, float(player.get("gravity"))])
+	assert_almost_eq(ball.gravity_scale, 1.0, 0.01,
+		"道具不再需要逐体缩放（实测 %.4f）" % ball.gravity_scale)
+	assert_almost_eq(world_gravity * ball.gravity_scale, float(player.get("gravity")), 0.01,
+		"球感受到的有效重力必须与玩家一致")
 
 
 func test_ball_falls_at_the_same_rate_as_the_player() -> void:
-	# 行为版：同一高度同时放手，玩家（自己在代码里积分 gravity）与球（靠 gravity_scale）
+	# 行为版：同一高度同时放手，玩家（自己在代码里积分 gravity）与球（走项目默认重力）
 	# 必须同速下落——这是"世界自洽"真正对外可见的形式。
 	# 只断言属性等于常量抓不到这个：以前球是 1g、玩家 2.45g，同样 0.5s 玩家落 2.90m、
 	# 球只落 1.18m（差 1.72m），而屏幕上看不出任何异常。

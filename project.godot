@@ -9,7 +9,7 @@ config_version=5
 config/name="platformer"
 run/main_scene="res://scenes/levels/chamber_01.tscn"
 config/features=PackedStringArray("4.7", "Mobile")
-config/version="0.2.64"
+config/version="0.2.65"
 
 [editor_plugins]
 
@@ -56,6 +56,10 @@ grab={
 }
 
 [physics]
+
+; 项目默认重力 = 玩家的游戏重力（24 m/s²）。玩家自己积分 gravity，刚体走这个默认值，
+; 两边因此在构造上同速；不再给每件道具写 gravity_scale = 24/9.8（v0.2.65 之前是两套重力）。
+3d/default_gravity=24.0
 
 ; 物理插值：物理仍是 60Hz，但渲染在物理帧之间插值。实测（--fixed-fps 144 探针）相机节点位移
 ; 由"0,0,0,0.0938,..."的 60Hz 台阶变成每帧平滑推进，高刷屏上世界不再一跳一跳。

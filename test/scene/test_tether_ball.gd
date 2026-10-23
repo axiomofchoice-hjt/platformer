@@ -95,7 +95,8 @@ func _stand_in_front_of_tether(anchor: Vector3) -> void:
 	_player.velocity = Vector3.ZERO
 
 
-## 球的有效重力 = 项目默认重力 × 球的 gravity_scale（不写死 24，改重力参数时这条跟着走）
+## 球的有效重力 = 项目默认重力 × 球的 gravity_scale（不写死 24，改重力参数时这条跟着走；
+## v0.2.65 起项目重力就是 24、道具 scale = 1）
 func _effective_gravity(ball: Ball) -> float:
 	return float(ProjectSettings.get_setting("physics/3d/default_gravity")) * ball.gravity_scale
 

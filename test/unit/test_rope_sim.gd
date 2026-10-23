@@ -6,7 +6,7 @@ extends GutTest
 ## 这份模拟只把**每段的长度**钉死（总长 = 绳长），两端一旦靠近，多出来的绳长只能弯出去。
 ## 用例是同步跑的（RopeSim 不碰节点、不碰物理服务器），所以能直接钉住形状。
 
-## 关卡里球感受到的重力（玩家的 24 m/s²，见 ball.gd 的 GRAVITY_SCALE）
+## 关卡里球感受到的重力（玩家的 24 m/s²；v0.2.65 起项目默认重力就是这个值）
 const GRAVITY := Vector3(0, -24.0, 0)
 const DT := 1.0 / 60.0
 const SEGMENTS := 16

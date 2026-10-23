@@ -108,7 +108,8 @@ func _physics_process(delta: float) -> void:
 			ROPE_SHAPE_DAMP, ROPE_ITERATIONS)
 
 
-## 绳子中间点用的重力 = 项目默认重力 × 球的重力缩放（球那个缩放就是为了对齐玩家，见 ball.gd）
+## 绳子中间点用的重力 = 项目默认重力 × 球的 `gravity_scale`（v0.2.65 起项目重力已经是玩家的
+## 24 m/s²、球的缩放是 1，所以就是 24；将来若某颗球单独缩放，这个乘子仍然成立）
 func _rope_gravity() -> Vector3:
 	var gravity := float(ProjectSettings.get_setting("physics/3d/default_gravity"))
 	return Vector3.DOWN * gravity * _ball.gravity_scale
