@@ -44,6 +44,17 @@ const TETHER_BALL_SCENE := preload("res://scenes/tether_ball.tscn")
 ## 它没有物理碰撞，不会挡路，也不接任何机关——踩上去只是变绿 + 压低。
 const PRESSURE_PLATE_POSITION := Vector3(-8.0, 0.0, -1.4)
 
+## 单侧感应滑门（v0.2.67）：在东侧那面蓝色隔断墙上开一个 1.2×2.0m 的门洞，门板往南滑进墙段。
+## 门根节点在门槛中心，局部 +Z（感应正面）朝西——也就是从房间里走过去才开门，从东侧窄道
+## 回来时不会开（单侧）。门洞两侧的墙段与门楣由 `_build_sensor_door()` 补出来。
+const SENSOR_DOOR_POSITION := Vector3(8.2, 0.0, -3.0)
+const SENSOR_DOOR_ROTATION_Y := -PI / 2.0
+## 原来那面整块隔断墙的尺寸（中心 (8.2, 1.25, -3)、长 5m、高 2.5m、厚 0.4m）。
+## 现在按门洞把它拆成北段 + 南段 + 门楣三段。
+const DOOR_WALL_THICKNESS := 0.4
+const DOOR_WALL_HEIGHT := 2.5
+const DOOR_WALL_LENGTH := 5.0
+
 var _materials: Dictionary[Color, StandardMaterial3D] = {}
 var _block_index := 0
 ## 开发期观测工具（F3/F4/F12）：它自己建面板、处理记录与截图，关卡只负责按键分发
@@ -68,6 +79,7 @@ func _ready() -> void:
 	_build_glass()
 	_build_bounce_pads()
 	_build_pressure_plate()
+	_build_sensor_door()
 	_build_tether_ball()
 	_build_lights()
 	var hud := _build_version_label()
@@ -134,6 +146,7 @@ func _spawn_block(pos: Vector3, size: Vector3, color: Color,
 		body.physics_material_override = terrain_physics_material()
 
 	var mesh := MeshInstance3D.new()
+	mesh.name = "Mesh"
 	var box := BoxMesh.new()
 	box.size = size
 	box.material = _material(color)
@@ -143,6 +156,7 @@ func _spawn_block(pos: Vector3, size: Vector3, color: Color,
 		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 	var collision := CollisionShape3D.new()
+	collision.name = "CollisionShape3D"
 	var shape := BoxShape3D.new()
 	shape.size = size
 	collision.shape = shape
@@ -187,7 +201,9 @@ func _build_platforms() -> void:
 
 func _build_ramps() -> void:
 	_spawn_block(Vector3(-6.0, 0.08, 5.5), Vector3(3, 0.3, 3), ORANGE, false, Vector3(-0.15, 0, 0))
-	_spawn_block(Vector3(6.0, 0.35, -4.0), Vector3(3.2, 0.3, 3), ORANGE, false, Vector3(0.0, 0, 0.2))
+	# 这条坡道 v0.2.67 往北挪了 2.5m：它原来的东端就在感应门门前（顶面 y≈0.8m），
+	# 玩家站在坡道上时头会顶到 2.0m 高的门楣、过不去。挪到 z=-6.5 后门前是平地。
+	_spawn_block(Vector3(6.0, 0.35, -6.5), Vector3(3.2, 0.3, 3), ORANGE, false, Vector3(0.0, 0, 0.2))
 
 
 func _build_pillars() -> void:
@@ -196,7 +212,8 @@ func _build_pillars() -> void:
 	_spawn_block(Vector3(-3.5, 2.0, 5.0), Vector3(0.8, 4, 0.8), BLUE)
 	_spawn_block(Vector3(3.5, 2.0, 5.0), Vector3(0.8, 4, 0.8), BLUE)
 	_spawn_block(Vector3(-3.0, 1.25, 8.2), Vector3(5, 2.5, 0.4), BLUE)
-	_spawn_block(Vector3(8.2, 1.25, -3.0), Vector3(0.4, 2.5, 5), BLUE)
+	# 东侧那面隔断墙不再整块生成：它要给感应门让出 1.2×2.0m 的门洞，
+	# 由 `_build_sensor_door()` 拆成北段 + 南段 + 门楣。
 
 
 func _build_glass() -> void:
@@ -216,6 +233,39 @@ func _build_pressure_plate() -> void:
 	plate.name = "PressurePlate"
 	plate.position = PRESSURE_PLATE_POSITION
 	add_child(plate)
+
+
+## 单侧感应滑门（v0.2.67）：把东侧那面蓝色隔断墙拆成"北段 + 南段 + 门楣"，门洞 1.2m 宽、
+## 2.0m 高；门板关闭时正好填满门洞，打开时整块往南滑进南侧墙段（墙厚 0.4m > 门板 0.12m，
+## 所以从两面都看不到门板）。
+##
+## 三段墙的尺寸都从门洞算出来，改 `SensorDoor.DOOR_WIDTH/DOOR_HEIGHT` 时门洞跟着变，不用
+## 在关卡里再抄一遍 1.2/2.0。门根节点的旋转让局部 +Z（感应正面）朝西（房间内）、+X（滑开
+## 方向）朝南（世界 +Z），所以门往南墙段里收。
+func _build_sensor_door() -> void:
+	var half := DOOR_WALL_LENGTH * 0.5
+	var opening_half := SensorDoor.DOOR_WIDTH * 0.5
+	var side_length := half - opening_half
+	var north_z := SENSOR_DOOR_POSITION.z - opening_half - side_length * 0.5
+	var south_z := SENSOR_DOOR_POSITION.z + opening_half + side_length * 0.5
+	var lintel_height := DOOR_WALL_HEIGHT - SensorDoor.DOOR_HEIGHT
+	var lintel_y := SensorDoor.DOOR_HEIGHT + lintel_height * 0.5
+
+	var north := _spawn_block(Vector3(SENSOR_DOOR_POSITION.x, DOOR_WALL_HEIGHT * 0.5, north_z),
+		Vector3(DOOR_WALL_THICKNESS, DOOR_WALL_HEIGHT, side_length), BLUE)
+	north.name = "DoorWall_North"
+	var south := _spawn_block(Vector3(SENSOR_DOOR_POSITION.x, DOOR_WALL_HEIGHT * 0.5, south_z),
+		Vector3(DOOR_WALL_THICKNESS, DOOR_WALL_HEIGHT, side_length), BLUE)
+	south.name = "DoorWall_South"
+	var lintel := _spawn_block(Vector3(SENSOR_DOOR_POSITION.x, lintel_y, SENSOR_DOOR_POSITION.z),
+		Vector3(DOOR_WALL_THICKNESS, lintel_height, SensorDoor.DOOR_WIDTH), BLUE)
+	lintel.name = "DoorWall_Lintel"
+
+	var door := SensorDoor.new()
+	door.name = "SensorDoor"
+	door.position = SENSOR_DOOR_POSITION
+	door.rotation.y = SENSOR_DOOR_ROTATION_Y
+	add_child(door)
 
 
 ## 拴在方块上的球（v0.2.35）。从西侧柱子（中心 -3.5,2,-5、顶面 y=4）的顶端伸出一根横臂
