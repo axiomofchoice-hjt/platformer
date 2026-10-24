@@ -15,9 +15,14 @@ const BLUE := Color(0.13, 0.588, 0.953)
 const GLASS := Color(0.6, 0.9, 1.0, 0.15)
 const GREEN := Color(0.298, 0.686, 0.314)
 
-const WALL_THICKNESS := 0.5
-const ROOM_HALF := 10.0
-const ROOM_HEIGHT := 8.0
+const FLOOR_THICKNESS := 0.5
+## 露天平地的大小（v0.2.68）：原白盒房间 20×20，改成 60×60；四边不再放任何碰撞墙。
+## 用户先要求"房间改成平地"，随后要求"去掉隐形墙，扩大地面"。
+const GROUND_SIZE := 60.0
+const GROUND_HALF := GROUND_SIZE * 0.5
+## 掉出场地后的复位高度（v0.2.68 去掉隐形墙后）：地面只有 60×60，走出边缘会一直下落。
+## 掉到 y < -10 就把玩家送回出生点；不判失败、不弹失败层，免得"走出边缘"变成永久卡死。
+const FALL_RESET_Y := -10.0
 
 ## 白盒表面（地板/墙/平台/柱子/玻璃）的恢复系数，也就是球撞这些面时的弹性。
 ##
@@ -28,13 +33,22 @@ const ROOM_HEIGHT := 8.0
 ## 球落到绿色方块上永远弹个不停（GDD 写的"逐次衰减并最终静止"不成立）。
 const TERRAIN_BOUNCE := 0.5
 
-## 4 盏天花板角落点光（主力照明；另有场景里的一盏太阳与 0.3 的白色环境光）
+## 4 盏天花板角落点光（v0.2.67 及之前的主力照明）。
+##
+## v0.2.68 起关卡改成露天平地、主光换成场景里的那盏太阳，这批点光**默认不再生成**；
+## 但位置数据与 `_build_lights()` 都原样保留（用例会手动调用它，证明 4 盏灯仍建得出来）。
+## 要回到旧照明，把 `INTERIOR_LIGHTS_ENABLED` 改成 true 即可。
 const LIGHT_CORNERS: Array[Vector3] = [
 	Vector3(-6.5, 6.8, -6.5),
 	Vector3(6.5, 6.8, -6.5),
 	Vector3(-6.5, 6.8, 6.5),
 	Vector3(6.5, 6.8, 6.5),
 ]
+
+## 默认照明模式（v0.2.68）：false = 露天平地，靠场景里的太阳（+ 0.3 的白色环境光）；
+## true = 回到 v0.2.67 的 4 盏天花板角落点光。用户明确要求"原来的光源逻辑不要删"，
+## 所以 `LIGHT_CORNERS` / `_build_lights()` 都留着，只由这个开关决定默认跑哪一套。
+const INTERIOR_LIGHTS_ENABLED := false
 
 ## 拴在方块上的球（v0.2.35）：球是"不能拿"的那种（ball.gd 的 grabbable = false），
 ## 用一根**只能拉不能推的绳子**（v0.2.37）拴在横臂末端。见 scripts/tether_ball.gd 的实测刻度。
@@ -45,7 +59,7 @@ const TETHER_BALL_SCENE := preload("res://scenes/tether_ball.tscn")
 const PRESSURE_PLATE_POSITION := Vector3(-8.0, 0.0, -1.4)
 
 ## 单侧感应滑门（v0.2.67）：在东侧那面蓝色隔断墙上开一个 1.2×2.0m 的门洞，门板往南滑进墙段。
-## 门根节点在门槛中心，局部 +Z（感应正面）朝西——也就是从房间里走过去才开门，从东侧窄道
+## 门根节点在门槛中心，局部 +Z（感应正面）朝西——也就是从场地内侧走过去才开门，从东侧
 ## 回来时不会开（单侧）。门洞两侧的墙段与门楣由 `_build_sensor_door()` 补出来。
 const SENSOR_DOOR_POSITION := Vector3(8.2, 0.0, -3.0)
 const SENSOR_DOOR_ROTATION_Y := -PI / 2.0
@@ -81,7 +95,9 @@ func _ready() -> void:
 	_build_pressure_plate()
 	_build_sensor_door()
 	_build_tether_ball()
-	_build_lights()
+	# v0.2.68：默认不生成室内点光（露天平地由场景里的太阳照明）；旧逻辑保留在 _build_lights()
+	if INTERIOR_LIGHTS_ENABLED:
+		_build_lights()
 	var hud := _build_version_label()
 	_build_dev_tools(hud)
 	_watch_player()
@@ -180,16 +196,12 @@ func _material(color: Color) -> StandardMaterial3D:
 	return _materials[color]
 
 
+## v0.2.68：用户要求「房间改成平地」「去掉隐形墙，扩大地面」——只保留一块 60×60 的地板
+## （顶面 y=0），天花板、四面墙、以及第一版临时加的四方隐形碰撞墙全部删掉。
+## 走出地面边缘会掉下去，由 `_physics_process` 的掉落复位送回出生点（`FALL_RESET_Y`）。
 func _build_room() -> void:
-	var t := WALL_THICKNESS
-	var h := ROOM_HEIGHT
-	var r := ROOM_HALF
-	_spawn_block(Vector3(0, -t / 2.0, 0), Vector3(r * 2.0, t, r * 2.0), WHITE)  # 地板
-	_spawn_block(Vector3(0, h / 2.0, -r), Vector3(r * 2.0, h, t), WHITE)  # 北墙
-	_spawn_block(Vector3(0, h / 2.0, r), Vector3(r * 2.0, h, t), WHITE)  # 南墙
-	_spawn_block(Vector3(-r, h / 2.0, 0), Vector3(t, h, r * 2.0), WHITE)  # 西墙
-	_spawn_block(Vector3(r, h / 2.0, 0), Vector3(t, h, r * 2.0), WHITE)  # 东墙
-	_spawn_block(Vector3(0, h, 0), Vector3(r * 2.0, t, r * 2.0), WHITE)  # 天花板
+	_spawn_block(Vector3(0, -FLOOR_THICKNESS / 2.0, 0),
+		Vector3(GROUND_SIZE, FLOOR_THICKNESS, GROUND_SIZE), WHITE)  # 地板
 
 
 func _build_platforms() -> void:
@@ -311,12 +323,30 @@ func _build_version_label() -> CanvasLayer:
 ## 玩家被两个对向的物体夹住时切失败状态（v0.2.61）：压停 + 红屏提示 + R 重开。
 ## 判定在 player_controller 里（见那边的长注释），这里只管"死给你看"。
 var _player_dead := false
+## v0.2.68 掉落复位：记下玩家与出生点（地面扩大、四边不再有隐形墙）
+var _player: CharacterBody3D
+var _spawn_position := Vector3.ZERO
 
 
 func _watch_player() -> void:
-	var player := get_node_or_null("Player")
-	if player != null and player.has_signal("crushed"):
-		player.crushed.connect(_on_player_crushed)
+	_player = get_node_or_null("Player") as CharacterBody3D
+	if _player == null:
+		return
+	_spawn_position = _player.global_position
+	if _player.has_signal("crushed"):
+		_player.crushed.connect(_on_player_crushed)
+
+
+## 走出 60×60 地面边缘后会一直下落；掉到 `FALL_RESET_Y` 以下就送回出生点。
+## 不判失败、也不弹失败层——这不是"被压碎"，只是防止无限下落把游戏卡死。
+func _physics_process(_delta: float) -> void:
+	if _player == null or _player_dead:
+		return
+	if _player.global_position.y >= FALL_RESET_Y:
+		return
+	_player.global_position = _spawn_position
+	_player.velocity = Vector3.ZERO
+	print("掉出场地：回到出生点")
 
 
 func _on_player_crushed() -> void:
@@ -349,6 +379,10 @@ func is_player_dead() -> bool:
 	return _player_dead
 
 
+## 旧的点光照明（v0.2.67 及之前的主力，v0.2.68 起默认不调用）。
+##
+## **不是死代码**：`INTERIOR_LIGHTS_ENABLED = true` 就恢复这套照明；用例也会手动调用一次，
+## 断言 4 盏灯、每盏都投影——用户明确要求"原来的光源逻辑不要删"。
 func _build_lights() -> void:
 	for corner in LIGHT_CORNERS:
 		var light := OmniLight3D.new()

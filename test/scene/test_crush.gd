@@ -34,7 +34,9 @@ func test_a_crate_falling_on_the_player_crushes_him() -> void:
 func test_a_ball_rolling_into_the_player_against_a_wall_crushes_him() -> void:
 	var chamber := _spawn_chamber_with_player()
 	await wait_physics_frames(20)
-	# 关卡西墙内表面在 x=-9.75：玩家贴墙站（胶囊表面离墙 1cm）
+	# v0.2.68 关卡去掉了四边隐形墙，这条夹具自己立一堵墙（内表面 x=-9.75），
+	# 玩家贴墙站（胶囊表面离墙 1cm）——测的是"墙 + 球"的夹击判定，不依赖关卡外壳。
+	_make_block(Vector3(-10.0, 2.0, 0.0), Vector3(0.5, 4.0, 2.0))
 	_player.global_position = Vector3(-9.44, 0.0, 0.0)
 	_player.velocity = Vector3.ZERO
 	var ball: RigidBody3D = chamber.get_node("Ball")

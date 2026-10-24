@@ -195,6 +195,7 @@ func _refresh_debug() -> void:
 
 ## 每帧投影 pass 数 = 点光盏数 × 每盏面数 + 太阳盏数 × PSSM 级数。立方体阴影一盏 6 面、
 ## 双抛物面 2 面；PSSM 正交 1 级、2 级、4 级（Godot 4 默认 4 级）。这是"40% GPU 花在哪"的那笔账。
+## v0.2.68 起默认没有点光（阳光模式），这时不再打印"0 盏×6 面"那半句。
 func _scene_summary() -> String:
 	var level := get_parent()
 	var meshes := level.find_children("*", "MeshInstance3D", true, false)
@@ -221,9 +222,14 @@ func _scene_summary() -> String:
 					sun_splits = 2
 				_:
 					sun_splits = 4
-	return "投影 %d 盏×%d 面 + 太阳×%d 级 = %d pass   网格 %d（投阴影 %d）" % [
-		omnis, omni_faces, sun_splits, omnis * omni_faces + suns * sun_splits,
-		meshes.size(), casters]
+	var lights: Array[String] = []
+	if omnis > 0:
+		lights.append("%d 盏×%d 面" % [omnis, omni_faces])
+	if suns > 0:
+		lights.append("太阳×%d 级" % sun_splits)
+	var light_text := " + ".join(lights) if not lights.is_empty() else "无"
+	return "投影 %s = %d pass   网格 %d（投阴影 %d）" % [
+		light_text, omnis * omni_faces + suns * sun_splits, meshes.size(), casters]
 
 
 ## F12：把当前画面存成 exe 同目录的 platformer_shot_N.png；那里写不了就退到 user://

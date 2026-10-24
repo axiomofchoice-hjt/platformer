@@ -2,10 +2,10 @@ extends "res://test/scene_case.gd"
 
 ## 球的外观与状态契约。
 ##
-## 球离眼睛只有 0.8m，场景里只有 4 盏天花板点光 + 很弱的环境光（白色，energy 0.3），
-## 所以球朝玩家那一面偏暗（实测最暗处亮度 0.10、中位 0.43）。材质里那点自发光（0.15）
-## 把暗面顶起来，免得走动时那块暗面在球面上扫过被当成"残影"。材质定义在 scenes/ball.tscn，
-## 这里只钉住它没被删掉。
+## 球离眼睛只有 0.8m，场景里只有一盏方向光（v0.2.68 起是太阳；原 4 盏点光已默认关闭）
+## + 很弱的环境光（白色，energy 0.3），朝玩家那一面仍然偏暗（v0.2.67 在 4 盏点光下实测
+## 最暗处亮度 0.10、中位 0.43）。材质里那点自发光（0.15）把暗面顶起来，免得走动时那块
+## 暗面在球面上扫过被当成"残影"。材质定义在 scenes/ball.tscn，这里只钉住它没被删掉。
 
 ## 球半径（球心静止时的高度）
 const REST_Y := 0.3
@@ -241,8 +241,8 @@ func test_ball_speed_is_capped() -> void:
 
 
 func test_ball_speed_cap_leaves_headroom() -> void:
-	# 上限必须高于关卡里真能跌出来的最大速度（房间净高 8m、球的重力与玩家同为 24 m/s²），
-	# 否则它就是削手感的隐藏旋钮而不是安全网。
+	# 上限必须高于关卡里真能跌出来的最大速度（用原房间净高 8m 当保守上界、球的重力与玩家
+	# 同为 24 m/s²；v0.2.68 露天平地的最高可见点 4.1m），否则它就是削手感的隐藏旋钮而不是安全网。
 	var ball := _make_ball()
 	var world_gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
 	var reachable := sqrt(2.0 * world_gravity * ball.gravity_scale * 8.0)

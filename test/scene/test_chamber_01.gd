@@ -2,6 +2,10 @@ extends "res://test/scene_case.gd"
 
 ## 关卡（chamber_01）的生成结果契约：地形、光照、玻璃、可站立平台。
 
+## 用户要求"扩大地面"后的实际尺寸。故意不引用 `ChamberScript.GROUND_SIZE`：
+## 否则把常量改回 20 时用例会跟着一起变，测不出"地面又缩回去了"。
+const EXPECTED_GROUND_SIZE := 60.0
+
 
 func test_chamber_generates_terrain_bodies() -> void:
 	var chamber := _spawn_chamber()
@@ -56,18 +60,102 @@ func test_the_version_label_shows_the_project_version() -> void:
 		"版本号应与 project.godot 的 application/config/version 一致")
 
 
-func test_chamber_has_interior_lights() -> void:
+## 光照（v0.2.68）：房间改成露天平地后，主光是场景里的那盏太阳。
+## 但用户要求"原来的光源逻辑不要删"：4 盏角落点光默认不生成，手动调用 `_build_lights()`
+## 仍应能原样建出来（4 盏、每盏都投影）——这条用例同时钉住"默认是阳光"和"旧逻辑还活着"。
+func test_sunlight_is_the_default_and_the_old_corner_lights_can_still_be_rebuilt() -> void:
 	var chamber := _spawn_chamber()
 	await wait_physics_frames(2)
 	var omnis := 0
-	var shadows := 0
+	var suns: Array[DirectionalLight3D] = []
 	for child in chamber.get_children():
 		if child is OmniLight3D:
 			omnis += 1
-			if child.shadow_enabled:
-				shadows += 1
-	assert_gte(omnis, 2)
-	assert_eq(shadows, omnis)
+		elif child is DirectionalLight3D:
+			suns.append(child as DirectionalLight3D)
+	assert_eq(omnis, 0, "默认照明模式应是阳光：不应再生成 4 盏室内点光")
+	assert_eq(suns.size(), 1, "关卡里应有且只有一盏太阳")
+	if not suns.is_empty():
+		assert_true(suns[0].shadow_enabled, "太阳应投影，平地上才看得出光的方向")
+	assert_false(ChamberScript.INTERIOR_LIGHTS_ENABLED, "默认应是阳光模式（true 才回到室内点光）")
+	assert_eq(ChamberScript.LIGHT_CORNERS.size(), 4, "原 4 盏角落点光的位置数据应保留")
+
+	chamber._build_lights()
+	var rebuilt := 0
+	for child in chamber.get_children():
+		if child is OmniLight3D:
+			rebuilt += 1
+			assert_true((child as OmniLight3D).shadow_enabled, "重建的点光应保持原来的投影设置")
+	assert_eq(rebuilt - omnis, ChamberScript.LIGHT_CORNERS.size(),
+		"原来的光源逻辑应仍能用：手动调用应再建出 4 盏角落点光")
+
+
+## v0.2.68：房间改成露天平地，随后用户要求"去掉隐形墙，扩大地面"。
+## 现在只有一块 60×60 的可见地板：没有天花板、没有墙，也没有任何隐形碰撞。
+## 走出边缘会掉下去（复位由 test_falling_off_the_ground_returns_to_the_spawn 钉住）。
+func test_the_open_ground_is_large_and_has_no_invisible_walls() -> void:
+	var chamber := _spawn_chamber()
+	await wait_physics_frames(2)
+	var bodiless := 0
+	var floors := 0
+	var tallest_visible := 0.0
+	for child in chamber.get_children():
+		if not (child is StaticBody3D):
+			continue
+		var mesh := child.get_node_or_null("Mesh") as MeshInstance3D
+		if mesh == null:
+			bodiless += 1
+			continue
+		var box := mesh.mesh as BoxMesh
+		if box == null:
+			continue
+		tallest_visible = maxf(tallest_visible, child.position.y + box.size.y * 0.5)
+		if absf(box.size.x - EXPECTED_GROUND_SIZE) < 0.01 \
+				and absf(box.size.z - EXPECTED_GROUND_SIZE) < 0.01:
+			floors += 1
+	assert_eq(bodiless, 0, "四边的隐形碰撞墙应已全部去掉")
+	assert_eq(floors, 1, "应有一块 60×60 的可见地板")
+	assert_lt(tallest_visible, 5.0,
+		"不该再留下 8m 高的可见墙/天花板（关卡里最高的可见几何是 4.1m 的拴球横臂）")
+
+
+## v0.2.68 补：用户实机反馈"v0.2.68 仍看到白色墙/天花板"——那不是几何，是 Environment
+## 的**纯白底色**（background_mode = 纯色）在视觉上充当了白墙/白天花板。改成程序化天空后，
+## 抬头是蓝天、远处有地平线，一眼就能看出是在室外。这条用例把"必须有天空"钉住。
+func test_the_open_ground_has_a_sky_background() -> void:
+	var chamber := _spawn_chamber()
+	await wait_physics_frames(2)
+	var world := chamber.get_node_or_null("WorldEnvironment") as WorldEnvironment
+	assert_not_null(world, "关卡里应有 WorldEnvironment")
+	if world == null:
+		return
+	var env := world.environment
+	assert_not_null(env, "WorldEnvironment 应带 Environment")
+	if env == null:
+		return
+	assert_eq(env.background_mode, Environment.BG_SKY,
+		"露天平地应使用天空背景；纯白底色会被当成白墙/白天花板")
+	assert_not_null(env.sky, "天空资源不能为空")
+	if env.sky == null:
+		return
+	assert_true(env.sky.sky_material is ProceduralSkyMaterial, "应使用程序化天空")
+
+
+## v0.2.68：去掉隐形墙后，走出 60×60 地面会一直下落；掉到 y < -10 应自动回出生点，
+## 不判失败、不弹失败层（否则走出边缘就是永久卡死）。
+func test_falling_off_the_ground_returns_to_the_spawn() -> void:
+	var chamber := _spawn_chamber_with_player()
+	await wait_physics_frames(10)
+	_player.global_position = Vector3(0.0, -20.0, 0.0)
+	_player.velocity = Vector3.ZERO
+	await wait_physics_frames(30)
+	assert_almost_eq(_player.global_position.x, -8.0, 0.05,
+		"掉出地面后 x 应回到出生点（实测 %.3f）" % _player.global_position.x)
+	assert_almost_eq(_player.global_position.z, 0.0, 0.05,
+		"掉出地面后 z 应回到出生点（实测 %.3f）" % _player.global_position.z)
+	assert_almost_eq(_player.global_position.y, 0.0, 0.1,
+		"应落在出生点地面（实测 %.3f）" % _player.global_position.y)
+	assert_false(chamber.is_player_dead(), "掉出地面不是被夹住，不该判失败")
 
 
 func test_jumpable_platform_top_is_reachable() -> void:
@@ -177,8 +265,10 @@ func test_f3_toggles_the_debug_readout() -> void:
 	assert_true(text.contains("图元"), "读数里应有图元数：%s" % text)
 	assert_true(text.contains("MB"), "读数里应有显存：%s" % text)
 	assert_true(text.contains("窗口"), "读数里应有实际渲染的窗口像素数：%s" % text)
-	# 投影 pass 数：这是"40% GPU 花在哪"的那笔账（4 盏点光 × 6 面 + 太阳 4 级 = 28）
-	assert_true(text.contains("28 pass"), "读数里应有每帧投影 pass 数（实测应为 28）：%s" % text)
+	# 投影 pass 数：这是"40% GPU 花在哪"的那笔账。v0.2.68 起是阳光模式：
+	# 0 盏点光 + 1 盏太阳 × 4 级 PSSM = 4 pass（v0.2.67 及之前是 4×6 + 4 = 28）
+	assert_true(text.contains("太阳×4 级 = 4 pass"),
+		"读数里应有每帧投影 pass 数（阳光模式实测应为 4）：%s" % text)
 	# 记录状态行（F4）必须让开，否则两行字会叠在一起
 	assert_gte(dev._record_label.position.y, 100.0, "记录状态行应让开读数面板")
 

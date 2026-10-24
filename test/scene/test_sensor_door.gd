@@ -313,15 +313,15 @@ func test_the_level_has_a_doorway_in_the_east_partition() -> void:
 	assert_gt(panel_aabb.position.x, north_aabb.position.x, "门板应嵌在墙厚里，不凸出墙面")
 	assert_lt(panel_aabb.end.x, north_aabb.end.x, "门板应嵌在墙厚里，不凸出另一面")
 
-	# 局部 +Z（感应正面）在世界里应指向 −X（房间一侧，西）
+	# 局部 +Z（感应正面）在世界里应指向 −X（场地内侧，西）
 	var front := door.global_transform.basis.z
 	assert_lt(front.x, -0.99, "感应正面应朝西（房间内）")
 	assert_lt(absf(front.y), 0.01)
 	assert_lt(absf(front.z), 0.01)
 
 
-## 关卡集成②：从房间一侧（西）站到门前 → 门开，整块门板（含碰撞体）都落在南侧墙段内部，
-## 也就是"嵌进墙里"；随后从东侧窄道靠近时门保持关闭。
+## 关卡集成②：从场地内侧（西）站到门前 → 门开，整块门板（含碰撞体）都落在南侧墙段内部，
+## 也就是"嵌进墙里"；随后从东侧靠近时门保持关闭。
 func test_opening_the_level_door_slides_it_fully_inside_the_wall() -> void:
 	var chamber := _spawn_chamber_with_player()
 	await wait_physics_frames(3)
@@ -332,11 +332,11 @@ func test_opening_the_level_door_slides_it_fully_inside_the_wall() -> void:
 	if door == null or south == null:
 		return
 
-	# 房间一侧、门洞正前方 1.2m（门局部 +Z 朝西）
+	# 场地内侧、门洞正前方 1.2m（门局部 +Z 朝西）
 	_player.global_position = door.global_position + Vector3(-1.2, 0.2, 0.0)
 	_player.velocity = Vector3.ZERO
 	await wait_physics_frames(40)
-	assert_true(door.is_open(), "从房间一侧靠近时门应打开")
+	assert_true(door.is_open(), "从场地内侧靠近时门应打开")
 	assert_almost_eq(door.current_offset(), SensorDoor.OPEN_TRAVEL, 0.001)
 
 	var panel_aabb := _body_aabb(_panel(door))
@@ -346,16 +346,16 @@ func test_opening_the_level_door_slides_it_fully_inside_the_wall() -> void:
 	assert_gt(panel_aabb.position.z, south_aabb.position.z,
 		"门板北沿应已让开原来的门洞")
 
-	# 东侧窄道：单侧感应不认这一侧，门已在关闭后保持关闭
+	# 东侧：单侧感应不认这一侧，门已在关闭后保持关闭
 	_player.global_position = door.global_position + Vector3(1.2, 0.2, 0.0)
 	_player.velocity = Vector3.ZERO
 	await wait_physics_frames(40)
-	assert_false(door.is_open(), "从东侧窄道靠近不应开门（单侧感应）")
+	assert_false(door.is_open(), "从东侧靠近不应开门（单侧感应）")
 	assert_almost_eq(door.current_offset(), 0.0, 0.001)
 
 
-## 关卡集成③：从东侧窄道往西走会被关着的门挡住，不会穿墙/穿门。
-func test_the_closed_level_door_blocks_the_corridor_side() -> void:
+## 关卡集成③：从东侧往西走会被关着的门挡住，不会穿墙/穿门。
+func test_the_closed_level_door_blocks_the_east_side() -> void:
 	var chamber := _spawn_chamber_with_player()
 	await wait_physics_frames(3)
 	var door := chamber.get_node_or_null("SensorDoor") as SensorDoor
@@ -394,7 +394,7 @@ func test_the_player_can_walk_through_the_level_door() -> void:
 	Input.action_release("move_right")
 
 	assert_gt(_player.global_position.x, 8.5,
-		"玩家应穿过门洞进入东侧窄道（实测 x=%.3f，被门楣/门板挡住会停在 7.7 左右）"
+		"玩家应穿过门洞进入东侧（实测 x=%.3f，被门楣/门板挡住会停在 7.7 左右）"
 		% _player.global_position.x)
 	assert_false(door.is_open(), "玩家过去之后门应自动关闭")
 	assert_almost_eq(door.current_offset(), 0.0, 0.001)

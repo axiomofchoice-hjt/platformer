@@ -60,7 +60,8 @@ func test_fall_speed_is_capped() -> void:
 
 func test_fall_speed_cap_leaves_headroom_over_the_room() -> void:
 	# 上限必须高于"关卡里真能跌出来的最大速度"，否则就变成削正常手感的隐藏旋钮了。
-	# 房间净高 8m：自由落体到底 sqrt(2·g·8)。这条把"上限不是手感旋钮"钉成数值契约。
+	# 用原房间净高 8m 当**保守上界**：自由落体到底 sqrt(2·g·8)（v0.2.68 露天平地的最高
+	# 可见点只有 4.1m，真实可达速度更小）。这条把"上限不是手感旋钮"钉成数值契约。
 	var player := _spawn_player()
 	var cap: float = player.get("max_fall_speed")
 	var gravity: float = player.get("gravity")
