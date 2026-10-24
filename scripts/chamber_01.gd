@@ -40,6 +40,10 @@ const LIGHT_CORNERS: Array[Vector3] = [
 ## 用一根**只能拉不能推的绳子**（v0.2.37）拴在横臂末端。见 scripts/tether_ball.gd 的实测刻度。
 const TETHER_BALL_SCENE := preload("res://scenes/tether_ball.tscn")
 
+## 压力板（v0.2.66）：放在出生点正前方 1.4m、玩家去捡球/方块时必经的位置。
+## 它没有物理碰撞，不会挡路，也不接任何机关——踩上去只是变绿 + 压低。
+const PRESSURE_PLATE_POSITION := Vector3(-8.0, 0.0, -1.4)
+
 var _materials: Dictionary[Color, StandardMaterial3D] = {}
 var _block_index := 0
 ## 开发期观测工具（F3/F4/F12）：它自己建面板、处理记录与截图，关卡只负责按键分发
@@ -63,6 +67,7 @@ func _ready() -> void:
 	_build_pillars()
 	_build_glass()
 	_build_bounce_pads()
+	_build_pressure_plate()
 	_build_tether_ball()
 	_build_lights()
 	var hud := _build_version_label()
@@ -203,6 +208,14 @@ func _build_glass() -> void:
 func _build_bounce_pads() -> void:
 	_spawn_block(Vector3(0.0, 0.15, -6.0), Vector3(3, 0.3, 3), GREEN, true)
 	_spawn_block(Vector3(7.5, 0.15, 6.0), Vector3(3, 0.3, 3), GREEN, true)
+
+
+## 压力板是纯触发器：节点自己建视觉与 Area3D，不参与碰撞（见 scripts/pressure_plate.gd）。
+func _build_pressure_plate() -> void:
+	var plate := PressurePlate.new()
+	plate.name = "PressurePlate"
+	plate.position = PRESSURE_PLATE_POSITION
+	add_child(plate)
 
 
 ## 拴在方块上的球（v0.2.35）。从西侧柱子（中心 -3.5,2,-5、顶面 y=4）的顶端伸出一根横臂
