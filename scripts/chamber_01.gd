@@ -69,6 +69,28 @@ const DOOR_WALL_THICKNESS := 0.4
 const DOOR_WALL_HEIGHT := 2.5
 const DOOR_WALL_LENGTH := 5.0
 
+## 钩索的固定悬挂点（v0.2.74）：5 个可见的环，挂在内容区（±8m）上方 7.5~9m。
+## 摊开摆而不是排在一条线上，是为了让「取视角方向夹角最小的」这条规则有得选：站在出生点
+## 抬头，有 3 个在 `player_controller.GRAPPLE_RANGE = 14m` 以内，而且在画面里是散开的
+## （不是一前一后叠在同一个方向上）。
+##
+## 位置说明（-Z = 北、+X = 东，与关卡里其他注释一致）：
+##   ① (-8, 8, -3)     出生点上方偏北——离出生点最近的那个（7.51m）
+##   ② (0, 9, 0)       场地正中，最高的一个——从任何方向走两步都够得着
+##   ③ (6, 8, 3)       东侧橙色平台（中心 (4,1,0)）上方
+##   ④ (-3.5, 7.5, -7) 北侧弹跳方块（中心 (0,-6)）与两根蓝柱之间——出生点朝北时选中的是它
+##   ⑤ (8, 7.5, 6)     东南弹跳方块（中心 (7.5,6)）上方
+## 站在出生点（落地后绳扣在 (-8, 0.9, -0.55)）到它们的距离是
+## **7.51 / 11.40 / 16.09 / 10.27 / 18.51m**（按上面顺序）：①②④ 够得着，③⑤ 要往东/
+## 东南走一两米才进 14m 的范围（用例钉住"开局正好 3 个"与这 5 个位置）。
+const GRAPPLE_ANCHOR_POSITIONS: Array[Vector3] = [
+	Vector3(-8.0, 8.0, -3.0),
+	Vector3(0.0, 9.0, 0.0),
+	Vector3(6.0, 8.0, 3.0),
+	Vector3(-3.5, 7.5, -7.0),
+	Vector3(8.0, 7.5, 6.0),
+]
+
 var _materials: Dictionary[Color, StandardMaterial3D] = {}
 var _block_index := 0
 ## 开发期观测工具（F3/F4/F12）：它自己建面板、处理记录与截图，关卡只负责按键分发
@@ -94,6 +116,7 @@ func _ready() -> void:
 	_build_bounce_pads()
 	_build_pressure_plate()
 	_build_sensor_door()
+	_build_grapple_anchors()
 	_build_tether_ball()
 	# v0.2.68：默认不生成室内点光（露天平地由场景里的太阳照明）；旧逻辑保留在 _build_lights()
 	if INTERIOR_LIGHTS_ENABLED:
@@ -278,6 +301,20 @@ func _build_sensor_door() -> void:
 	door.position = SENSOR_DOOR_POSITION
 	door.rotation.y = SENSOR_DOOR_ROTATION_Y
 	add_child(door)
+
+
+## 摆钩索的固定悬挂点（v0.2.74）：`GRAPPLE_ANCHOR_POSITIONS` 里每个位置一个 `GrappleAnchor`，
+## 节点自己建那个紫色发光环。位置在 add_child 之前设好，锚点从第一帧起就是最终位置
+## （`_enter_tree` 入组，玩家一进树就能按 `GrappleAnchor.GROUP` 找到它们）。
+##
+## 锚点**没有碰撞体**：它们只是"这里能钩"的标记，不该挡跳/挡球。抬到 7.5~9m 是因为
+## 玩家身高 1.8m、跳跃 1.27m——挂得再低就会撞头。
+func _build_grapple_anchors() -> void:
+	for i in GRAPPLE_ANCHOR_POSITIONS.size():
+		var anchor := GrappleAnchor.new()
+		anchor.name = "GrappleAnchor_%d" % (i + 1)
+		anchor.position = GRAPPLE_ANCHOR_POSITIONS[i]
+		add_child(anchor)
 
 
 ## 拴在方块上的球（v0.2.35）。从西侧柱子（中心 -3.5,2,-5、顶面 y=4）的顶端伸出一根横臂

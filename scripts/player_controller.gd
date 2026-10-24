@@ -39,13 +39,102 @@ extends CharacterBody3D
 ## 0 = 硬贴在视角下方（看起来像粘在镜头上）；越大越像被绳子拖着，刚抓起时能明显看到它飞进手里
 @export var hold_follow_lag := 0.03
 
-## 投掷雪球（v0.2.69）：右键生成一颗 `scenes/snowball.tscn`。雪球自己的速度/重力/
-## 命中消失都在 snowball.gd 里，这里只负责"从眼睛前方沿视线扔出去"。
+## 投掷雪球（v0.2.69，**v0.2.70 起不再绑键**：右键让给钩索）。雪球自己的速度/重力/命中消失
+## 都在 snowball.gd 里，这里只负责"从眼睛前方沿视线扔出去"。功能本身没有删（用户说的是
+## "暂时移除"），`throw_snowball()` 仍可直接调用、用例仍钉着它的弹道与命中。
 const SNOWBALL_SCENE := preload("res://scenes/snowball.tscn")
 ## 出手点沿视线向前多远（m）。0.3 是玩家胶囊体半径，水平看时 0.6 保证出生点已经在身体外；
 ## 低头 90° 时它会落在胶囊体内部，靠雪球的 mask（不含玩家层 4）+ 投掷者豁免处理。
 ## 顶着墙扔时出生点可能已经在墙里，那一下会按"碰到东西"立刻消失——这是预期行为。
 const THROW_ORIGIN_OFFSET := 0.6
+
+## 钩索（v0.2.70）：右键把玩家和**关卡里摆好的固定悬挂点**（`scripts/grapple_anchor.gd`，
+## class_name `GrappleAnchor`，组 "grapple_anchors"）连起来。
+##
+## 锚点不再跟着玩家、也不再凭空算（v0.2.70~v0.2.73 是"按下那一刻在头顶上方 6m 算出来的点"）：
+## 用户要求「悬挂点是一个固定点，要求玩家距离它足够近的时候才能右键连接，如果有多个可以连就取
+## 玩家视角方向夹角最小的」。于是规则变成两条——① 绳扣到锚点的距离 ≤ GRAPPLE_RANGE 才连得上；
+## ② 够得着的锚点里取**视线方向夹角最小**的那个（见 `find_grapple_anchor()`）。
+## 绳子本身在 `scripts/grapple_rope.gd`（GrappleRope），这里只管选锚点、绳长和约束。
+##
+## 绳长 = 锚点到**胸前绳扣**（胶囊体中心前 0.55m，见 GRAPPLE_HARNESS_FORWARD）的距离，
+## 按下那一刻现取，之后固定（锚点在头顶正上方 6m 时站着挂是 6.9219m = √(6.9² + 0.55²)）。
+## 于是玩家被约束在一个球面上：离锚点超过绳长就被拉回球面、向外的径向速度被删掉
+## （切向动量留着 → 摆荡）；比绳长更靠近锚点（跳起来）时什么都不做，绳子会松下来。
+
+## 能连上的最远距离（m）：从**胸前绳扣**（绳子真正挂的地方）到锚点。
+##
+## 用户要的是"距离它足够近的时候才能右键连接"。14 是照着关卡里那 5 个锚点的位置定的：
+## 站在出生点（落地后绳扣在 (-8, 0.9, -0.55)），到 5 个锚点是
+## **7.51 / 11.40 / 16.09 / 10.27 / 18.51m**——开局就有 3 个够得着（选择规则马上起作用），
+## 另外 2 个要往东/东南走一两米才进范围。这个数是**按关卡量出来的**，改锚点位置就该回来看一眼
+## （用例钉了"开局正好 3 个"这条）。
+const GRAPPLE_RANGE := 14.0
+
+## 绳子挂在玩家身上的点，从胶囊体中心**往前**挪这么多（m）——像挂在胸前的绳扣上。
+##
+## 为什么要往前挪：锚点基本都在头顶上方，绳子要是从胶囊体中心拉上去，就笔直穿过相机
+## （第一人称的相机正好在身体轴线上、比中心高 0.72m）。实测截图（lavapipe 真渲染）里那
+## 不是一根绳子，而是一块糊在正中偏上的深灰八边形：near plane 切在了那段圆柱里面。
+## 往外 0.55m = 胶囊半径 0.3m 再远 0.25m，绳子从画面下缘之外开始往上走、近端也不会糊成
+## 一条把屏幕劈开的宽带了（低头/抬头都不会有一根圆柱穿过眼睛）。
+const GRAPPLE_HARNESS_FORWARD := 0.55
+
+## 挂着绳时输入给的**切向推力**（m/s²）：沿球面切、不沿径向——像脚在球面上蹬。
+##
+## 为什么不能继续用空中控制那句 `velocity.x = dir.x * move_speed`（v0.2.70 第一版就是那样写的）：
+## 那句把水平速度**钉死**成 5.6m/s，所以按住前进时玩家不是"被重力荡下来"，而是在球面上
+## **匀速往上滑**——实测 120 帧沿球面爬 5.36m，爬到头（锚点高度）为止，永远不回摆；
+## 不按方向键则水平速度每帧被清 0，挂上去就是个不动的挂件。两种情况都荡不起来（v0.2.71 修正）。
+##
+## 换成推力以后，摆的动力学全部交给重力和绳子的径向约束，输入只负责"蹬一下"给能量：
+## 按住前进 = 沿切向持续受一个恒力，等价于把重力场朝输入方向倾斜 atan(a/g) = atan(4/24) = 9.5°，
+## 所以从静止蹬起来的样子是：摆到 19°（升 0.38m）、荡回竖直、再摆过去——是振荡，不是匀速爬。
+## 切向分量按 `input − normal·(input·normal)` 原样取（不归一化）：贴着球面时它是 cosθ，
+## 也就是说摆到水平位置时这个力自然就蹬不动了，不需要另外写一条限制。
+##
+## 值：v0.2.71 的 16 → v0.2.72 的 8 → **v0.2.73 的 4**（用户两轮反馈「悬挂的时候方向键对速度
+## 影响太大了」「再小点」）。实测对比（站着挂上、按住前进 10s，60Hz，`probe_swing_force.gd`）：
+##   16 → 摆幅 3.66m（62°）、水平速度峰值 6.09m/s（比走速还快）
+##    8 → 摆幅 1.10m（33°）、峰值 3.22m/s（走速的 57%）
+##    4 → 摆幅 0.38m（19°）、峰值 2.19m/s（走速的 39%）
+## 空中挂着（没有地面"蹬地"那一下）更小：4 只有 0.19m。这条是"方向键有多大劲"的总旋钮。
+const GRAPPLE_ACCEL := 4.0
+
+## 方向键能"蹬"到的**能量上限**（J/kg，机械能 = ½v² + g·h，h = 高于球面最低点的高度），
+## **从挂上那一刻的机械能算起**（见 `_swing_energy_base`）。超过它，方向键就**再也不起作用**，
+## 摆只剩下自己已有的动量。
+##
+## 为什么按能量限而不是按速度限：只限速度的话，蹬在"摆到最高点、速度接近 0"的那一段照样能加
+## 能量——实测把上限写成 `velocity.length() < 10` 时，来回按依然泵到 **9.34m / 110°**
+## （速度 19.4m/s、绕着锚点转圈）。按能量限才真的是"最多蹬到这么高"。
+##
+## 50 J/kg 等价于最低点 10 m/s，即振幅 **2.08m**：比"按住不放"能到的 1.10m 高一截（来回按着泵
+## 有意义），但到顶就停，不会再长。带着更快速度从外面荡进来的（跑、跳下来、被道具撞飞）不受这条
+## 限制，它只管"方向键能加多少"。
+##
+## **v0.2.74 改成"从挂上那一刻算起"**：锚点从"永远在头顶正上方"变成关卡里摆的固定点之后，
+## 玩家常常站在球的**侧面**挂上——从出生点连 ④ 时离球面最低点已经 3.67m（**88 J/kg**），
+## 按绝对上限 50 算，方向键一挂上就是"额度用尽"：实测按住前进 240 帧**一动不动**
+## （人还站在地上、速度 0.0000）。改成相对额度后，那个姿势下按键照样有 2.08m 的爬升额度，
+## 而"按住方向键不能绕着锚点转圈"这条不受影响（绕一圈要 g·L ≈ 246 J/kg）。
+## **已知代价**：额度按每次挂上重算，所以"荡到高处松手、立刻再挂"可以一次攒 50 J/kg
+## 往上抬（要连着做四五次才够绕锚点一圈）；这是相对额度的固有代价，记在这里而不是假装没有。
+const GRAPPLE_MAX_ENERGY := 50.0
+
+## 绳子绷紧时给玩家的阻尼（1/s），和拴球 `TetherBall.ROPE_BALL_DAMP` **同一个数**：
+## 吊在绳子上的东西该有一样的"摆几下会自己慢下来"。
+const GRAPPLE_DAMP := 0.05
+
+## 松手之后、落地之前，方向键改成**加速度**（m/s²），而不是"直接赋值水平速度"。
+##
+## `release_grapple()` 的注释一直写着"摆到最低点松手就把动量带出去"，可 v0.2.70 第一版的
+## 空中控制是每帧 `velocity.x/z = 输入 × move_speed`：松手那一帧速度还在，下一帧就被抹平
+## （不按方向键直接归 0，按着也只剩 5.6）——摆了一整圈，松手什么也带不走。
+## 这段"动量保护"只在**从绳子上松手之后**生效，落地就清掉（见 _air_momentum），
+## 所以普通跳跃的手感一位不变。40 是"0.14s 就能补到 5.6m/s"的量级：能转向，但不会把
+## 摆出来的速度瞬移掉。
+const GRAPPLE_AIR_ACCEL := 40.0
 
 ## 把道具挪出玩家胶囊体时留的余量（放下/放置都用它，见 _clear_of_player）
 const CAPSULE_CLEARANCE := 0.02
@@ -88,6 +177,18 @@ var _eye_offset := Vector3.ZERO
 const CRUSH_FRAMES := 3
 var _crush_frames := 0
 var _dead := false
+## 正挂着的钩索（null = 没挂）。同一时间只有一根。
+var _rope: GrappleRope = null
+## 当前钩索的锚点与绳长（没挂时清零）。用例/调试读它俩，判定与约束只看 `_rope`。
+var _rope_anchor := Vector3.ZERO
+var _rope_length := 0.0
+## 挂上那一刻的机械能（J/kg）：方向键的额度从这里算起（`_swing_energy_base + GRAPPLE_MAX_ENERGY`）。
+## 为什么不是从球面最低点算起：锚点现在是关卡里摆的固定点，常常斜在玩家上方——见
+## `GRAPPLE_MAX_ENERGY` 的长注释。挂上时现取一次，`release_grapple()` 清零。
+var _swing_energy_base := 0.0
+## 松手之后还在空中的那一段：为 true 时方向键只**加速**、不覆盖水平速度（见 GRAPPLE_AIR_ACCEL）。
+## 由 `release_grapple()` 在空中的时候置位，落地清掉。
+var _air_momentum := false
 ## 被两个对向物体夹住、玩家被压碎时发出（chamber_01 接它，切失败状态）
 signal crushed
 
@@ -121,13 +222,21 @@ func _ready() -> void:
 	_place_preview.physics_interpolation_mode = Node3D.PHYSICS_INTERPOLATION_MODE_OFF
 	add_child(_place_preview)
 
+## 只释放玩家（热重载/换关卡）时，别把一根指向已释放玩家的绳子留在场景里。
+## 整关一起释放时绳子本来就会被一起清掉，这里加的是"只走玩家"的那条路径。
+func _exit_tree() -> void:
+	if _rope != null and is_instance_valid(_rope) and _rope.is_inside_tree():
+		_rope.queue_free()
+	_rope = null
+
 func _unhandled_input(event: InputEvent) -> void:
 	# 死了以后**仍然**可以转视角（v0.2.62）：失败画面上还能四处看看，只是不能移动/抓放
 	if event is InputEventMouseMotion:
 		apply_mouse_look(event.relative)
-	elif event.is_action_pressed("throw_snowball"):
-		# 只认"按下"这一沿（is_action_pressed）：松开的事件不会进这里，投掷与松开无关。
-		throw_snowball()
+	elif event.is_action_pressed("grapple"):
+		# 只认"按下"这一沿（is_action_pressed）：松开的事件不会进这里。
+		# 按下 = 挂上（或已经挂着时松开），与松开右键无关。
+		toggle_grapple()
 
 func _physics_process(delta: float) -> void:
 	if _update_crush():
@@ -139,8 +248,20 @@ func _physics_process(delta: float) -> void:
 	velocity.y = maxf(velocity.y, -max_fall_speed)
 
 	var dir := movement_direction()
-	velocity.x = dir.x * move_speed
-	velocity.z = dir.y * move_speed
+	# 输入怎么变成速度，分三种情况（v0.2.71）：
+	#   ① 绳子绷着 → 沿球面的**切向推力**（GRAPPLE_ACCEL）。水平速度不再被输入覆盖，
+	#      否则摆的动力学被"匀速滑行"顶掉，玩家会一路匀速爬到锚点高度（v0.2.70 的实测行为）。
+	#   ② 刚从绳子上松手、还在空中 → 方向键只加速不覆盖（GRAPPLE_AIR_ACCEL），把动量带出去。
+	#   ③ 其余（地面、普通跳跃、没挂绳子）→ 原来的"直接赋值"，一位没改。
+	if not _push_grapple(dir, delta):
+		if _air_momentum:
+			_push_air(dir, delta)
+		else:
+			velocity.x = dir.x * move_speed
+			velocity.z = dir.y * move_speed
+	# 落地就把动量保护交还给普通空中控制：踩到地面的那一帧起，输入又回到"直接赋值"
+	if _air_momentum and is_on_floor():
+		_air_momentum = false
 
 	if Input.is_action_pressed("jump") and is_on_floor():
 		velocity.y = jump_speed(delta)
@@ -149,6 +270,8 @@ func _physics_process(delta: float) -> void:
 	var impact_velocity := velocity
 	move_and_slide()
 	_apply_bounce(impact_velocity)
+	# 绳子约束紧跟位移：这一帧走完就被拉回球面，下一帧的 move_and_slide 从球面上出发
+	_enforce_grapple()
 	_handle_grab_click()
 	_update_grab_highlight()
 	# 手动插值的两个快照：这一物理帧结束时的位置成为"当前"，上一帧的成为"上一步"
@@ -268,6 +391,9 @@ func _die() -> void:
 	if _dead:
 		return
 	_dead = true
+	# 死了就别再挂在天上：失败画面里应该看得见自己掉下去/停住，绳子留着也没有意义
+	release_grapple()
+	_air_momentum = false
 	velocity = Vector3.ZERO
 	set_physics_process(false)
 	set_process(false)
@@ -339,6 +465,224 @@ func throw_snowball() -> Snowball:
 	snowball.add_collision_exception_with(self)
 	snowball.launch(direction)
 	return snowball
+
+
+## --- 钩索（v0.2.70）------------------------------------------------------------
+##
+## 绳子挂在**玩家身上的什么地方**（世界坐标）：胶囊体中心再往前 GRAPPLE_HARNESS_FORWARD。
+## 中心取自碰撞形状节点的 global_position（而不是自己写一个 "origin + 0.9"）：胶囊要是挪了、
+## 换了形状，这一处自动跟着走。挂在这里也是约束起作用的地方——被拉回球面时，挂点跟着玩家平移。
+func rope_pivot() -> Vector3:
+	return global_transform * (_capsule_node.position
+			+ Vector3(0.0, 0.0, -GRAPPLE_HARNESS_FORWARD))
+
+
+## 当前能连上的锚点里"**视线方向夹角最小**"的那一个（一个都够不着时是 null）。
+##
+## 规则（用户定的）：① 绳扣到锚点的距离 ≤ `GRAPPLE_RANGE`；② 几个都够得着时取视线夹角最小的。
+## 用 `dot` 比大小而不是真的算 `acos`：夹角的余弦越大 = 夹角越小，少一次三角函数。
+## 夹角几乎一样（余弦差 ≤ 1e-4，约 0.8°）时取**更近**的那个：两个锚点一前一后叠在画面的
+## 同一个方向上时，选择不该在它们之间抖。
+##
+## 视线 = 第一人称相机的 -Z（相机每渲染帧跟着鼠标转，这里读到的是当前视角）；
+## 距离 = 胸前绳扣到锚点——绳子就从那里出去，"够不够得着"按它算才不会"看着能钩、按了没反应"。
+##
+## 不打射线、也不要求锚点必须在画面里：被柱子/门板挡住照样连得上（和 v0.2.70 的"凭空锚点"
+## 一样不看几何）；全都偏在身后时连的是最接近视线的那一个，没有"必须朝前"的下限。
+func find_grapple_anchor() -> GrappleAnchor:
+	if not is_inside_tree():
+		return null
+	var pivot := rope_pivot()
+	var eye := _camera.global_position
+	var view := -_camera.global_transform.basis.z
+	var best: GrappleAnchor = null
+	var best_dot := -INF
+	var best_distance := INF
+	for node in get_tree().get_nodes_in_group(GrappleAnchor.GROUP):
+		var anchor := node as GrappleAnchor
+		if anchor == null or not anchor.is_inside_tree():
+			continue
+		var to_anchor := anchor.global_position - pivot
+		var distance := to_anchor.length()
+		if distance <= 0.0001 or distance > GRAPPLE_RANGE:
+			continue
+		var dot := view.dot((anchor.global_position - eye).normalized())
+		if dot > best_dot + 0.0001 or (absf(dot - best_dot) <= 0.0001 and distance < best_distance):
+			best = anchor
+			best_dot = dot
+			best_distance = distance
+	return best
+
+
+## 挂上钩索：连到 `find_grapple_anchor()` 选出来的固定锚点，绳长 = 锚点到**胸前绳扣**的距离。
+## 成功返回 true；死了、已经挂着一根、不在树里、或者 GRAPPLE_RANGE 以内一个锚点都没有时
+## 返回 false（右键什么都不做，不会凭空造出一个锚点）。
+##
+## 绳长是"按下那一刻的距离"，不是某个常数：同一个锚点，站在地上挂、从高空坠落时挂、
+## 荡到半空中再挂，绳子都是刚好绷直的，不会一挂上就被拽一下。
+func try_grapple() -> bool:
+	if not is_inside_tree() or _dead or _rope != null:
+		return false
+	var anchor := find_grapple_anchor()
+	if anchor == null:
+		return false
+	var parent := get_parent()
+	if parent == null:
+		return false
+	var rope := GrappleRope.new()
+	rope.name = "GrappleRope"
+	parent.add_child(rope)
+	# 挂点用胸前绳扣在**玩家局部空间**的偏移：绳子每帧拿玩家（插值后）的变换按它算端点，
+	# 玩家转身、被道具推着走时绳子自动跟着，不用另外每帧喂位置。
+	# 锚点取节点的 global_position（不是局部坐标）：锚点是世界里的固定点，玩家怎么动都不变。
+	rope.begin(anchor.global_position, self, _capsule_node.position
+			+ Vector3(0.0, 0.0, -GRAPPLE_HARNESS_FORWARD))
+	_rope = rope
+	_rope_anchor = anchor.global_position
+	_rope_length = rope.rope_length
+	# 方向键的额度从这里算起（挂上那一刻的机械能）：斜着挂在球的侧面时人本来就"很高"，
+	# 按绝对上限算会让方向键一挂上就失效（见 GRAPPLE_MAX_ENERGY）。
+	_swing_energy_base = _swing_energy()
+	return true
+
+
+## 松开钩索：绳子节点销毁，玩家的速度**一点不动**——摆到最低点松手就把动量带出去。
+## 真的是"带出去"（v0.2.71 起）：下一帧空中的输入不再覆盖水平速度，见 `_air_momentum`。
+func release_grapple() -> void:
+	if _rope != null and is_instance_valid(_rope):
+		_rope.queue_free()
+	_rope = null
+	_rope_anchor = Vector3.ZERO
+	_rope_length = 0.0
+	_swing_energy_base = 0.0
+	# 空中松手 → 为这次飞行打开动量保护；站在地上松手则什么都不需要变（下一帧照常走地面控制）
+	_air_momentum = is_inside_tree() and not is_on_floor()
+
+
+## 右键：没挂就挂上，挂着就松开。只由 `_unhandled_input` 里的**按下**那一沿调用。
+func toggle_grapple() -> void:
+	if _rope == null:
+		try_grapple()
+	else:
+		release_grapple()
+
+
+func is_grappling() -> bool:
+	return _rope != null
+
+
+## 当前锚点（没挂时是零向量）
+func grapple_anchor() -> Vector3:
+	return _rope_anchor
+
+
+## 当前绳长（没挂时是 0）
+func grapple_length() -> float:
+	return _rope_length
+
+
+## 当前那根绳子的节点（用例读形状/端点用；没挂时是 null）
+func grapple_rope() -> GrappleRope:
+	return _rope
+
+
+## 挂着绳子时把这一帧的输入当**力**加到速度上：绷着是沿球面的切向推力（见 GRAPPLE_ACCEL），
+## 松着（跳起来/被道具顶得比绳长更近）是同样力度的空中推进。返回 true = 输入已经被这里处理掉，
+## 调用方不要再直接赋值水平速度；返回 false 只有一种情况：**根本没挂着绳子**。
+##
+## 切向 = `input − normal·(input·normal)`：既有推力作用在球面上，又不会把绳子顶松。
+## 分量原样取（不归一化），所以摆到与锚点齐平时这个力自然消失——那是绳子已经拉不住的姿势。
+##
+## "绷着"的判据带 **5mm** 容差：一帧走的是球面的**弦**，会短暂地比绳长短一点点
+## （弦高 ≈ (v·dt)²/8L，12m/s、60Hz 时只有 0.7mm），不能当成"绳子松了"。
+func _push_grapple(dir: Vector2, delta: float) -> bool:
+	if _rope == null or not is_instance_valid(_rope):
+		return false
+	var offset := rope_pivot() - _rope_anchor
+	var radius := offset.length()
+	# "绷着"的判据带 5mm 容差（见上）。绳子松着也**仍然算挂着手**：这一支只是不给"球面切向"，
+	# 但绝不能退回"直接赋值水平速度"——那一句会在绳子瞬间松/紧的帧里把水平速度按成走速
+	# 5.612（或 0），实测正是"方向键对速度影响太大"的来源：低推力下摆到最低点附近时绳子会短暂
+	# 松一点点，于是每摆一次就被那一帧偷偷塞进 5.6m/s，摆幅从 0.33m 莫名长到 1.20m。
+	var taut := radius > 0.001 and radius >= _rope_length - 0.005
+	var wish := Vector3(dir.x, 0.0, dir.y)
+	if taut and dir == Vector2.ZERO:
+		# 不蹬 = 被动吊在绳子上：按 GRAPPLE_DAMP 慢慢消掉摆动（和拴球同一个阻尼）。
+		# 蹬着的时候**不额外削**：摆幅只受积分本身的损耗影响（实测 a=8 时峰值 1.10 → 1.09 → 1.08，
+		# 基本稳），比再叠一层阻尼慢得多，见 CHANGELOG v0.2.71。
+		velocity *= maxf(1.0 - GRAPPLE_DAMP * delta, 0.0)
+	if taut and dir != Vector2.ZERO and _swing_energy() < _swing_energy_base + GRAPPLE_MAX_ENERGY:
+		var normal := offset / radius
+		velocity += (wish - normal * wish.dot(normal)) * GRAPPLE_ACCEL * delta
+	elif not taut and dir != Vector2.ZERO and _swing_energy() < _swing_energy_base + GRAPPLE_MAX_ENERGY:
+		# 绳子松着（跳起来/被道具顶到离锚点更近）：没有球面可蹬，按同一个力度当"空中推进"，
+		# 加速度小、永远不会一帧就把速度按成某个值
+		velocity += wish * GRAPPLE_ACCEL * delta
+	return true
+
+
+## 当前摆荡的机械能（J/kg）：½v² + g·h，h 是从球面最低点算起的高度。
+## 方向键使不上劲的判据是 `机械能 ≥ 挂上那一刻的机械能 + GRAPPLE_MAX_ENERGY`
+## （`_swing_energy_base`，见 GRAPPLE_MAX_ENERGY 的长注释）。
+func _swing_energy() -> float:
+	if _rope == null:
+		return 0.0
+	var bottom := _rope_anchor.y - _rope_length
+	return 0.5 * velocity.length_squared() + gravity * maxf(rope_pivot().y - bottom, 0.0)
+
+
+## 松手之后还在空中时：方向键只**补速度**，不覆盖已有的水平速度（见 GRAPPLE_AIR_ACCEL）。
+## 不按方向键就什么都不做——空中没有水平阻力，摆出来的速度原样带着飞。
+func _push_air(dir: Vector2, delta: float) -> void:
+	if dir == Vector2.ZERO:
+		return
+	var wish := Vector3(dir.x, 0.0, dir.y).normalized()
+	var along := velocity.dot(wish)
+	# 只补到 move_speed 为止：已经比走速快的动量原样留着（这正是"甩出去"的那一段）
+	if along >= move_speed:
+		return
+	velocity += wish * minf(GRAPPLE_AIR_ACCEL * delta, move_speed - along)
+
+
+## 绳子的硬约束：每物理帧、`move_and_slide()` 之后跑。玩家离锚点超过绳长时把他拉回球面，
+## 并只把**向外**的径向速度投掉（切向原样留着 → 摆荡，松手带走的也是切向那一段）。
+##
+## 只投"向外"这一半就是"绳子只能拉、不能推"：向内（朝锚点）的速度留着，玩家才能比绳长更近
+## ——跳起来、被道具顶上去时绳子松下来垂成一圈（GrappleRope 画的就是这个）。反过来，向外
+## 的速度必须删掉：不删的话每一帧都会把绳子"拽长"一截。
+##
+## 离锚点比绳长近时这里**什么都不做**（distance <= rope_length 直接返回）。
+##
+## 位移用"球面上的目标点 − 当前挂点"整段加在 global_position 上：挂点是玩家的子节点坐标，
+## 玩家平移多少它就平移多少，所以这里不会因为胶囊体有偏移而少走/多走。
+##
+## 这里**不改速度的大小**，只投径向：摆的阻尼在 `_push_grapple` 里（要看有没有在蹬）。
+func _enforce_grapple() -> void:
+	if _rope == null:
+		return
+	if not is_instance_valid(_rope):
+		_rope = null
+		_rope_length = 0.0
+		return
+	var pivot := rope_pivot()
+	var offset := pivot - _rope_anchor
+	var distance := offset.length()
+	if distance <= _rope_length:
+		return
+	var direction := offset / distance
+	var target := _rope_anchor + direction * _rope_length
+	var correction := target - pivot
+	# 站在地上、而修正要把人往**下**按的时候什么都不做：绳子不能把人按进地板。
+	# 不这样写的话约束和地面每帧互推（约束往下拉 2.2cm、地面再顶回来），实测在低推力下
+	# 会把水平速度"泵"起来：GRAPPLE_ACCEL=6 时按住前进，第 6 秒从 1.5m/s 突然飙到 5.5m/s、
+	# 摆幅从 0.65m 莫名长到 1.59m。站在地上时它本来就是地面在托着，这一支跳过不影响别的。
+	if is_on_floor() and correction.y < 0.0:
+		return
+	global_position += correction
+	var outward := velocity.dot(direction)
+	if outward > 0.0:
+		velocity -= direction * outward
+
 
 ## 准星此刻指着的可抓取道具（没有就是 null）。
 ## 射线长度就是 grab_range，所以"打得到"与"够得着"本来就是同一件事；被墙/玻璃挡住时射线先

@@ -72,6 +72,19 @@ func step(anchor: Vector3, ball: Vector3, delta: float, gravity: Vector3,
 		_resolve_segments(last)
 
 
+## 把整串点重新摆成两端之间的直线、速度清零（`_previous` 同值，下一帧不会"抖"）。
+##
+## 绳子**绷直**时几何上只允许这一种形状（两端距离 = 绳长，没有任何余量能弯），但 PBD 的
+## 收敛残差会留下一点"波浪"：实测 6.9m 的钩索在 32 轮下总长 +0.37%、靠下的三四段在相机前
+## 鼓出 10cm，第一人称里看就是一个锥子。绷直时直接钉成直线，松弛时才交给 `step()`。
+func set_straight(anchor: Vector3, ball: Vector3) -> void:
+	var last := points.size() - 1
+	for i in points.size():
+		var point := anchor.lerp(ball, float(i) / float(last))
+		points[i] = point
+		_previous[i] = point
+
+
 ## 现在这串点的总长（把每段加起来）。绳子拉不长：稳定状态它应该 ≈ 绳长。
 ## 单元用例靠它钉住"松弛归松弛，长度不能变"。
 func total_length() -> float:

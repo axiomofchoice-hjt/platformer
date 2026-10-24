@@ -90,6 +90,28 @@ func test_both_ends_are_pinned_to_the_given_positions() -> void:
 		assert_almost_eq(sim.points[SEGMENTS].distance_to(ball), 0.0, 0.0001)
 
 
+## 绷直时"直接钉成直线"（v0.2.70，钩索用）：这条是给 PBD 残差收尾的——
+## 两端距离 = 绳长时几何上只能是一条直线，让 `step()` 去解反而会留下一点波浪
+## （实测 6.9m、32 轮：总长 +0.37%、靠下几段鼓出 10cm，第一人称里看是个锥子）。
+func test_set_straight_puts_the_points_exactly_on_the_line() -> void:
+	var ball := ANCHOR + Vector3(0.4, -ROPE_LENGTH * 0.99, 0)
+	var sim := _make(ball)
+	# 先跑出一个歪的形状，再钉回直线
+	_run(sim, ANCHOR + Vector3(0.5, -1.9, 0.2), 60)
+	sim.set_straight(ANCHOR, ball)
+	assert_almost_eq(_bend(sim, ball), 0.0, 0.000001, "钉成直线后不该有任何偏离")
+	# 点是沿着**给的两端**等距排开的（这里两端距离是 0.99 倍绳长，间距也因此是 0.99 倍）
+	var span := ANCHOR.distance_to(ball)
+	for i in SEGMENTS + 1:
+		assert_almost_eq(sim.points[i].distance_to(ANCHOR), span / SEGMENTS * float(i),
+			0.000001, "第 %d 个点应在直线上等距排开" % i)
+		assert_almost_eq(sim.points[i].distance_to(sim._previous[i]), 0.0, 0.000001,
+			"上一帧位置也要一起写，否则下一帧会抖")
+	# 钉直之后回到松弛：形状还能正常算（不是被锁死）
+	_run(sim, ANCHOR + Vector3(0, -1.6, 0), 240)
+	assert_gt(_bend(sim, ANCHOR + Vector3(0, -1.6, 0)), 0.1, "钉直之后仍能正常松弛")
+
+
 ## 退化：球正好落在锚点上（绳长全变成余量）。不许出现 NaN/无穷，长度也要有限。
 func test_ball_exactly_on_the_anchor_does_not_produce_nan() -> void:
 	var sim := _make(ANCHOR)

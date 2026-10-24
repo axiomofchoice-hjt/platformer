@@ -1,13 +1,22 @@
 extends "res://test/scene_case.gd"
 
-## 投掷雪球（v0.2.69）：右键生成一颗小雪球，沿视线以 30 m/s 出手，之后只受 4.5 m/s²
+## 投掷雪球（v0.2.69）：生成一颗小雪球，沿视线以 30 m/s 出手，之后只受 4.5 m/s²
 ## 的重力（真抛物线、但弹道很直）；碰到任何地形/道具就消失；落进压力板的扁平范围时
 ## 会在消失前把板子完整按下一次。
 ##
+## **v0.2.70 起右键让给钩索**（`test/scene/test_grapple.gd`），雪球不再绑任何键——用户说的是
+## "暂时移除"，所以脚本/场景/`throw_snowball()` 都留着，用例改成直接调这个方法。
 ## 这里钉住的数字：20 帧（1/3 s）飞 10m、只掉 0.2625m；20m 的理论下坠是 1.00m；
 ## 命中后身体保留 0.2s 给压力板结算 overlap（板子压下 0.08m 的行程是 0.1s）。
 
 const SnowballScene := preload("res://scenes/snowball.tscn")
+
+
+## 直接调 `throw_snowball()` 的用例会把雪球留在场上（它挂在玩家父节点下、不是 add_child_autofree）；
+## 统一收尾，免得漏到下一条用例（"场上不应残留雪球"这类断言会被误伤）。
+func after_each() -> void:
+	for node in get_tree().get_nodes_in_group(Snowball.GROUP):
+		node.free()
 
 
 func _spawn_snowball(pos := Vector3.ZERO) -> Snowball:
@@ -38,30 +47,6 @@ func _newest_snowball() -> Snowball:
 	if found.is_empty():
 		return null
 	return found[found.size() - 1] as Snowball
-
-
-## 用**真实鼠标事件**按一次右键（不是 Input.action_press：投掷走 _unhandled_input，
-## 只认输入事件），并等到雪球出现。先松开一次，避免上一条用例留下的按下状态。
-func _send_right_mouse(pressed: bool) -> void:
-	var event := InputEventMouseButton.new()
-	event.button_index = MOUSE_BUTTON_RIGHT
-	event.pressed = pressed
-	Input.parse_input_event(event)
-
-
-func _throw_with_right_click(max_frames := 10) -> Snowball:
-	_send_right_mouse(false)
-	var before := get_tree().get_nodes_in_group(Snowball.GROUP).size()
-	_send_right_mouse(true)
-	var snowball: Snowball = null
-	for i in max_frames:
-		await _wait_exact_frames(1)
-		var found := get_tree().get_nodes_in_group(Snowball.GROUP)
-		if found.size() > before:
-			snowball = found[found.size() - 1] as Snowball
-			break
-	_send_right_mouse(false)
-	return snowball
 
 
 ## 精确等 n 个物理步。GUT 的 `wait_physics_frames(n)` 实测会多等一帧
@@ -115,20 +100,31 @@ func test_the_snowball_is_a_small_white_ball_on_the_prop_layer() -> void:
 	assert_gt(material.albedo_color.b, 0.9)
 
 
-func test_throwing_is_bound_to_the_right_mouse_button() -> void:
-	assert_true(InputMap.has_action("throw_snowball"), "应有独立的投掷动作")
-	var buttons: Array[int] = []
-	for event in InputMap.action_get_events("throw_snowball"):
+## v0.2.70：右键让给钩索，雪球**不再绑任何键**（保留功能、保留用例，随时可以再绑一个键）。
+## 这条同时钉住"功能本身没被删"：直接调 `throw_snowball()` 仍然能扔出一颗。
+func test_the_snowball_is_no_longer_bound_to_a_key() -> void:
+	assert_false(InputMap.has_action("throw_snowball"),
+		"雪球不该再占着一个输入动作（v0.2.70 起右键是钩索）")
+	assert_true(InputMap.has_action("grapple"), "右键现在是钩索")
+	var grapple_buttons: Array[int] = []
+	for event in InputMap.action_get_events("grapple"):
 		if event is InputEventMouseButton:
-			buttons.append((event as InputEventMouseButton).button_index)
-	assert_eq(buttons, [MOUSE_BUTTON_RIGHT] as Array[int], "投掷应绑定右键，且只绑右键")
+			grapple_buttons.append((event as InputEventMouseButton).button_index)
+	assert_eq(grapple_buttons, [MOUSE_BUTTON_RIGHT] as Array[int], "钩索绑右键")
 
-	# 左键仍然是抓/放，不能被投掷顶掉
-	var grab_buttons: Array[int] = []
-	for event in InputMap.action_get_events("grab"):
-		if event is InputEventMouseButton:
-			grab_buttons.append((event as InputEventMouseButton).button_index)
-	assert_eq(grab_buttons, [MOUSE_BUTTON_LEFT] as Array[int], "左键仍应是抓取")
+	# 功能还在：直接调用仍然扔得出来（不经过输入）
+	_make_floor()
+	var player := _spawn_player_at(Vector3(0, 0.05, 0))
+	await wait_physics_frames(10)
+	var snowball: Snowball = player.throw_snowball()
+	assert_not_null(snowball, "throw_snowball() 仍应生成雪球")
+	if snowball == null:
+		return
+	assert_true(snowball.is_in_group(Snowball.GROUP), "生成的雪球应进 Snowball.GROUP")
+	var camera := player.get_node("Camera3D") as Camera3D
+	assert_almost_eq(snowball.velocity().length(), Snowball.SPEED, 0.5, "出手速度仍是 30 m/s")
+	assert_almost_eq(snowball.global_position.distance_to(camera.global_position), 0.6, 0.2,
+		"出手点仍在相机前 0.6m 附近")
 
 
 # --- 弹道与命中 ---------------------------------------------------------------
@@ -216,47 +212,11 @@ func test_it_presses_the_plate_fully_and_then_the_plate_recovers() -> void:
 	assert_false(is_instance_valid(snowball), "触发完压力板后雪球仍应消失")
 
 
-# --- 右键端到端 ---------------------------------------------------------------
+# --- 端到端 -------------------------------------------------------------------
 
-## 用户要求「按下就扔出去，不是释放」。这条用真实鼠标事件钉住按下/松开两个边沿：
-## 按下后的第一个物理帧就应出现雪球，松开不能再产生；按下+松开挤在同一帧之前的
-## 极短点击也必须在按下时扔出去（说明触发源是 press 事件，不是 release）。
-func test_the_snowball_is_thrown_on_press_and_not_on_release() -> void:
-	_make_floor()
-	_spawn_player_at(Vector3(0, 0.05, 0))
-	await wait_physics_frames(20)
-
-	_send_right_mouse(false)
-	await _wait_exact_frames(2)
-	assert_eq(get_tree().get_nodes_in_group(Snowball.GROUP).size(), 0,
-		"松开右键不应生成雪球")
-
-	_send_right_mouse(true)
-	await _wait_exact_frames(2)
-	assert_eq(get_tree().get_nodes_in_group(Snowball.GROUP).size(), 1,
-		"按下右键后的第一个物理帧就应扔出一颗")
-
-	_send_right_mouse(false)
-	await _wait_exact_frames(3)
-	assert_eq(get_tree().get_nodes_in_group(Snowball.GROUP).size(), 1,
-		"松开右键不应再扔第二颗")
-
-	# 按下与松开之间不到一个物理帧：仍应在按下这一沿扔出去
-	_send_right_mouse(true)
-	_send_right_mouse(false)
-	await _wait_exact_frames(2)
-	assert_eq(get_tree().get_nodes_in_group(Snowball.GROUP).size(), 2,
-		"极短点击也应在按下时扔出（不能等松开）")
-
-	# 本用例故意让两颗雪球都留在场上；收尾清掉，别让 GUT 报 unfreed children
-	for node in get_tree().get_nodes_in_group(Snowball.GROUP):
-		node.queue_free()
-	await _wait_exact_frames(2)
-
-
-## 玩家站在压力板正前方 3m，瞄着板面按右键：雪球应沿视线飞出、落在板上、把板子按下，
-## 然后自己消失。这条同时覆盖"右键绑定"和"飞行体确实能被压力板看见"。
-func test_right_click_throws_from_the_camera_and_presses_the_plate() -> void:
+## 玩家站在压力板正前方 3m，瞄着板面扔一颗：雪球应沿视线飞出、落在板上、把板子按下，
+## 然后自己消失。这条覆盖"从相机沿视线出手"和"飞行体确实能被压力板看见"。
+func test_throwing_from_the_camera_presses_the_plate() -> void:
 	_make_floor()
 	var plate := _make_plate()
 	var player := _spawn_player_at(Vector3(0, 0.05, 3))
@@ -266,23 +226,23 @@ func test_right_click_throws_from_the_camera_and_presses_the_plate() -> void:
 
 	var camera := player.get_node("Camera3D") as Camera3D
 	var forward := -camera.global_transform.basis.z
-	var snowball := await _throw_with_right_click()
-	assert_not_null(snowball, "按右键应生成一颗雪球")
+	var snowball: Snowball = player.throw_snowball()
+	assert_not_null(snowball, "应生成一颗雪球")
 	if snowball == null:
 		return
-	assert_false(player.is_holding(), "右键不应顺手抓起东西")
+	assert_false(player.is_holding(), "扔雪球不应顺手抓起东西")
 
 	# 雪球在出膛那一帧之后可能已经走了一步（0.5m），所以按"在相机前方、沿视线"判，
 	# 不要求坐标逐位等于出生点。
-	var offset := snowball.global_position - camera.global_position
+	var offset: Vector3 = snowball.global_position - camera.global_position
 	assert_between(offset.length(), 0.55, 1.15,
 		"出手点应在相机前方约 0.6m（实测 %.3f）" % offset.length())
 	assert_almost_eq(offset.normalized().dot(forward), 1.0, 0.02, "出手点应在视线上")
-	var velocity := snowball.velocity()
+	var velocity: Vector3 = snowball.velocity()
 	assert_almost_eq(velocity.normalized().dot(forward), 1.0, 0.02, "速度方向应沿视线")
 	assert_almost_eq(velocity.length(), Snowball.SPEED, 0.5, "出手速度应是 30 m/s")
 
-	assert_true(await _wait_until_plate_lowered(plate), "右键扔出的雪球应能触发压力板")
+	assert_true(await _wait_until_plate_lowered(plate), "扔出的雪球应能触发压力板")
 	assert_true(await _wait_until_plate_raised(plate), "压力板应弹回")
 	# 命中后的余留帧是 0.2s，比板子弹回（0.1s）长；等它真正 free，免得漏到下一条用例
 	for i in 30:
@@ -301,7 +261,7 @@ func test_throwing_straight_down_does_not_hit_the_thrower() -> void:
 
 	player.set_view_pitch(-PI / 2.0)
 	await _wait_exact_frames(1)
-	var snowball := await _throw_with_right_click()
+	var snowball: Snowball = player.throw_snowball()
 	assert_not_null(snowball, "低头扔也应生成雪球")
 	if snowball == null:
 		return

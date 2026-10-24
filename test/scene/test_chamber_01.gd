@@ -305,3 +305,58 @@ func _key_event(code: Key) -> InputEventKey:
 	event.keycode = code
 	event.pressed = true
 	return event
+
+
+## 钩索的固定悬挂点（v0.2.74）：关卡里摆 `GRAPPLE_ANCHOR_POSITIONS` 那 5 个环，
+## 位置/可见性/入组都对，而且**站在出生点抬头正好 3 个在 14m 的范围内**——
+## 少于 3 个，「取视角夹角最小」这条规则就没东西可选；多到 5 个，站在哪儿都一样。
+## 另外钉住"锚点在 7m 以上"：玩家身高 1.8m、跳高 1.27m，挂低了会撞头。
+func test_the_level_has_five_grapple_anchors_and_three_are_in_range_from_spawn() -> void:
+	var chamber := _spawn_chamber_with_player()
+	await wait_physics_frames(30)
+	var anchors := get_tree().get_nodes_in_group(GrappleAnchor.GROUP)
+	assert_eq(anchors.size(), 5, "关卡应摆 5 个固定悬挂点")
+	var positions: Array[Vector3] = []
+	for node in anchors:
+		var anchor := node as GrappleAnchor
+		assert_not_null(anchor, "组里只应有 GrappleAnchor")
+		if anchor == null:
+			continue
+		assert_gt(anchor.global_position.y, 7.0,
+			"锚点应在 7m 以上（玩家身高 1.8m + 跳高 1.27m，挂低了会撞头）")
+		assert_true(anchor.get_node_or_null("Ring") is MeshInstance3D,
+			"每个锚点都要有一个看得见的环（%s 没有）" % anchor.name)
+		positions.append(anchor.global_position)
+
+	for expected in ChamberScript.GRAPPLE_ANCHOR_POSITIONS:
+		var found := false
+		for actual in positions:
+			if actual.distance_to(expected) < 1e-3:
+				found = true
+		assert_true(found, "缺少位置 %s 的锚点" % expected)
+
+	# 出生点（脚踩地面）的绳扣 → 每个锚点的距离：正好 3 个在 14m 以内
+	var pivot: Vector3 = _player.rope_pivot()
+	var reachable := 0
+	var distances := ""
+	for actual in positions:
+		var distance := actual.distance_to(pivot)
+		if distance <= 14.0:
+			reachable += 1
+		distances += "%.2f " % distance
+	assert_eq(reachable, 3,
+		"开局应有 3 个锚点在 14m 内（实测距出生点：%s）" % distances)
+	assert_not_null(_player.find_grapple_anchor(),
+		"出生点按下右键应能挂上一个锚点")
+	# 挂上的那个必须是离视线夹角最小的：开局视线朝 -Z（北），三个够得着的锚点里
+	# ④ (-3.5, 7.5, -7) 在正前方偏左（夹角 47°），① (-8, 8, -3) 几乎在头顶（65°），
+	# ② (0, 9, 0) 正东（90°）——所以该选 ④，不是"最近的那个"。
+	var chosen: GrappleAnchor = _player.find_grapple_anchor()
+	if chosen == null:
+		return
+	assert_almost_eq(chosen.global_position.distance_to(Vector3(-3.5, 7.5, -7.0)), 0.0, 1e-3,
+		"出生点视线里夹角最小的是 ④（实测选中 %s）" % chosen.global_position)
+	assert_true(_player.try_grapple(), "出生点右键应真的挂得上")
+	assert_almost_eq(_player.grapple_anchor().distance_to(chosen.global_position), 0.0, 1e-4,
+		"绳子应连到选中的那个锚点")
+	_player.release_grapple()
