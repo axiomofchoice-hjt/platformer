@@ -39,6 +39,14 @@ extends CharacterBody3D
 ## 0 = 硬贴在视角下方（看起来像粘在镜头上）；越大越像被绳子拖着，刚抓起时能明显看到它飞进手里
 @export var hold_follow_lag := 0.03
 
+## 投掷雪球（v0.2.69）：右键生成一颗 `scenes/snowball.tscn`。雪球自己的速度/重力/
+## 命中消失都在 snowball.gd 里，这里只负责"从眼睛前方沿视线扔出去"。
+const SNOWBALL_SCENE := preload("res://scenes/snowball.tscn")
+## 出手点沿视线向前多远（m）。0.3 是玩家胶囊体半径，水平看时 0.6 保证出生点已经在身体外；
+## 低头 90° 时它会落在胶囊体内部，靠雪球的 mask（不含玩家层 4）+ 投掷者豁免处理。
+## 顶着墙扔时出生点可能已经在墙里，那一下会按"碰到东西"立刻消失——这是预期行为。
+const THROW_ORIGIN_OFFSET := 0.6
+
 ## 把道具挪出玩家胶囊体时留的余量（放下/放置都用它，见 _clear_of_player）
 const CAPSULE_CLEARANCE := 0.02
 ## 落点不合法时返回的哨兵位姿（origin = INF）：用 `origin.is_finite()` 判有没有落点
@@ -117,6 +125,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	# 死了以后**仍然**可以转视角（v0.2.62）：失败画面上还能四处看看，只是不能移动/抓放
 	if event is InputEventMouseMotion:
 		apply_mouse_look(event.relative)
+	elif event.is_action_pressed("throw_snowball"):
+		# 只认"按下"这一沿（is_action_pressed）：松开的事件不会进这里，投掷与松开无关。
+		throw_snowball()
 
 func _physics_process(delta: float) -> void:
 	if _update_crush():
@@ -304,6 +315,30 @@ func _handle_grab_click() -> void:
 		try_grab()
 	else:
 		try_place()
+
+
+## 沿视线扔出一颗雪球，返回刚生成的节点（测试用；正常输入只关心副作用）。
+## 出生点 = 摄像头位置 + 视线方向 × THROW_ORIGIN_OFFSET，速度方向就是视线方向（见 Snowball）：
+## 所以准星指哪、雪球就往哪飞，弹道下坠由雪球自己的小重力产生，玩家不需要抬枪口。
+## 雪球挂在玩家父节点（关卡）下，而不是玩家子节点——否则它会被玩家的移动/转向拖着走。
+func throw_snowball() -> Snowball:
+	if not is_inside_tree() or _dead:
+		return null
+	var direction := -_camera.global_transform.basis.z
+	var snowball := SNOWBALL_SCENE.instantiate() as Snowball
+	var parent := get_parent()
+	if parent == null:
+		snowball.queue_free()
+		return null
+	parent.add_child(snowball)
+	# 进树之后再写 global_position：父节点若有变换（目前关卡根在原点，但别把这当前提），
+	# 写局部 position 会落到错误的位置。雪球本帧还没跑 _physics_process，不会先在世界原点待一帧。
+	snowball.global_position = _camera.global_position + direction * THROW_ORIGIN_OFFSET
+	# 玩家自己的 mask 含道具层 2，而雪球的 mask 不含玩家层 4；Godot 里只要一侧匹配就会成对
+	# 检测，所以这里显式豁免投掷者——否则从脚下/身体里出手时，玩家会把雪球当障碍物、甚至被它顶一下。
+	snowball.add_collision_exception_with(self)
+	snowball.launch(direction)
+	return snowball
 
 ## 准星此刻指着的可抓取道具（没有就是 null）。
 ## 射线长度就是 grab_range，所以"打得到"与"够得着"本来就是同一件事；被墙/玻璃挡住时射线先
