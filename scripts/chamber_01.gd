@@ -2,7 +2,7 @@ extends Node3D
 
 ## 白盒试炼场。场景文件里只放玩家、球、方块、环境光和太阳，其余几何体全部在这里用代码生成。
 ##
-## 开发期观测（F3 读数 / F4 刚体记录 / F12 截图）在 scripts/dev_tools.gd，不在这里；
+## 开发期观测（F3 读数 / F5 刚体记录 / F12 截图）在 scripts/dev_tools.gd，不在这里；
 ## 本脚本在 _ready 里创建它、在 _unhandled_input 里分发按键。
 ## 起因：用户报"绿块上的方块能被推动/转动"，但脚本化场景（21 组）都量不出推力——只能用实机数据。
 ## v0.2.21 删掉了排查"深色残影"期间临时加的 F1~F4（灯光投影开关 / 球隐藏 / 5 秒诊断记录 /
@@ -93,7 +93,7 @@ const GRAPPLE_ANCHOR_POSITIONS: Array[Vector3] = [
 
 var _materials: Dictionary[Color, StandardMaterial3D] = {}
 var _block_index := 0
-## 开发期观测工具（F3/F4/F12）：它自己建面板、处理记录与截图，关卡只负责按键分发
+## 开发期观测工具（F3/F5/F12）：它自己建面板、处理记录与截图，关卡只负责按键分发
 var _dev: DevTools
 
 
@@ -136,7 +136,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			_dev.save_screenshot()
 		KEY_F3:
 			_dev.toggle_debug()
-		KEY_F4:
+		KEY_F5:
 			_dev.toggle_record()
 		KEY_R:
 			if _player_dead:

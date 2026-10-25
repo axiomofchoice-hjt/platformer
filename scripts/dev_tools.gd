@@ -2,11 +2,11 @@ class_name DevTools
 extends Node
 
 ## 开发期观测工具（v0.2.65 从 chamber_01.gd 拆出来）：
-##   F3 = 调试读数面板；F4 = 刚体物理记录 CSV；F12 = 截图。
+##   F3 = 调试读数面板；F5 = 刚体物理记录 CSV；F12 = 截图。
 ##
 ## 为什么单独一个节点：这三件都只在开发/排查时用，和"白盒几何、失败流程"没有关系。
 ## 拆开之后关卡脚本只留一行 `_dev.toggle_*()` 的按键分发；要出正式包时把这个节点摘掉，
-## 关卡仍然完整（只是没有 F3/F4/F12）。
+## 关卡仍然完整（只是没有 F3/F5/F12）。
 ##
 ## 界面挂在关卡的 `VersionLabel` CanvasLayer 下（`ui_layer` 由关卡在 _ready 里传入），
 ## 所以 DebugLabel / RecordLabel 与版本号同一层、同一个坐标原点。
@@ -29,7 +29,7 @@ const DEBUG_LABEL_Y := 118.0
 ## 由关卡在 add_child 之前设置：DebugLabel / RecordLabel 挂到这个层里
 var ui_layer: CanvasLayer
 
-# --- F4 记录 ------------------------------------------------------------------
+# --- F5 记录 ------------------------------------------------------------------
 var _record: FileAccess
 ## 记录中的刚体道具（开始记录时抓一次；中途新生成的道具不会进来，够用）
 var _record_bodies: Array[RigidBody3D] = []
@@ -56,7 +56,7 @@ func _ready() -> void:
 func _build_labels() -> void:
 	if ui_layer == null:
 		return
-	# 记录状态行（F4）：开着的时候红字提示，停止后显示文件名、几秒后淡出
+	# 记录状态行（F5）：开着的时候红字提示，停止后显示文件名、几秒后淡出
 	_record_label = Label.new()
 	_record_label.name = "RecordLabel"
 	_record_label.position = Vector2(10.0, RECORD_LABEL_Y)
@@ -76,16 +76,16 @@ func _build_labels() -> void:
 	ui_layer.add_child(_debug_label)
 
 
-## F4：开始/停止记录。写的是**物理帧**（与渲染帧无关），每行一个道具：
+## F5：开始/停止记录。写的是**物理帧**（与渲染帧无关），每行一个道具：
 ## frame, name, px,py,pz, qx,qy,qz,qw, vx,vy,vz, wx,wy,wz, player_x,player_y,player_z
 ## 位置/四元数/线速度/角速度都是世界空间的，直接看角速度那一列就知道"什么时候开始转、绕哪个轴"。
 func toggle_record() -> void:
 	if _record != null:
 		_record.close()
 		_record = null
-		print("F4 记录结束：%s（%d 帧）" % [_record_path, _record_frame])
+		print("F5 记录结束：%s（%d 帧）" % [_record_path, _record_frame])
 		if _record_label != null:
-			_record_label.text = "已保存 %s（%d 帧，F4 再录）" % [
+			_record_label.text = "已保存 %s（%d 帧，F5 再录）" % [
 				_record_path.get_file(), _record_frame]
 			_record_status_left = RECORD_STATUS_SECONDS
 		return
@@ -96,7 +96,7 @@ func toggle_record() -> void:
 		_record_path = OS.get_user_data_dir().path_join("platformer_props.csv")
 		_record = FileAccess.open(_record_path, FileAccess.WRITE)
 		if _record == null:
-			print("F4 记录失败：写不了文件（%s）" % _record_path)
+			print("F5 记录失败：写不了文件（%s）" % _record_path)
 			return
 	_record.store_csv_line(PackedStringArray(["frame", "name", "px", "py", "pz",
 		"qx", "qy", "qz", "qw", "vx", "vy", "vz", "wx", "wy", "wz",
@@ -105,10 +105,10 @@ func toggle_record() -> void:
 	for child in get_parent().find_children("*", "RigidBody3D", true, false):
 		_record_bodies.append(child as RigidBody3D)
 	_record_frame = 0
-	print("F4 记录开始：%s（%d 个刚体道具，最多 %.0f 秒）" % [
+	print("F5 记录开始：%s（%d 个刚体道具，最多 %.0f 秒）" % [
 		_record_path, _record_bodies.size(), RECORD_SECONDS])
 	if _record_label != null:
-		_record_label.text = "● 记录中（F4 停止）"
+		_record_label.text = "● 记录中（F5 停止）"
 
 
 func _physics_process(delta: float) -> void:
@@ -138,7 +138,7 @@ func _physics_process(delta: float) -> void:
 			"%.6f" % w.x, "%.6f" % w.y, "%.6f" % w.z,
 			"%.6f" % player_pos.x, "%.6f" % player_pos.y, "%.6f" % player_pos.z]))
 	if _record_frame >= int(RECORD_SECONDS * Engine.physics_ticks_per_second):
-		print("F4 记录达到 %.0f 秒上限，自动停止" % RECORD_SECONDS)
+		print("F5 记录达到 %.0f 秒上限，自动停止" % RECORD_SECONDS)
 		toggle_record()
 
 
@@ -150,7 +150,7 @@ func toggle_debug() -> void:
 		if _debug_visible:
 			_debug_scene_text = _scene_summary()
 			_refresh_debug()
-	# 记录状态行（F4）让开面板：读数 5 行约 90px，26 + 90 之后是 118
+	# 记录状态行（F5）让开面板：读数 5 行约 90px，26 + 90 之后是 118
 	if _record_label != null:
 		_record_label.position = Vector2(10.0, DEBUG_LABEL_Y if _debug_visible else RECORD_LABEL_Y)
 	print("F3 调试读数：%s" % ("开" if _debug_visible else "关"))

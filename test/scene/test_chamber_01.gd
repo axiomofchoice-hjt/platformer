@@ -25,7 +25,7 @@ func test_floor_exists_and_player_stands_on_it() -> void:
 
 ## 左上角必须有版本号，且它显示的就是 project.godot 里那一个（v0.2.58 加）。
 ## 这条用例挡的是"版本号写死在两个地方、各说各的"——实机反馈时它是我唯一的依据。
-## 道具记录器（v0.2.59，v0.2.64 起从 F3 挪到 F4）：开 → 跑几帧 → 关，文件里要有 18 列的表头和数据行。
+## 道具记录器（v0.2.59，v0.2.64 起从 F3 挪到 F4，v0.2.76 再挪到 **F5**）：开 → 跑几帧 → 关，文件里要有 18 列的表头和数据行。
 ## 它是排查"道具被玩家推动/转动"唯一的实机证据来源，坏了就等于又回到靠猜。
 func test_the_prop_recorder_writes_a_csv() -> void:
 	var chamber := _spawn_chamber_with_player()
@@ -269,7 +269,7 @@ func test_f3_toggles_the_debug_readout() -> void:
 	# 0 盏点光 + 1 盏太阳 × 4 级 PSSM = 4 pass（v0.2.67 及之前是 4×6 + 4 = 28）
 	assert_true(text.contains("太阳×4 级 = 4 pass"),
 		"读数里应有每帧投影 pass 数（阳光模式实测应为 4）：%s" % text)
-	# 记录状态行（F4）必须让开，否则两行字会叠在一起
+	# 记录状态行（F5）必须让开，否则两行字会叠在一起
 	assert_gte(dev._record_label.position.y, 100.0, "记录状态行应让开读数面板")
 
 	dev.toggle_debug()
@@ -277,24 +277,32 @@ func test_f3_toggles_the_debug_readout() -> void:
 	assert_almost_eq(dev._record_label.position.y, 26.0, 0.001, "收起后记录状态行回到原位")
 
 
-## 按键分工（v0.2.64）：F3 = 调试读数、F4 = 道具记录。这条挡的是"记录器还挂在 F3 上"
-## 或者两个键接到同一个函数——那会让实机一边看读数一边意外开始写 CSV。
-func test_f3_no_longer_records_and_f4_does() -> void:
+## 按键分工（v0.2.64 分流、v0.2.76 把记录键挪到 F5）：F3 = 调试读数、F5 = 道具记录，F4 空出来。
+## 这条挡的是"记录器还挂在 F3/F4 上"或者两个键接到同一个函数——那会让实机一边看读数一边意外开始写 CSV。
+## F4 那三行是 v0.2.76 新加的：换键最容易出的错是"新键接上了、旧键忘了拆"。
+func test_f3_reads_f5_records_and_f4_is_dead() -> void:
 	var chamber := _spawn_chamber_with_player()
 	await wait_physics_frames(3)
 	var dev := chamber.get_node("DevTools") as DevTools
+
+	chamber._unhandled_input(_key_event(KEY_F4))
+	assert_null(dev._record, "F4 不该再开始记录（v0.2.76 起记录在 F5）")
+	assert_eq(dev._record_path, "", "F4 不该给出记录文件路径")
+	assert_false(dev._debug_visible, "F4 也不该变成读数键")
 
 	chamber._unhandled_input(_key_event(KEY_F3))
 	assert_null(dev._record, "F3 不该再开始记录")
 	assert_eq(dev._record_path, "", "F3 不该给出记录文件路径")
 	assert_true(dev._debug_visible, "F3 应打开调试读数")
 
-	chamber._unhandled_input(_key_event(KEY_F4))
-	assert_not_null(dev._record, "F4 应开始记录")
+	chamber._unhandled_input(_key_event(KEY_F5))
+	assert_not_null(dev._record, "F5 应开始记录")
 	var path: String = dev._record_path
+	# 画面上那行提示是给实机用的（窗口版看不到控制台），键名必须跟着改，否则写着 F4 却要按 F5
+	assert_true(dev._record_label.text.contains("F5"), "记录中的提示应写 F5：%s" % dev._record_label.text)
 	await wait_physics_frames(4)
-	chamber._unhandled_input(_key_event(KEY_F4))
-	assert_null(dev._record, "再按 F4 应停止记录")
+	chamber._unhandled_input(_key_event(KEY_F5))
+	assert_null(dev._record, "再按 F5 应停止记录")
 	assert_gt(dev._record_frame, 0, "记录期间应至少写进一帧（实测 %d）" % dev._record_frame)
 	if path != "" and FileAccess.file_exists(path):
 		DirAccess.remove_absolute(path)  # 别把用例写出来的 CSV 留在工作区里
