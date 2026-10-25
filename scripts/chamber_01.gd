@@ -123,6 +123,7 @@ func _ready() -> void:
 		_build_lights()
 	var hud := _build_version_label()
 	_build_dev_tools(hud)
+	_build_pause_menu()
 	_watch_player()
 
 
@@ -152,6 +153,32 @@ func _build_dev_tools(hud: CanvasLayer) -> void:
 	# 否则 CSV 里记的是这一帧积分之后的位置、与旧数据差一帧。
 	_dev.process_physics_priority = -100
 	add_child(_dev)
+
+
+## 暂停菜单（v0.2.75，用户要求「游戏时按 Esc 后，视角变暗出现几个按钮，返回游戏，退出游戏，然后显示鼠标」）。
+##
+## 暂停、压暗、按钮、鼠标全在 `PauseMenu` 里（它是 `PROCESS_MODE_ALWAYS`，树暂停后只有它还收得到
+## 输入，所以"再按一次 Esc 返回"是它自己接的）。关卡只接它发的信号，做三件只有关卡知道的事：
+## ① 暂停时把玩家的准星收起来（准星在 `HUD`(CanvasLayer 1) 里，本来就被压暗层盖住了，但留着
+## 一个十字 + 一个可见光标同时出现很怪）；② 把「退出游戏」接到 `SceneTree.quit`
+## （菜单自己不知道"退出"是退出整局，还是回主菜单、回编辑器——那是关卡的立场）；
+## ③ 把菜单代收的 F12 转给 `DevTools.save_screenshot`（暂停时关卡自己的 `_unhandled_input` 停了）。
+func _build_pause_menu() -> void:
+	var menu := PauseMenu.new()
+	menu.name = "PauseMenu"
+	add_child(menu)
+	menu.opened.connect(_set_player_hud_visible.bind(false))
+	menu.closed.connect(_set_player_hud_visible.bind(true))
+	menu.quit_requested.connect(get_tree().quit)
+	# 暂停时关卡的 _unhandled_input 停了，F12 由菜单代收再转到这里（否则截不到暂停菜单本身）
+	menu.screenshot_requested.connect(_dev.save_screenshot)
+
+
+## 暂停时收起准星，返回游戏时原样放回（玩家节点可能还没就绪，所以取不到就什么都不做）
+func _set_player_hud_visible(visible: bool) -> void:
+	var hud := get_node_or_null("Player/HUD") as CanvasLayer
+	if hud != null:
+		hud.visible = visible
 
 
 ## 让物理和渲染同步：物理频率直接取显示器刷新率（拿不到就保持项目里的 60Hz）。

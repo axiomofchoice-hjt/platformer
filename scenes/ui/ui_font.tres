@@ -1,0 +1,19 @@
+[gd_resource type="SystemFont" format=3]
+
+; 界面默认字体（v0.2.75）：**必须是带中文字形的字体**。
+;
+; 起因：暂停菜单的「返回游戏 / 退出游戏」在真渲染里是一排豆腐块（□□□□）——Godot 内置的
+; 默认字体只有拉丁字形，而项目里此前唯一的界面文字是版本号（v0.2.75）与失败提示，
+; 失败提示「被压碎了 / 按 R 重开」其实从 v0.2.61 起就一直是豆腐块，只是没人看过真渲染。
+;
+; 用 `SystemFont` 而不是把字体文件打进包：本作只出 Windows，微软雅黑（Microsoft YaHei）
+; 从 Vista 起每台机器都有；打进包里要多 8.3MB（Noto Sans SC 一个常规字重就这个大小）。
+; `allow_system_fallback = true` 让缺字时再逐字去系统里找，不靠第一顺位赌命。
+;
+; 列表按"目标平台优先、开发机兜底"排：Windows（雅黑 UI/雅黑）→ macOS（苹方/冬青黑）
+; → Linux（Noto Sans SC / 思源黑体 / 文泉驿）→ 最后交给 fontconfig 的 sans-serif。
+; 项目通过 `gui/theme/custom_font` 用它（见 project.godot），所以版本号、失败提示、
+; 暂停菜单按钮全是同一个字体，以后新加的 UI 自动跟着生效。
+[resource]
+font_names = PackedStringArray("Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", "Noto Sans CJK SC", "Source Han Sans SC", "PingFang SC", "Hiragino Sans GB", "WenQuanYi Micro Hei", "sans-serif")
+allow_system_fallback = true

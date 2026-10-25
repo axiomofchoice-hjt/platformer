@@ -9,7 +9,7 @@ config_version=5
 config/name="platformer"
 run/main_scene="res://scenes/levels/chamber_01.tscn"
 config/features=PackedStringArray("4.7", "Mobile")
-config/version="0.2.74"
+config/version="0.2.75"
 
 [editor_plugins]
 
@@ -21,6 +21,11 @@ window/size/viewport_width=1280
 window/size/viewport_height=720
 ; 启动即最大化（2 = Maximized；0=Windowed 1=Minimized 2=Maximized 3=Fullscreen 4=Exclusive Fullscreen）
 window/size/mode=2
+
+[gui]
+
+; 界面默认字体（v0.2.75）：带中文字形的系统字体，否则界面上的中文全是豆腐块（见 scenes/ui/ui_font.tres）
+theme/custom_font="res://scenes/ui/ui_font.tres"
 
 [input]
 
