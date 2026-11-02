@@ -39,9 +39,49 @@ func test_jump_applies_velocity() -> void:
 	await wait_physics_frames(10)
 	assert_true(player.is_on_floor(), "先站到地板上，跳跃才测得到东西")
 	Input.action_press("jump")
-	await wait_physics_frames(1)
+	# 等 **2** 帧而不是 1 帧：v0.2.78 起跳跃只认"按下"这一沿（`is_action_just_pressed`），
+	# 而 `Input.action_press()` 压进去的事件是缓存的、要到下一个物理帧开头才 flush
+	# （见 build/.tmp-check/probe_just.gd）；等 1 帧时玩家那一帧的 `_physics_process` 还没跑到。
+	await wait_physics_frames(2)
 	Input.action_release("jump")
 	assert_gt(player.velocity.y, 0.0)
+
+
+## 按住空格**不会**连续跳（v0.2.78，用户要求「按住空格连续跳的机制删了，改成按下的时候跳」）：
+## 一次按下只跳一次，落地后按住不放也不会自己再弹起来；松开再按才会跳第二下。
+## v0.2.77 及以前地面是 `is_action_pressed` + `is_on_floor()`，只要按着就每落地跳一次（连跳）。
+func test_jump_needs_a_fresh_press() -> void:
+	_make_floor(Vector3(20, 1, 20))
+	var player := _spawn_player(Vector3(0, 0.05, 0))
+	await wait_physics_frames(20)
+	assert_true(player.is_on_floor(), "先站到地板上")
+
+	# 按住不放 150 帧（一跳滞空 0.63s ≈ 38 帧，剩下 1.8s 全都站在原地按着空格）
+	Input.action_press("jump")
+	var jumps := 0
+	var prev: float = player.velocity.y
+	var landed_while_held := false
+	for i in 150:
+		await wait_physics_frames(1)
+		# 只数"从零/负值弹到明显正值"的上升沿（落地的 0 不算）
+		if prev <= 0.0 and player.velocity.y > 1.0:
+			jumps += 1
+		prev = player.velocity.y
+		if i > 60:
+			landed_while_held = landed_while_held or player.is_on_floor()
+	Input.action_release("jump")
+
+	assert_eq(jumps, 1, "按住空格只该跳一次（实测 %d 次起跳）" % jumps)
+	assert_true(landed_while_held, "跳完应落回地面，且按住空格也没再弹起来")
+	assert_true(player.is_on_floor(), "按住空格落地后应停在地上")
+
+	# 松开再按：第二次跳跃
+	await wait_physics_frames(2)
+	Input.action_press("jump")
+	await wait_physics_frames(2)
+	Input.action_release("jump")
+	assert_gt(player.velocity.y, 0.0,
+		"松开再按应能再跳一次（实测 vy %.3f）" % player.velocity.y)
 
 
 func test_fall_speed_is_capped() -> void:
