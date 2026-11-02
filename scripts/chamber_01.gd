@@ -91,6 +91,21 @@ const GRAPPLE_ANCHOR_POSITIONS: Array[Vector3] = [
 	Vector3(8.0, 7.5, 6.0),
 ]
 
+## 梯子（v0.2.79；v0.2.80 起接触式、不吸附）：挂在**西南蓝柱的东面**，梯子顶 = 柱顶 4.0m。
+##
+## 为什么复用已有的柱子、而不是新建一座高塔：GDD v0.2.74 记了「悬挂半径内不要有可以站的
+## 平台」（现状 5 个锚点周围各有 14~20 个可站表面，只记录、没改）。柱顶本来就是可站表面，
+## 梯子只是给它加了一条爬上去的路，**不新增任何可站表面**，也不动 60×60 地面和现有机关。
+## 代价是柱顶只有 0.8×0.8m——翻越终点放在柱顶正中，站得住，但不是能走来走去的屋顶。
+##
+## 柱子：中心 (-3.5, 2, 5)、0.8×4×0.8，顶面 y=4.0。东面 x=-3.1。
+## 梯子：根节点 (-3.1, 0, 5)，绕 Y +90°（局部 +Z 朝世界 +X，玩家从场地中央一侧往上爬）。
+const LADDER_PILLAR_POSITION := Vector3(-3.5, 2.0, 5.0)
+const LADDER_PILLAR_SIZE := Vector3(0.8, 4.0, 0.8)
+## 梯子宽 0.7m：柱面 0.8m，两边各留 5cm；再宽就比柱子还宽了。
+const LADDER_WIDTH := 0.7
+const LADDER_ROTATION_Y := PI / 2.0
+
 var _materials: Dictionary[Color, StandardMaterial3D] = {}
 var _block_index := 0
 ## 开发期观测工具（F3/F5/F12）：它自己建面板、处理记录与截图，关卡只负责按键分发
@@ -112,6 +127,7 @@ func _ready() -> void:
 	_build_platforms()
 	_build_ramps()
 	_build_pillars()
+	_build_ladder()
 	_build_glass()
 	_build_bounce_pads()
 	_build_pressure_plate()
@@ -269,13 +285,33 @@ func _build_ramps() -> void:
 
 
 func _build_pillars() -> void:
+	# 西北蓝柱：拴球横臂挂在它上面（_build_tether_ball），位置不能动
 	_spawn_block(Vector3(-3.5, 2.0, -5.0), Vector3(0.8, 4, 0.8), BLUE)
 	_spawn_block(Vector3(3.5, 2.0, -5.0), Vector3(0.8, 4, 0.8), BLUE)
-	_spawn_block(Vector3(-3.5, 2.0, 5.0), Vector3(0.8, 4, 0.8), BLUE)
+	# 西南蓝柱：梯子挂在它的东面（见 _build_ladder）
+	_spawn_block(LADDER_PILLAR_POSITION, LADDER_PILLAR_SIZE, BLUE)
 	_spawn_block(Vector3(3.5, 2.0, 5.0), Vector3(0.8, 4, 0.8), BLUE)
 	_spawn_block(Vector3(-3.0, 1.25, 8.2), Vector3(5, 2.5, 0.4), BLUE)
 	# 东侧那面隔断墙不再整块生成：它要给感应门让出 1.2×2.0m 的门洞，
 	# 由 `_build_sensor_door()` 拆成北段 + 南段 + 门楣。
+
+
+## 梯子（v0.2.79；v0.2.80 起接触式、不吸附）：挂在西南蓝柱的东面，见 LADDER_PILLAR_POSITION 的注释。
+## 高度/翻越深度都从柱子尺寸推出来，保证"梯子顶 = 柱顶"；以后改柱子尺寸，梯子跟着变。
+func _build_ladder() -> void:
+	var base := Vector3(
+		LADDER_PILLAR_POSITION.x + LADDER_PILLAR_SIZE.x * 0.5,
+		LADDER_PILLAR_POSITION.y - LADDER_PILLAR_SIZE.y * 0.5,
+		LADDER_PILLAR_POSITION.z)
+	var ladder := Ladder.new()
+	ladder.name = "Ladder"
+	ladder.height = LADDER_PILLAR_SIZE.y
+	ladder.width = LADDER_WIDTH
+	# 翻越到柱顶正中：从东面往西挪半个柱宽
+	ladder.mantle_depth = LADDER_PILLAR_SIZE.x * 0.5
+	ladder.position = base
+	ladder.rotation.y = LADDER_ROTATION_Y
+	add_child(ladder)
 
 
 func _build_glass() -> void:

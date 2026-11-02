@@ -13,6 +13,11 @@ extends CharacterBody3D
 ## 实测 120 帧就累积到 **−48 m/s**，一旦哪一帧解楔就会以这个速度砸出去。
 ## 水平方向不用管：`velocity.x/z` 每帧都由输入直接赋值，上限就是 `move_speed`。
 @export var max_fall_speed := 30.0
+## 梯子上的攀爬/水平移动速度（m/s，上/下/横移同一个数）。v0.2.79：走速 5.612 的 53.5%，
+## 4m 柱爬 1.33s。v0.2.82 起这个速度也用于接触区里的水平移动，并按输入方向**分速度**：
+## 朝里分量 = 先水平贴向梯子、贴到最里面后转成向上；横向分量 = 始终水平；朝外分量 = 水平。
+## 所以斜着按 W+A 时向上和横移各 3.0/√2 ≈ 2.12 m/s（总量仍是 3.0）。Shift = 向下。
+@export var climb_speed := 3.0
 @export var mouse_sensitivity := 0.002
 ## 沿视线交互的最大距离：抓取射线（GrabRay）的长度就是它，所以「能拿起」「能放置」「给不给
 ## 可抓取提示」三件事共用这一个数——射线打得到 = 够得着。v0.2.28 按用户要求由 2.5m 调大到 4.0m。
@@ -136,6 +141,54 @@ const GRAPPLE_DAMP := 0.05
 ## 摆出来的速度瞬移掉。
 const GRAPPLE_AIR_ACCEL := 40.0
 
+## --- 梯子（v0.2.79；v0.2.80 接触式；v0.2.81 触发区 = 显示范围；v0.2.82 攀爬中可水平移动；
+## v0.2.83 被柱面挡住也算最里面）---
+##
+## 规则（用户 2026-11-02 / 11-03 定的）：
+##   · **方向键不会向下**，也**不会让玩家离开梯子**。在梯子上按方向键，先按输入在梯面
+##     坐标系里的分量做**水平移动**（横向沿梯宽、朝外/朝里沿梯深），水平位置被夹在玩家胶囊
+##     仍能接触触发区的范围里（见 `_clamp_climb_to_contact()`），走不出去。
+##   · **朝梯子走优先水平移动**（用户 2026-11-03 第 2 条）：朝里分量先让人贴向梯子；只有
+##     已经贴到最里面（胶囊碰到梯面/柱面，**或朝里走被挡住**——物理接触余量会让人停在离
+##     柱面 5~16mm 处，v0.2.83）时，**朝里的速度分量才转成向上**。所以从接触区
+##     外侧按 W 会先水平贴进去，再上升；斜着按 W+A 时向上和横向各占分量（总量 3.0 m/s）。
+##   · **只有 Shift 向下**。Shift 与方向键同时按住时 Shift 优先（向下）；Shift 下仍可横向移动。
+##   · 离开梯子只有这几条：脚碰到梯子底部的平台/地面、爬到顶（翻越上台）、空格（跳离）、
+##     右键钩索成功挂上（先离开梯子）、死亡。方向键本身永远不会让玩家脱手。
+##
+## 吸附也不看"脸朝哪"，只看**移动方向**：在梯子的触发区里朝梯面走就吸附（地面、空中都能接）；
+## 在触发区里按 Shift、且脚高于梯底，就吸附并向下（从平台顶下梯）。
+##
+## 为什么"朝梯子"用世界空间移动方向点乘梯面法线，而不是"按 W 就算上"：
+## 玩家可以背对梯子、侧对梯子，甚至边看别处边往上爬；按键名和"往上"没有固定关系，
+## 只有"人实际往哪走"是稳定的。点乘 > CLIMB_TOWARD_DOT 就吸附；吸附后的竖直分量见上。
+const CLIMB_TOWARD_DOT := 0.01
+## 脚离梯底/梯顶的余量（m）：在这个余量以内就按"到顶/到底"处理，避免浮点抖动
+const CLIMB_EDGE_MARGIN := 0.05
+## 攀爬时允许玩家中心最多压进梯面内侧多少米：和 `_try_attach_ladder()` 的
+## `local.z >= 胶囊半径 - 0.02` 用同一个数。水平夹紧的内沿取它，从柱顶迈出抓住时
+## 不会因为"最里面"边界差 2cm 被夹一下（那 2cm 只是吸附容差，不是新的攀爬范围）。
+const CLIMB_INNER_TOLERANCE := 0.02
+## 判定"已经贴到最里面"的额外容差（m）：比上面多 5mm。柱面/地面会把玩家中心顶在
+## 0.3000 附近，加这点余量后不会因为浮点抖动在"水平贴进去"和"转成向上"之间来回切。
+const CLIMB_INNER_EPSILON := 0.005
+## 攀爬水平夹紧时离触发区边界留的余量（m）：夹完仍与触发区重叠（相切也算接触，
+## 但留 2mm 更稳，玩家也看不出是被墙挡住）。
+const CLIMB_CONTACT_MARGIN := 0.002
+## "朝里走却一步都没能再靠近"的判据（m）：小于这个位移就算没动。
+## 物理引擎的接触余量（胶囊 shape margin 0.04）会让胶囊停在离柱面 5~16mm 的地方
+## （实机实测：从 2m 外直着走过来停在局部 z=0.3164，从 0.4m 处起步停在 0.3065），
+## 光看"局部 z ≤ 半径 + 5mm"判不到，玩家会一直贴着梯子走、永远不上升
+## （用户实测「一直直着走向梯子，没有上去」）。所以"最里面"按**贴近是否被挡住**判，
+## 不再依赖一个固定的距离。
+const CLIMB_INWARD_EPSILON := 0.0001
+## 跳离梯子后的冷却（s）：这段时间内不再吸附。不加的话空格那一帧刚离开、下一帧又被抓住，
+## 玩家根本跳不出去（0.35s ≈ 20 帧，足够人离开梯面）。
+const LADDER_COOLDOWN := 0.35
+## 到顶翻越动画时长（s）：从玩家当前所在位置平滑移到平台顶内侧（0.4m），
+## 0.25s ≈ 15 帧；不是瞬移，第一人称下看得到"翻上去"的过程。
+const MANTLE_DURATION := 0.25
+
 ## 把道具挪出玩家胶囊体时留的余量（放下/放置都用它，见 _clear_of_player）
 const CAPSULE_CLEARANCE := 0.02
 ## 落点不合法时返回的哨兵位姿（origin = INF）：用 `origin.is_finite()` 判有没有落点
@@ -189,6 +242,26 @@ var _swing_energy_base := 0.0
 ## 松手之后还在空中的那一段：为 true 时方向键只**加速**、不覆盖水平速度（见 GRAPPLE_AIR_ACCEL）。
 ## 由 `release_grapple()` 在空中的时候置位，落地清掉。
 var _air_momentum := false
+## 正挂着的梯子（null = 没挂）。同一时间只有一架。
+var _ladder: Ladder = null
+## 在攀爬状态（挂着梯子、还没到顶翻越）。方向键/Shift 的处理见 _process_climb()。
+var _climbing := false
+## 攀爬中"朝里走但被挡住"的状态（见 `_process_climb()`）：物理接触余量让胶囊停在离
+## 柱面几毫米的地方，局部 z 到不了几何上的"最里面"。置位后视同贴到最里面，朝里分量
+## 转成向上；往外走开或重新吸附时清零。
+var _climb_blocked_inward := false
+## 到顶翻越动画。`_mantling` 期间忽略重力/碰撞，由 _process_mantle() 每物理帧插值。
+var _mantling := false
+var _mantle_time := 0.0
+var _mantle_start := Vector3.ZERO
+var _mantle_end := Vector3.ZERO
+## 跳离梯子后的冷却（s）。只有空格跳离会置位，见 LADDER_COOLDOWN。
+var _ladder_cooldown := 0.0
+## 翻越上平台后的"出口锁"：为 true 时，只要还按着任意方向键就把水平输入当 0；
+## 四个方向键都松开过一次之后才解锁。**为什么需要**：柱顶只有 0.8×0.8m，玩家是**按住 W**
+## 爬完整段梯子的，翻越动画（0.25s）结束时 W 通常还按着——不锁的话普通移动会立刻把人
+## 从柱顶另一侧带走（实测 4 帧就走出 0.4m 边缘）。锁只影响方向键，跳跃/Shift/抓放不受影响。
+var _ladder_exit_lock := false
 ## 被两个对向物体夹住、玩家被压碎时发出（chamber_01 接它，切失败状态）
 signal crushed
 
@@ -241,6 +314,25 @@ func _unhandled_input(event: InputEvent) -> void:
 func _physics_process(delta: float) -> void:
 	if _update_crush():
 		return
+	if _ladder_cooldown > 0.0:
+		_ladder_cooldown = maxf(_ladder_cooldown - delta, 0.0)
+
+	# 梯子状态优先（v0.2.79）：攀爬/翻越时没有重力、没有普通输入，也不走 jump 那条分支。
+	# 空格在 _process_climb() 里单独处理（跳离，v0.2.77 松绳跳同一条公式）。
+	if _mantling:
+		_process_mantle(delta)
+		_finish_physics_frame()
+		return
+	if _ladder != null:
+		_process_climb(delta)
+		_finish_physics_frame()
+		return
+	# 吸附判定放在重力**之前**：吸上的那一帧就不该再吃一次重力（否则人会先掉 g·dt² 再爬）。
+	if _try_attach_ladder():
+		_process_climb(delta)
+		_finish_physics_frame()
+		return
+
 	# 每帧都施加重力。若写成 if not is_on_floor()，反弹帧之后那一帧 is_on_floor() 仍为真，
 	# 会漏掉一次重力，每次弹跳白赚 g*dt，把 95% 的损失补回来，收敛成永不停止的恒定弹跳。
 	velocity.y -= gravity * delta
@@ -248,6 +340,13 @@ func _physics_process(delta: float) -> void:
 	velocity.y = maxf(velocity.y, -max_fall_speed)
 
 	var dir := movement_direction()
+	# 翻越上平台后的出口锁（见 _ladder_exit_lock）：还按着方向键就先把水平输入按成 0，
+	# 等玩家松开一次再恢复。否则按住 W 爬上来的人会直接走过 0.8m 宽的柱顶掉下去。
+	if _ladder_exit_lock:
+		if _movement_key_held():
+			dir = Vector2.ZERO
+		else:
+			_ladder_exit_lock = false
 	# 输入怎么变成速度，分三种情况（v0.2.71）：
 	#   ① 绳子绷着 → 沿球面的**切向推力**（GRAPPLE_ACCEL）。水平速度不再被输入覆盖，
 	#      否则摆的动力学被"匀速滑行"顶掉，玩家会一路匀速爬到锚点高度（v0.2.70 的实测行为）。
@@ -286,6 +385,12 @@ func _physics_process(delta: float) -> void:
 	_apply_bounce(impact_velocity)
 	# 绳子约束紧跟位移：这一帧走完就被拉回球面，下一帧的 move_and_slide 从球面上出发
 	_enforce_grapple()
+	_finish_physics_frame()
+
+
+## 每个物理帧尾部的公共动作：抓/放、可抓取提示、手动插值的两个快照。
+## 普通移动、攀爬、翻越三条路径共用，保证"抓/放"和相机插值不会因为走了梯子分支就停一帧。
+func _finish_physics_frame() -> void:
 	_handle_grab_click()
 	_update_grab_highlight()
 	# 手动插值的两个快照：这一物理帧结束时的位置成为"当前"，上一帧的成为"上一步"
@@ -405,7 +510,8 @@ func _die() -> void:
 	if _dead:
 		return
 	_dead = true
-	# 死了就别再挂在天上：失败画面里应该看得见自己掉下去/停住，绳子留着也没有意义
+	# 死了就别再挂在天上/梯子上：失败画面里应该看得见自己掉下去/停住，绳子留着也没有意义
+	_leave_ladder()
 	release_grapple()
 	_air_momentum = false
 	velocity = Vector3.ZERO
@@ -543,6 +649,10 @@ func try_grapple() -> bool:
 	var parent := get_parent()
 	if parent == null:
 		return false
+	# 右键钩索成功找到锚点时才离开梯子（v0.2.79）；找不到锚点就继续挂在梯子上，
+	# 不会出现"按一下右键、梯子松了、绳子也没挂上"的自由落体。
+	if _ladder != null:
+		_leave_ladder()
 	var rope := GrappleRope.new()
 	rope.name = "GrappleRope"
 	parent.add_child(rope)
@@ -598,6 +708,279 @@ func grapple_length() -> float:
 ## 当前那根绳子的节点（用例读形状/端点用；没挂时是 null）
 func grapple_rope() -> GrappleRope:
 	return _rope
+
+
+## --- 梯子（v0.2.79；v0.2.80 接触式；v0.2.81 触发区 = 显示范围；v0.2.82 攀爬中可水平移动；
+## v0.2.83 被柱面挡住也算最里面）---
+##
+## 玩家侧的规则与取舍写在 `CLIMB_TOWARD_DOT` 那一节的注释里；这里只列"怎么判"：
+##   ① `find_ladder()` 用玩家自己的胶囊做一次 `intersect_shape`（mask = Ladder.LAYER 8，
+##      只查 Area），拿到此刻重叠的梯子触发区；
+##   ② `_try_attach_ladder()`：Shift 且脚高于梯底 → 吸附（向下）；否则移动方向点乘"朝梯面"
+##      > CLIMB_TOWARD_DOT 且脚低于梯顶 → 吸附（向上）；
+##   ③ `_process_climb()`：把移动方向换到梯子的局部坐标系，横向/朝外给水平速度；
+##      **朝里分量**在未贴到最里面时也是水平（优先贴过去），贴到（或被挡住）后转成向上
+##      （按分量，不是全速）；
+##      `move_and_slide()` 后再 `_clamp_climb_to_contact()` 把水平位置夹回接触区（走不出去）；
+##      到底（且没在朝里走）或到顶（且朝里贴到最里面）就离开/翻越；
+##   ④ `_process_mantle()`：0.25s smoothstep 从**玩家当前位置**移到平台顶内侧，期间不吃重力/碰撞；
+##   ⑤ 空格跳离（离开 + 标准起跳 + 0.35s 冷却）；右键钩索成功挂上时先离开梯子。
+
+## 玩家胶囊此刻重叠的梯子（没有就是 null）。触发区是 Area（层 8），所以查询只开 areas、
+## mask 只含 8；`_capsule_node.global_position` 是胶囊中心（脚上方 0.9m）。
+func find_ladder() -> Ladder:
+	if not is_inside_tree():
+		return null
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = _capsule
+	query.transform = Transform3D(Basis(), _capsule_node.global_position)
+	query.collision_mask = Ladder.LAYER
+	query.collide_with_areas = true
+	query.collide_with_bodies = false
+	query.exclude = [get_rid()]
+	var best: Ladder = null
+	var best_distance := INF
+	for hit in get_world_3d().direct_space_state.intersect_shape(query, 8):
+		var area := hit.get("collider") as Area3D
+		if area == null:
+			continue
+		var ladder := area.get_parent() as Ladder
+		if ladder == null:
+			continue
+		var distance := ladder.global_position.distance_squared_to(_capsule_node.global_position)
+		if distance < best_distance:
+			best_distance = distance
+			best = ladder
+	return best
+
+
+## 正挂着的梯子（没挂着时 null）。攀爬/翻越都算"挂着"；`is_climbing()` 只表示攀爬段。
+func current_ladder() -> Ladder:
+	return _ladder
+
+
+func is_climbing() -> bool:
+	return _climbing
+
+
+func is_mantling() -> bool:
+	return _mantling
+
+
+## "人物实际移动方向"朝梯面的程度：+1 = 正对梯面走，0 = 垂直走，-1 = 正远离。
+## 用世界空间的水平移动方向（W/A/S/D 相对视角）点乘 `-outward`，所以背对梯子按 S、
+## 侧着按 A/D 只要实际朝梯子走，都会是正数。梯子倾斜到水平投影为零时返回 -1（不吸附）。
+func _toward_ladder(ladder: Ladder) -> float:
+	var outward := ladder.outward()
+	var toward := Vector2(-outward.x, -outward.z)
+	if toward.length_squared() < 0.000001:
+		return -1.0
+	return movement_direction().dot(toward.normalized())
+
+
+## 这一帧要不要吸附到梯子上。返回 true 表示已经进入攀爬状态（调用方本帧不要再走普通移动）。
+## 吸附**不看视角**：只看移动方向/Shift，所以倒着退进梯子、横着平移进梯子都能上。
+func _try_attach_ladder() -> bool:
+	if _dead or _ladder != null or _mantling or _ladder_cooldown > 0.0 or _rope != null:
+		return false
+	var ladder := find_ladder()
+	if ladder == null:
+		return false
+	# 玩家中心必须至少在梯面外 (胶囊半径 - 2cm)：否则他的胶囊还压在柱顶/柱身里。
+	# 从柱顶往下迈时，触发区（现在就是梯子的显示包围盒，梯面外 0~0.1m）会让胶囊在中心
+	# 还在平台上方时就碰到梯子——探针实测中心只到梯面外 0.16m 就吸附、结果卡在柱顶边上
+	# 下不去（60 帧后 feet 仍是 3.95316）。所以吸附前先要求人真的站到梯子这一侧。
+	var local := ladder.global_transform.affine_inverse() * global_position
+	if local.z < _capsule.radius - 0.02:
+		return false
+	var feet := global_position.y
+	var bottom := ladder.bottom_y()
+	var top := ladder.top_y()
+	# Shift：从梯子上方（平台顶/空中）重新抓住往下爬。站在梯底按 Shift 不吸附。
+	if Input.is_action_pressed("climb_down"):
+		if feet <= bottom + CLIMB_EDGE_MARGIN:
+			return false
+		_attach_ladder(ladder)
+		return true
+	# 方向键：只有"实际往梯子走"才吸附；脚已经在梯顶时不再向上吸附（那是往下走的情况）。
+	if _toward_ladder(ladder) > CLIMB_TOWARD_DOT and feet < top - CLIMB_EDGE_MARGIN:
+		_attach_ladder(ladder)
+		return true
+	return false
+
+
+## 吸附：记下梯子、清掉速度与滑翔动量。**不改位置、不瞬移**（v0.2.80 用户要求
+## 「不要瞬移，不要固定在一个水平位置才能爬，只要接触到梯子就可以」）：玩家停在
+## 自己走进触发区时的位置，之后在接触区里按输入水平移动/攀爬（v0.2.82），而不是被锁在吸附点。
+func _attach_ladder(ladder: Ladder) -> void:
+	_ladder = ladder
+	_climbing = true
+	_mantling = false
+	_mantle_time = 0.0
+	_air_momentum = false
+	_ladder_exit_lock = false
+	_climb_blocked_inward = false
+	velocity = Vector3.ZERO
+
+
+## 攀爬一帧：把移动方向换到梯子局部坐标系（+X 沿梯宽、+Z 朝外、+Y 向上）。
+##   · Shift：竖直 -climb_speed；水平分量照常给（可以一边横移/朝外一边下）。
+##   · 朝里分量（-local_dir.z）：**还没贴到最里面时全部当水平速度**，优先贴向梯子；
+##     **贴到最里面后转成向上**（按分量，不是全速）——这是用户 v0.2.82 的第 2 条。
+##     "贴到最里面"既看局部 z ≤ 胶囊半径（几何上碰到柱面），也看**朝里走被挡住**
+##     （物理接触余量会让人停在离柱面 5~16mm 的地方，见 CLIMB_INWARD_EPSILON）。
+##   · 横向/朝外分量始终是水平速度。
+## `move_and_slide()` 后用 `_clamp_climb_to_contact()` 夹回"胶囊仍能碰到触发区"的范围，
+## 方向键永远不会让人脱手。然后处理到底/到顶/空格。
+func _process_climb(delta: float) -> void:
+	if _ladder == null or not is_instance_valid(_ladder):
+		_leave_ladder()
+		return
+	# 空格：离开梯子 + 标准起跳（和 v0.2.77 松绳跳同一条 `jump_speed()` 公式）。
+	# 先 `_leave_ladder()`（它会清零速度）再给竖直初速，所以跳高不取决于按下去的时机。
+	# 这里必须自己再调一次 `move_and_slide()`：普通跳跃/松绳跳那一帧在设置速度之后会立刻
+	# 位移一次，攀爬分支要是直接 return，就会少走起跳的第一帧（实测跳高 1.2665 → 1.1400）。
+	if Input.is_action_just_pressed("jump"):
+		_leave_ladder()
+		velocity.y = jump_speed(delta)
+		_ladder_cooldown = LADDER_COOLDOWN
+		move_and_slide()
+		return
+
+	var shift := Input.is_action_pressed("climb_down")
+	var dir := movement_direction()
+	var local_dir := _ladder.global_transform.basis.inverse() * Vector3(dir.x, 0.0, dir.y)
+	var inward := maxf(-local_dir.z, 0.0)
+	var local := _ladder.global_transform.affine_inverse() * global_position
+	# 柱面在胶囊半径处（本关 0.3m），但物理引擎的接触余量会让胶囊停在离柱面 5~16mm
+	# 的地方（实机实测 0.3065~0.3164），所以还要看"上一帧是不是贴住走不动了"：
+	# 被挡住也算"最里面"，否则玩家会一直贴着梯子走、永远不上升（v0.2.83 修）。
+	# 水平夹紧的内沿比它再深 2cm（CLIMB_INNER_TOLERANCE，和吸附判据同一个容差）。
+	var at_inner := local.z <= _capsule.radius + CLIMB_INNER_EPSILON or _climb_blocked_inward
+	var want_up := not shift and inward > 0.0
+
+	# 局部水平速度：横向 + 朝外/朝里都先按原分量给。贴到最里面时把朝里那一段删掉，
+	# 转成竖直速度（等价于"被梯面挡住的速度分量变成向上"）。
+	var horizontal := Vector3(local_dir.x, 0.0, local_dir.z) * climb_speed
+	var vertical := 0.0
+	if shift:
+		vertical = -climb_speed
+	elif want_up and at_inner:
+		vertical = inward * climb_speed
+		horizontal.z = maxf(horizontal.z, 0.0)
+	var world_horizontal := _ladder.global_transform.basis * horizontal
+	velocity = Vector3(world_horizontal.x, vertical, world_horizontal.z)
+	var before := global_position
+	move_and_slide()
+	_clamp_climb_to_contact(before)
+
+	# 这一帧朝里走、却一步都没能再靠近柱面 → 已经被挡住，算"到最里面"。
+	# 不把同一帧的速度用两次：这一帧的水平位移已经尽力了，下一帧起才转成向上。
+	var after_local := _ladder.global_transform.affine_inverse() * global_position
+	if not shift and inward > 0.0:
+		_climb_blocked_inward = after_local.z >= local.z - CLIMB_INWARD_EPSILON
+	elif after_local.z > local.z + CLIMB_INWARD_EPSILON:
+		# 往外走开了就不再算"贴到最里面"；横向移动（z 不变）不影响这个状态。
+		_climb_blocked_inward = false
+
+	var bottom := _ladder.bottom_y()
+	var top := _ladder.top_y()
+	# 脚碰到梯底平台：离开梯子（除非这一帧还在朝梯子里走）。这就是"方向键不会脱手、
+	# 只有脚碰地面/到顶才离开"里的"脚碰地面"。容差 1mm：move_and_slide 停在 0 附近时
+	# 会有 1e-4 量级的残余（探针实测 0.000125），0.0001 会晚一帧才脱离。
+	if global_position.y <= bottom + 0.001:
+		global_position.y = bottom
+		# 从梯底外侧按 W 时，前几帧还在水平贴向梯面（第 2 条规则），不能一吸附就掉。
+		if not want_up:
+			_leave_ladder()
+			return
+	# 到顶：朝里贴到最里面才翻越；在顶端纯横向移动不触发翻越。
+	if global_position.y >= top - 0.001:
+		global_position.y = top
+		if want_up and at_inner:
+			_start_mantle()
+			return
+	global_position.y = clampf(global_position.y, bottom, top)
+
+
+## 把攀爬中的水平位置夹回"玩家胶囊仍能接触触发区"的范围。梯子局部坐标系里触发区是
+## x ∈ [-width/2, width/2]、z ∈ [0, CATCH_DEPTH] 的盒子；胶囊水平截面是半径 r 的圆。
+## 圆与盒子重叠 ⇔ 圆心到盒子的距离 ≤ r。于是：
+##   · 越过盒子外沿 dz 后，圆心还能横向偏出 sqrt(r² - dz²)，所以
+##     |x| ≤ width/2 + sqrt(r² - dz²)（圆角），再留 2mm；
+##   · 反过来，越过盒子的横向外沿 dx 后，圆心还能朝外走到
+##     z ≤ CATCH_DEPTH + sqrt(r² - dx²)（圆角），再留 2mm；
+##   · z 内沿 = r - CLIMB_INNER_TOLERANCE（和吸附判据同一个 2cm 容差）。
+## **只夹"这一帧正在往外扩"的那个轴**：横向用移动前的 z 算边界，朝外用夹完的 x 算边界。
+## 这样站在横向边缘上再朝外走时，横向位置不会被圆角一点点往回拉——朝外分量撞到圆角
+## 就停住（实测 30 帧横向漂移 0mm）。只改水平，y 用 move_and_slide 已经走出来的新值。
+func _clamp_climb_to_contact(before: Vector3) -> void:
+	if _ladder == null or not is_instance_valid(_ladder):
+		return
+	var radius := _capsule.radius
+	var inverse := _ladder.global_transform.affine_inverse()
+	var old_local := inverse * before
+	var local := inverse * global_position
+	var inner := maxf(radius - CLIMB_INNER_TOLERANCE, 0.0)
+	var outer := Ladder.CATCH_DEPTH + radius - CLIMB_CONTACT_MARGIN
+	var half_width := _ladder.width * 0.5
+
+	# 横向：只有这一帧在往外扩时才夹；边界用移动前的 z（否则会被自己的 z 变化拉回去）。
+	var x := local.x
+	if absf(local.x) > absf(old_local.x):
+		var dz := maxf(old_local.z - Ladder.CATCH_DEPTH, 0.0)
+		var x_limit := half_width + maxf(
+			sqrt(maxf(radius * radius - dz * dz, 0.0)) - CLIMB_CONTACT_MARGIN, 0.0)
+		x = clampf(local.x, -x_limit, x_limit)
+
+	# 朝外：只有这一帧在往外走时才夹；边界用夹完的 x（横向越靠边，能朝外的距离越小）。
+	var z := local.z
+	var dx := maxf(absf(x) - half_width, 0.0)
+	var z_limit := Ladder.CATCH_DEPTH + maxf(
+		sqrt(maxf(radius * radius - dx * dx, 0.0)) - CLIMB_CONTACT_MARGIN, 0.0)
+	if local.z > old_local.z:
+		z = minf(local.z, minf(outer, z_limit))
+	z = maxf(z, inner)
+	global_position = _ladder.global_transform * Vector3(x, local.y, z)
+
+
+## 开始翻越：从**玩家当前位置**平滑移到平台顶内侧。`_mantling` 期间忽略重力/碰撞，
+## 位置完全由 `_process_mantle()` 决定（0.25s，不是瞬移）。
+func _start_mantle() -> void:
+	_climbing = false
+	_mantling = true
+	_mantle_time = 0.0
+	_mantle_start = global_position
+	_mantle_end = _ladder.mantle_point()
+	velocity = Vector3.ZERO
+
+
+## 翻越动画：0.25s smoothstep 插值；结束时梯子状态清空，下一帧回到普通物理（落在平台顶）。
+func _process_mantle(delta: float) -> void:
+	_mantle_time += delta
+	var t := clampf(_mantle_time / MANTLE_DURATION, 0.0, 1.0)
+	var eased := t * t * (3.0 - 2.0 * t)
+	global_position = _mantle_start.lerp(_mantle_end, eased)
+	velocity = Vector3.ZERO
+	if t >= 1.0:
+		_mantling = false
+		_ladder = null
+		_mantle_time = 0.0
+		# 出口锁：见 _ladder_exit_lock 的注释。翻越结束这一帧就把锁打开，普通移动分支
+		# 下一帧开始生效（还按着方向键就先停在柱顶）。
+		_ladder_exit_lock = true
+
+
+## 离开梯子：攀爬/翻越状态全部清掉，速度归零。空格跳离会在调用之后再给竖直初速，
+## 所以这里不能保留原来的攀爬速度（向上 3.0 会叠加到跳上）。
+func _leave_ladder() -> void:
+	_ladder = null
+	_climbing = false
+	_mantling = false
+	_mantle_time = 0.0
+	_ladder_exit_lock = false
+	_climb_blocked_inward = false
+	velocity = Vector3.ZERO
 
 
 ## 挂着绳子时把这一帧的输入当**力**加到速度上：绷着是沿球面的切向推力（见 GRAPPLE_ACCEL），
@@ -943,6 +1326,14 @@ func movement_direction() -> Vector2:
 	var basis := global_transform.basis
 	var dir := basis.x * input_vec.x + -basis.z * input_vec.y
 	return Vector2(dir.x, dir.z)
+
+
+## 四个方向键里有没有任意一个还按着（翻越后的出口锁用它判断"玩家松手了没有"）。
+func _movement_key_held() -> bool:
+	return Input.is_action_pressed("move_forward") \
+			or Input.is_action_pressed("move_back") \
+			or Input.is_action_pressed("move_left") \
+			or Input.is_action_pressed("move_right")
 
 ## 这次起跳实际要设的竖直初速：把 jump_velocity 按物理步长补偿掉半个步长的过冲。
 ##
