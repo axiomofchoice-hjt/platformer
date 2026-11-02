@@ -61,6 +61,16 @@ func _wait_exact_frames(frames: int) -> void:
 		await get_tree().physics_frame
 
 
+## 按一次空格。`Input.action_press()` 压进去的事件是**缓存**的（Godot 在下一个物理帧开头才
+## flush，见 build/.tmp-check/probe_just.gd：按下那一帧 `is_action_pressed` 已经是 true、
+## `is_action_just_pressed` 还是 false，再等一帧才是 true），所以"按下"要到下一帧的
+## `_physics_process` 才被看到——等 **2** 帧再松手，读到的就已经是跳完的状态。
+func _press_space() -> void:
+	Input.action_press("jump")
+	await _wait_exact_frames(2)
+	Input.action_release("jump")
+
+
 ## 绳子各段中点到"锚点→挂点"这条直线的最大偏离（绷直时应 ≈0，松弛时就是垂下来的幅度）
 func _bend(rope: GrappleRope) -> float:
 	var a := rope.anchor
@@ -617,28 +627,173 @@ func test_the_momentum_rule_does_not_change_normal_jumping() -> void:
 	assert_gt(player.velocity.y, 0.0, "松方向键不该影响这次跳跃")
 
 
-## 跳起来离锚点更近 → 绳子松下来垂成一圈（RopeSim 的形状），玩家不会因此被拽住。
-## 实测：最近 5.6324m（松 1.27m）、各段中点到直线的最大偏离 0.4492m。
-func test_the_rope_goes_slack_when_the_player_jumps() -> void:
+## 比绳长更靠近锚点时绳子松下来垂成一圈（RopeSim 的形状），玩家不会被拽住。
+##
+## v0.2.77 之前这里用"按空格跳起来"制造松弛；空格改成"松绳跳"之后那条路径没有绳子了，
+## 于是换成实机同样走得到的另一条：**斜着挂上、朝锚点走**。锚点摆在头顶（胶囊体顶端）上方
+## 7m、正前方 9m，绳扣到锚点 = √(7.9² + 8.45²) = **11.5677m**；按住前进沿地面走向锚点 60 帧，
+## 距离缩到 **10.2863m**（走松 1.28m），多出来的绳长在重力下垂下来（各段中点偏离直线 1.8731m）。
+## v0.2.74 的探针也是这么把绳子走松的（10.2668 → 9.0109m）。
+func test_the_rope_goes_slack_when_the_player_walks_towards_the_anchor() -> void:
 	_make_floor()
 	var player := _spawn_player(Vector3(0, 0.05, 0))
 	await wait_physics_frames(20)
-	_add_anchor_above_head(player)
+	_add_anchor(_head(player) + Vector3(0.0, 7.0, -9.0))
 	await _click_right()
 	var rope: GrappleRope = player.grapple_rope()
+	var length: float = player.grapple_length()
+	assert_almost_eq(length, player.rope_pivot().distance_to(player.grapple_anchor()), 1e-4,
+		"挂上时绳子应正好绷直（绳长 %.4f）" % length)
+	assert_almost_eq(length, 11.5677, 0.01,
+		"锚点在头顶斜前方：√(7.9² + 8.45²)（实测 %.4f）" % length)
 
-	Input.action_press("jump")
+	Input.action_press("move_forward")
 	var nearest := 999.0
 	var bend := 0.0
 	for i in 60:
 		await _wait_exact_frames(1)
 		nearest = minf(nearest, player.rope_pivot().distance_to(player.grapple_anchor()))
 		bend = maxf(bend, _bend(rope))
+	Input.action_release("move_forward")
+
+	assert_lt(nearest, length - 0.5,
+		"朝锚点走应比绳长更靠近锚点（最近 %.4f，绳长 %.4f）" % [nearest, length])
+	assert_gt(bend, 0.1, "松弛时绳子要垂下来（各段中点偏离直线 %.4f m）" % bend)
+	assert_true(player.is_grappling(), "走松绳子不等于松手，绳子仍挂着手")
+
+
+# --- 空格：悬挂中松绳 + 起跳（v0.2.77）--------------------------------------
+
+## 用户要求「悬挂状态，按空格解除悬挂并跳一次（即使在空中）」。
+## 空中也跳是这条的核心：无地板、锚点在头顶，挂上后按空格 → 绳子收掉、人朝上跳一次。
+## 竖直速度就是 `jump_speed(Δt) = 7.8 − 24·Δt/2` = **7.6000**，所以跳高与地面那一跳逐位相同
+## （实测最高点比起跳点高 **1.2665m**，地面那一条是 1.267m）。
+func test_space_while_hanging_releases_the_rope_and_jumps_in_mid_air() -> void:
+	var player := await _spawn_airborne()
+	_add_anchor_above_head(player)
+	await _click_right()
+	assert_true(player.is_grappling(), "先挂上")
+	var rope: GrappleRope = player.grapple_rope()
+	assert_false(player.is_on_floor(), "确认是在空中挂着（这才是「即使在空中」）")
+
+	var start: float = player.global_position.y
+	await _press_space()
+
+	assert_false(player.is_grappling(), "按空格应解除悬挂")
+	assert_null(player.grapple_rope(), "绳子应立刻从玩家身上摘掉")
+	assert_almost_eq(player.velocity.y, player.jump_speed(1.0 / 60.0), 0.01,
+		"竖直速度应是一次标准起跳（实测 %.4f）" % player.velocity.y)
+
+	var apex := start
+	for i in 60:
+		await _wait_exact_frames(1)
+		apex = maxf(apex, player.global_position.y)
+	assert_almost_eq(apex - start, 1.25, 0.04,
+		"空中那一跳的跳高必须和地面跳一样（实测 %.4f m）" % (apex - start))
+	await _wait_exact_frames(2)
+	assert_false(is_instance_valid(rope), "绳子节点应被回收")
+
+
+## 松绳跳**带走摆出来的动量**——它走的是和"再按一次右键松手"同一条路径（release_grapple），
+## 所以 `_air_momentum` 同样打开、切向速度一样留着。
+## 实测：给 10m/s 切向初速后按空格，松手那一刻水平速度 **9.8375**（10 掉到 9.84 是挂着的那两帧里
+## 摆荡/径向投影的损耗，不是松手造成的），之后 3 帧仍是 **9.8375**——一个字都不掉；
+## 按旧代码（每帧 `velocity.x/z = 输入 × move_speed`）这一帧只剩 5.612。
+func test_the_mid_air_jump_carries_the_swing_momentum() -> void:
+	var player := await _spawn_airborne()
+	_add_anchor_above_head(player)
+	await _click_right()
+	# 最低点处水平方向就是切向：直接给速度等价于"带着这么大的动量荡过来"
+	player.velocity = Vector3(0.0, 0.0, -10.0)
+	await _press_space()
+	var horizontal: float = Vector2(player.velocity.x, player.velocity.z).length()
+	await _wait_exact_frames(3)
+	var later: float = Vector2(player.velocity.x, player.velocity.z).length()
+
+	assert_false(player.is_grappling(), "按空格应解除悬挂")
+	assert_gt(horizontal, 9.5, "松绳跳应保留摆出来的水平速度（实测 %.3f）" % horizontal)
+	assert_gt(later, horizontal * 0.99,
+		"松手 3 帧后水平速度不该被抹掉（%.3f → %.3f）" % [horizontal, later])
+	assert_true(player._air_momentum,
+		"空中松绳应打开动量保护（方向键只补速度、不覆盖，见 GRAPPLE_AIR_ACCEL）")
+
+
+## "跳**一次**"：按住空格不放，空中只得到那一次推力（不会一帧补一次，也不是二段跳）。
+## 逐帧数 `velocity.y` 的上升沿，实测只有 **1** 次（就是跳的那一帧），之后一路被重力减下去；
+## 90 帧（1.5s）里最高点只比起跳点高 1.267m（= 一跳的跳高），没有任何第二次加速。
+func test_holding_space_while_hanging_only_jumps_once() -> void:
+	var player := await _spawn_airborne()
+	_add_anchor_above_head(player)
+	await _click_right()
+	var start: float = player.global_position.y
+	Input.action_press("jump")
+	var boosts := 0
+	var prev: float = player.velocity.y
+	var apex := start
+	for i in 90:
+		await _wait_exact_frames(1)
+		if player.velocity.y > prev + 0.001:
+			boosts += 1
+		prev = player.velocity.y
+		apex = maxf(apex, player.global_position.y)
 	Input.action_release("jump")
 
-	assert_lt(nearest, player.grapple_length() - 0.5,
-		"跳起来应比绳长更靠近锚点（最近 %.4f，绳长 %.4f）" % [nearest, player.grapple_length()])
-	assert_gt(bend, 0.1, "松弛时绳子要垂下来（各段中点偏离直线 %.4f m）" % bend)
+	assert_eq(boosts, 1, "按住空格在悬挂里只该跳一次（实测 %d 个上升沿）" % boosts)
+	assert_false(player.is_grappling(), "按住空格也应在第一下就松绳")
+	assert_almost_eq(apex - start, 1.25, 0.04,
+		"最高点只该到一跳的高度（实测 %.4f m，按住不放也没有第二跳）" % (apex - start))
+
+
+## "只认按下这一沿"的另一面：**先按住空格再挂上**，不该刚连上就被弹开。
+## 若这里用 `is_action_pressed`（按住就算），挂上的那一帧会同时满足"悬挂中按空格"，
+## 人刚连上绳子就被松绳跳甩出去——按住空格进钩索的玩家会以为绳子是坏的。
+func test_holding_space_before_attaching_does_not_release_the_rope() -> void:
+	var player := await _spawn_airborne()
+	_add_anchor_above_head(player)
+	Input.action_press("jump")
+	await _wait_exact_frames(2)
+	assert_null(player.grapple_rope(), "挂上之前绳子是 null")
+	await _click_right()
+	await _wait_exact_frames(3)
+	assert_true(player.is_grappling(), "按住空格挂上来不该被空格弹开")
+	assert_not_null(player.grapple_rope(), "绳子应还挂在身上")
+	Input.action_release("jump")
+
+
+## 空中跳**只属于悬挂**：没挂绳子时空中按空格什么都不发生（不然就成了二段跳，
+## 空中能无限往上，跳跃高度/平台可达性全部作废）。
+func test_space_in_the_air_without_the_rope_is_not_a_double_jump() -> void:
+	var player := await _spawn_airborne()
+	await _wait_exact_frames(5)
+	var before: float = player.velocity.y
+	await _press_space()
+
+	assert_lt(before, 0.0, "先确认在往下掉（实测 %.3f）" % before)
+	assert_lt(player.velocity.y, 0.0, "空中按空格不该起跳（实测 %.3f）" % player.velocity.y)
+	assert_lt(player.velocity.y, before,
+		"重力照常把它往下加（%.3f → %.3f）" % [before, player.velocity.y])
+
+
+## 站在地上挂着绳子按空格：**只跳一次**（悬挂跳与地面跳互斥），绳子同时松开。
+## 两条若写成互不排斥的两个 if，这一下会先给一次悬挂跳、再被地面跳覆盖成同一个值——
+## 数值上看不出差别，但"补偿算了两遍"之类的手感 bug 就是这么长出来的，所以这里把
+## "起跳初速 = 一次 jump_speed" 和"人已经离地"一起钉住。
+func test_space_while_hanging_on_the_ground_releases_and_jumps_once() -> void:
+	_make_floor()
+	var player := _spawn_player(Vector3(0, 0.05, 0))
+	await wait_physics_frames(20)
+	assert_true(player.is_on_floor(), "先站到地板上")
+	_add_anchor_above_head(player)
+	await _click_right()
+	assert_true(player.is_grappling(), "先挂上")
+
+	await _press_space()
+
+	assert_false(player.is_grappling(), "悬挂中按空格应松绳")
+	assert_almost_eq(player.velocity.y, player.jump_speed(1.0 / 60.0), 0.02,
+		"应是一次标准起跳，不是两次叠加（实测 %.4f）" % player.velocity.y)
+	await _wait_exact_frames(2)
+	assert_false(player.is_on_floor(), "人应已经离地")
 
 
 # --- 死亡 --------------------------------------------------------------------

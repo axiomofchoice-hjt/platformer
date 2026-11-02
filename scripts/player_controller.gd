@@ -263,7 +263,20 @@ func _physics_process(delta: float) -> void:
 	if _air_momentum and is_on_floor():
 		_air_momentum = false
 
-	if Input.is_action_pressed("jump") and is_on_floor():
+	# 空格在两种情况下起跳（v0.2.77）：挂着钩索时**松绳 + 跳一次**（空中也跳），否则维持原来的
+	# "站在地上按住就跳"。两条互斥（elif），所以站在地上挂着绳子按一下空格只跳一次（不会
+	# 先按悬挂跳＋再按地面跳叠成两次）。
+	#
+	# 悬挂跳只认**按下**这一沿（is_action_just_pressed）：按住不放不会一帧补一次，落地以后
+	# 仍然走下面那条"按住就跳"的老规则，地面手感一位不变。
+	# 竖直速度**直接设成**和地面跳一模一样的初速（不是叠加、也不是取较大值）：不管按下去时
+	# 是正在上升还是正在下落，得到的都是那一次标准起跳（跳高 1.27m），"跳多高"不取决于松手时机。
+	# 先松绳再给速度：`release_grapple()` 会为这次飞行打开动量保护（人还在空中时），于是摆出来
+	# 的切向速度跟着一起飞出去，和"再按一次右键松手"带走的完全是同一套东西。
+	if _rope != null and Input.is_action_just_pressed("jump"):
+		release_grapple()
+		velocity.y = jump_speed(delta)
+	elif Input.is_action_pressed("jump") and is_on_floor():
 		velocity.y = jump_speed(delta)
 
 	# move_and_slide 会把撞到表面的速度分量削掉，所以先用入射速度算好反弹
