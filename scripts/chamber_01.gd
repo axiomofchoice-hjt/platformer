@@ -297,7 +297,8 @@ func _build_pillars() -> void:
 
 
 ## 梯子（v0.2.79；v0.2.80 起接触式、不吸附）：挂在西南蓝柱的东面，见 LADDER_PILLAR_POSITION 的注释。
-## 高度/翻越深度都从柱子尺寸推出来，保证"梯子顶 = 柱顶"；以后改柱子尺寸，梯子跟着变。
+## 高度从柱子尺寸推出来，保证"梯子顶 = 柱顶"；以后改柱子尺寸，梯子跟着变。
+## v0.2.85 起梯子不再有"翻越落点"：到顶后玩家自己按方向键走上柱顶，没有固定位置。
 func _build_ladder() -> void:
 	var base := Vector3(
 		LADDER_PILLAR_POSITION.x + LADDER_PILLAR_SIZE.x * 0.5,
@@ -307,8 +308,6 @@ func _build_ladder() -> void:
 	ladder.name = "Ladder"
 	ladder.height = LADDER_PILLAR_SIZE.y
 	ladder.width = LADDER_WIDTH
-	# 翻越到柱顶正中：从东面往西挪半个柱宽
-	ladder.mantle_depth = LADDER_PILLAR_SIZE.x * 0.5
 	ladder.position = base
 	ladder.rotation.y = LADDER_ROTATION_Y
 	add_child(ladder)

@@ -2,7 +2,8 @@ extends "res://test/scene_case.gd"
 
 ## 梯子（v0.2.79；v0.2.80 起**不吸附、不锁水平位置**；v0.2.82 攀爬中可水平移动；
 ## v0.2.83 物理接触余量挡住朝里移动时也算"最里面"；
-## **v0.2.84 改成：空格向上 / Shift 停住 / 其余自动向下 / 方向键能走出触发区**）。
+## v0.2.84 空格向上 / Shift 停住 / 其余自动向下 / 方向键能走出触发区；
+## **v0.2.85 到顶不再强制移动到某个位置**）。
 ## 玩家在**西南蓝柱东面**的梯子上攀爬。
 ##
 ## 这里钉住的规则（用户 2026-11-03 定的）：
@@ -17,14 +18,18 @@ extends "res://test/scene_case.gd"
 ##    竖直速度是 3.0，不是起跳初速 7.6；不挂在梯子上时空格才是跳跃；
 ## ⑦ 滑到底：从上面下来的那一帧脚碰到梯底 → 离开梯子、站回地面；
 ##    在梯底（脚已在地面高度）走进梯子不算"滑到底"，否则一吸附就会掉、永远爬不上去；
-## ⑧ 爬到顶（有向上输入）→ 0.25s 平滑翻越到柱顶正中；翻越后出口锁要求松开一次方向键；
+## ⑧ 爬到顶**不会**被挪到任何固定位置（v0.2.85，用户「到梯子顶部不要强制移动到某个位置」）：
+##    纵向到顶就停住，朝里的方向键变成水平，玩家自己走上平台顶面；胶囊中心越过平台边缘
+##    0.05m 后离开梯子，之后照常普通移动（v0.2.86 删掉出口锁：**按住 W 就继续往前走**）。
+##    横向（沿梯宽）位置全程不动；
 ## ⑨ 梯子没有 PhysicsBody3D，不挡人/物，也不会接压力板/感应门。
 ##
 ## 夹具：一根 0.8×4×0.8 的柱子（中心 (0,2,0)、顶面 y=4），梯子挂在它**东面**（x=0.4），
 ## 绕 Y +90°、朝世界 +X；**触发区 = 梯子的显示包围盒**（宽 0.7m、高 4.45m、深 0.1m，
 ## 梯面外 0~0.1m；胶囊重叠才算接触）。测试默认从 x=0.72（离柱面 0.32m）开始；柱面在
 ## x=0.70（胶囊半径 0.3 → **最里面**），梯面外 0.45m（x=0.85）已经不在触发区里。
-## 翻越终点是柱顶正中 x=0。注意：GUT 的 `wait_physics_frames(n)` 实测会多推一帧（见
+## 平台顶面在 x <= 0.4（柱面），所以"走上平台"= 世界 x 从 0.70 走到 0.35 左右就停（没有
+## 任何拉到 x=0 的翻越）。注意：GUT 的 `wait_physics_frames(n)` 实测会多推一帧（见
 ## test/test_case 的注释），需要精确帧数的用例用 `_wait_exact_frames()`。
 
 const PILLAR_CENTER := Vector3(0.0, 2.0, 0.0)
@@ -41,7 +46,8 @@ const OUTWARD_EDGE_X := 0.80
 ## 横向脱手边界：|local x| = 梯宽/2 + sqrt(胶囊半径² - 0.2²) ≈ 0.5736（起点在 z=0.30）。
 const SIDE_EDGE_Z := 0.5736
 const TOP_Y := 4.0
-const MANTLE_DEPTH := 0.4
+## 走上平台后胶囊中心离平台边缘的距离（m，= 玩家侧 CLIMB_TOP_STEP）
+const TOP_STEP := 0.05
 
 var _ladder: Ladder
 
@@ -63,7 +69,6 @@ func _spawn_rig() -> void:
 	_ladder.name = "Ladder"
 	_ladder.height = PILLAR_SIZE.y
 	_ladder.width = LADDER_WIDTH
-	_ladder.mantle_depth = MANTLE_DEPTH
 	_ladder.position = Vector3(PILLAR_SIZE.x * 0.5, 0.0, 0.0)
 	_ladder.rotation.y = PI / 2.0
 	add_child_autofree(_ladder)
@@ -89,6 +94,22 @@ func _hold(action: String, frames: int) -> void:
 	Input.action_press(action)
 	await _wait_exact_frames(frames)
 	Input.action_release(action)
+
+
+## 按住 W 一路爬到"走上平台"（`is_climbing()` 变 false）：返回总帧数，W **不松**。
+## 刚 spawn 的第一帧还没吸附，所以先等吸附成功、再判"脱离"，不能一上来就判 false。
+func _climb_until_top_out(player: CharacterBody3D, limit := 180) -> int:
+	Input.action_press("move_forward")
+	var frames := 0
+	var attached := false
+	while frames < limit:
+		await _wait_exact_frames(1)
+		frames += 1
+		if player.is_climbing():
+			attached = true
+		elif attached:
+			break
+	return frames
 
 
 ## 按 W 一直爬到脚高 ≥ target（松手后会自动往下滑，所以调用方自己决定下一步）。
@@ -138,15 +159,15 @@ func test_the_ladder_builds_rails_rungs_and_a_trigger_area() -> void:
 				"水平范围 = 梯子显示包围盒（宽 0.7 / 深 0.1）；顶部多 0.4m 是接柱顶迈出的身体")
 
 
-## 几何 API：梯面/翻越点/顶端/组。没有"攀爬线"——攀爬不锁水平位置。
+## 几何 API：梯面/顶端/组。没有"攀爬线"，也没有"翻越落点"——两样都是"不锁位置"的。
 func test_the_ladder_geometry_points_at_the_pillar_top() -> void:
 	await _spawn_rig()
 	assert_almost_eq(_ladder.outward(), Vector3(1.0, 0.0, 0.0), Vector3(0.001, 0.001, 0.001),
 		"旋转 +90° 后梯面朝世界 +X")
 	assert_almost_eq(_ladder.bottom_y(), 0.0, 0.001)
 	assert_almost_eq(_ladder.top_y(), TOP_Y, 0.001)
-	assert_almost_eq(_ladder.mantle_point(), Vector3(0.0, TOP_Y + 0.02, 0.0),
-		Vector3(0.001, 0.001, 0.001), "翻越终点是柱顶正中")
+	assert_false(_ladder.has_method("mantle_point"),
+		"v0.2.85 删掉了固定翻越落点，梯子不该再有 mantle_point()")
 	assert_true(_ladder.is_in_group(Ladder.GROUP), "梯子应加入 ladders 组")
 
 
@@ -506,24 +527,35 @@ func test_walking_past_the_ladder_does_not_attach_or_block() -> void:
 
 # --- 到顶 / 从顶下爬 -------------------------------------------------------------
 
-## 一直向上爬到顶：0.25s 翻越，最后站在柱顶（y=4）、脚在柱顶正中（x=0）、不再攀爬。
-func test_climbing_to_the_top_mantles_onto_the_pillar() -> void:
+## 用户 v0.2.85：「到梯子顶部不要强制移动到某个位置」。一路按住 W：到顶后纵向停住，
+## 朝里的输入变成水平，**玩家自己**走完梯面外那 0.3m 站上平台；胶囊中心越过平台边缘
+## （0.05m）就离开梯子。落点**不是**柱顶正中 x=0，而是平台边缘内侧约 5cm。
+func test_climbing_to_the_top_walks_onto_the_pillar_without_a_fixed_point() -> void:
 	await _spawn_rig()
 	var player := _spawn_climber()
 	Input.action_press("move_forward")
 	var frames := 0
-	while not player.is_mantling() and frames < 140:
+	var attached := false
+	var x := 0.0
+	var z := 0.0
+	while frames < 180:
 		await _wait_exact_frames(1)
 		frames += 1
-	# 翻越一旦开始就松开 W：否则翻上柱顶后 W 会继续把人往西走，走出 0.8m 的柱顶
+		if player.is_climbing():
+			attached = true
+		elif attached:
+			# 脱离那一帧的位置就是落点（W 还按着，下一帧起会继续往前走）
+			x = player.global_position.x
+			z = player.global_position.z
+			break
 	Input.action_release("move_forward")
-	assert_true(player.is_mantling(), "爬到顶后应进入翻越动画（等了 %d 帧）" % frames)
-	await _wait_exact_frames(25)
-	assert_false(player.is_climbing(), "到顶翻越后应离开梯子")
-	assert_false(player.is_mantling(), "翻越动画应已结束")
-	assert_almost_eq(player.global_position.y, TOP_Y, 0.02)
-	assert_almost_eq(player.global_position.x, 0.0, 0.02, "应落在柱顶正中")
+	await _wait_exact_frames(2)
+	assert_true(attached, "应真的爬到顶并走上平台（等了 %d 帧）" % frames)
+	assert_almost_eq(player.global_position.y, TOP_Y, 0.01, "应站在平台顶面（脚 4.0）")
 	assert_true(player.is_on_floor(), "应站在柱顶上")
+	assert_lt(x, 0.4 - TOP_STEP + 0.02, "胶囊中心应已走进平台顶面（实测 x=%.4f）" % x)
+	assert_gt(x, 0.15, "不应被拉到柱顶正中 x=0（实测 x=%.4f）" % x)
+	assert_almost_eq(z, 0.0, 0.001, "横向（沿梯宽）不应被挪动")
 
 
 ## 从柱顶正中按 Shift：正中不在接触区（触发区不含平台内侧），不应吸附。
@@ -567,51 +599,85 @@ func test_walking_off_the_pillar_with_shift_catches_and_holds() -> void:
 	assert_lt(player.global_position.y, y0 - 0.9, "松开 Shift 后应自动往下爬")
 
 
-## 翻越是 0.25s 的平滑移动，不是把人瞬移到柱顶中心：第一帧只从实际接触位置（约 0.70）
-## 走到约 0.69。
-func test_the_mantle_is_a_smooth_move_not_a_teleport() -> void:
+## 到顶不是瞬移：整个过程（含走上平台那几帧）每帧最多走 3.0/60 = 0.05m，
+## 而且**没有任何一步是横向被拉走**（v0.2.85 删掉了固定落点的翻越）。
+func test_topping_out_does_not_teleport() -> void:
 	await _spawn_rig()
 	var player := _spawn_climber()
 	Input.action_press("move_forward")
+	var prev: Vector3 = player.global_position
+	var max_step := 0.0
 	var frames := 0
-	while not player.is_mantling() and frames < 140:
+	var attached := false
+	while frames < 180:
 		await _wait_exact_frames(1)
 		frames += 1
-	assert_true(player.is_mantling(), "应进入翻越（等了 %d 帧）" % frames)
+		max_step = maxf(max_step, (player.global_position - prev).length())
+		prev = player.global_position
+		if player.is_climbing():
+			attached = true
+		elif attached:
+			break
+	Input.action_release("move_forward")
+	assert_almost_eq(max_step, CLIMB_SPEED / 60.0, 0.005,
+		"每帧位移应正好是一个攀爬步长 0.05m（实测最大 %.4f）" % max_step)
+	assert_gt(player.global_position.x, 0.15, "没有瞬移到柱顶正中")
+
+
+## 用户实机反馈 v0.2.86：「按住W到顶后无法继续向前走」——v0.2.85 的"出口锁"会在走上平台后
+## 把方向键输入吃掉，人停在边缘。现在删掉锁：**按住 W 就照常往前走**，想停就松手
+## （平台顶只有 0.8m，一直按住 W 会从另一侧走下去——那是普通移动，不再被锁住）。
+func test_holding_w_after_the_top_out_keeps_walking_forward() -> void:
+	await _spawn_rig()
+	var player := _spawn_climber()
+	var frames := await _climb_until_top_out(player)
+	assert_false(player.is_climbing(), "一路 W 到顶后应自己走上平台（等了 %d 帧）" % frames)
 	var x0: float = player.global_position.x
-	await _wait_exact_frames(1)
+	await _wait_exact_frames(3)
 	var x1: float = player.global_position.x
-	assert_almost_eq(x0, CONTACT_X, 0.02, "翻越应从玩家实际接触的位置开始")
-	assert_lt(x1, x0 - 0.001, "翻越第一帧就应开始往平台里移动")
-	assert_gt(x1, 0.5, "第一帧只走一小步，不是瞬移到中心（实测 %.4f）" % x1)
+	assert_almost_eq(player.global_position.y, TOP_Y, 0.01)
+	assert_true(player.is_on_floor(), "应站在平台上")
+	assert_lt(x1, x0 - 0.2, "按住 W 到顶后应继续往前走（实测 %.4f -> %.4f）" % [x0, x1])
 	Input.action_release("move_forward")
-	await _wait_exact_frames(25)
-	assert_almost_eq(player.global_position.x, 0.0, 0.02, "翻越结束才到柱顶正中")
+	await _wait_exact_frames(2)
+	var x2: float = player.global_position.x
+	await _wait_exact_frames(10)
+	assert_almost_eq(player.global_position.x, x2, 0.001, "松开 W 就应该停住")
 
 
-## 柱顶只有 0.8m：玩家是**按住 W** 爬完全程的，翻越结束后如果 W 还按着，普通移动会立刻
-## 把人从另一侧带走（4 帧就走出 0.4m 边缘）。出口锁保证"必须松开一次方向键"才恢复行走。
-func test_holding_w_through_the_mantle_does_not_walk_off_the_pillar_top() -> void:
+## 用户 v0.2.85：「到梯子顶部不要强制移动到某个位置」。爬到顶后**不按方向键**（只按住 Shift
+## 停住）：位置原样不动——x 还是接触点 0.70、y 还是梯顶 4.0，不会再被挪到柱顶正中 x=0。
+func test_reaching_the_top_does_not_move_you_by_itself() -> void:
 	await _spawn_rig()
 	var player := _spawn_climber()
-	Input.action_press("move_forward")
-	var frames := 0
-	while not player.is_mantling() and frames < 140:
-		await _wait_exact_frames(1)
-		frames += 1
-	assert_true(player.is_mantling(), "应进入翻越（等了 %d 帧）" % frames)
-	# 故意不松 W：翻越结束后应被锁在柱顶正中，而不是走过 0.4m 边缘掉下去
-	await _wait_exact_frames(25)
-	assert_true(player.is_on_floor(), "出口锁应让人站在柱顶")
-	assert_almost_eq(player.global_position.x, 0.0, 0.02,
-		"按住 W 翻越后不应直接走掉（实测 x=%.4f）" % player.global_position.x)
-	# 松开一次方向键 → 解锁；再按 W 就能正常走（2 帧 ≈ 0.19m，仍在柱顶）
+	await _climb_to(player, TOP_Y)
+	Input.action_press("climb_hold")
+	await _wait_exact_frames(2)
+	var x0: float = player.global_position.x
+	var y0: float = player.global_position.y
+	await _wait_exact_frames(20)
+	assert_true(player.is_climbing(), "停在梯顶时应仍挂在梯子上")
+	assert_almost_eq(player.global_position.x, x0, 0.001,
+		"到顶不应横向移动（实测 dx=%.4f）" % (player.global_position.x - x0))
+	assert_almost_eq(player.global_position.y, y0, 0.001, "到顶不应纵向移动")
+	assert_gt(player.global_position.x, 0.5,
+		"到顶不应被拉到柱顶正中（实测 x=%.4f）" % player.global_position.x)
+	Input.action_release("climb_hold")
+
+
+## 走上平台时**横向（沿梯宽）位置原样保留**：从 z=0.25 爬上去，落点还是 z=0.25，
+## 不会被拉到梯子中心 z=0（旧翻越会连横向一起带到柱顶正中）。
+func test_topping_out_keeps_your_lateral_position() -> void:
+	await _spawn_rig()
+	var player := _spawn_climber(Vector3(INNER_X, 0.0, 0.25))
+	var frames := await _climb_until_top_out(player)
 	Input.action_release("move_forward")
-	await _wait_exact_frames(2)
-	assert_almost_eq(player.global_position.x, 0.0, 0.02, "松手后不应自己移动")
-	Input.action_press("move_forward")
-	await _wait_exact_frames(2)
-	assert_lt(player.global_position.x, -0.1, "解锁后按 W 应能正常走")
+	assert_false(player.is_climbing(), "应已走上平台（等了 %d 帧）" % frames)
+	await _wait_exact_frames(3)
+	assert_true(player.is_on_floor())
+	assert_almost_eq(player.global_position.z, 0.25, 0.01,
+		"横向位置应原样保留（实测 z=%.4f）" % player.global_position.z)
+	assert_lt(player.global_position.x, 0.4, "应已走进平台顶面")
 
 
 ## 柱顶按方向键**不会**开始向下爬（v0.2.84 里方向键朝外只会把人带出触发区然后掉下去）；
@@ -662,7 +728,7 @@ func test_the_level_has_one_ladder_on_the_southwest_pillar() -> void:
 	assert_almost_eq(ladder.outward(), Vector3(1.0, 0.0, 0.0),
 		Vector3(0.001, 0.001, 0.001), "梯面应朝场地中央（+X）")
 	assert_almost_eq(ladder.top_y(), 4.0, 0.001, "梯子顶应等于柱顶")
-	assert_almost_eq(ladder.mantle_depth, 0.4, 0.001, "翻越终点应在柱顶正中")
+	assert_false(ladder.has_method("mantle_point"), "梯子不该再有固定翻越落点（v0.2.85）")
 
 	# 柱顶（从柱子的 BoxMesh 反算）必须和梯子顶一样高——否则"爬到顶"会差一截
 	var pillar: StaticBody3D = null
