@@ -91,13 +91,18 @@ func test_sunlight_is_the_default_and_the_old_corner_lights_can_still_be_rebuilt
 
 
 ## v0.2.68：房间改成露天平地，随后用户要求"去掉隐形墙，扩大地面"。
-## 现在只有一块 60×60 的可见地板：没有天花板、没有墙，也没有任何隐形碰撞。
-## 走出边缘会掉下去（复位由 test_falling_off_the_ground_returns_to_the_spawn 钉住）。
+## 现在只有 60×60 的可见地面（v0.2.88 起被水池切成四块）：没有天花板、没有墙，
+## 也没有任何隐形碰撞。走出边缘会掉下去（复位由 test_falling_off_the_ground_returns_to_the_spawn 钉住）。
 func test_the_open_ground_is_large_and_has_no_invisible_walls() -> void:
 	var chamber := _spawn_chamber()
 	await wait_physics_frames(2)
 	var bodiless := 0
-	var floors := 0
+	var grounds := 0
+	var ground_area := 0.0
+	var min_x := INF
+	var max_x := -INF
+	var min_z := INF
+	var max_z := -INF
 	var tallest_visible := 0.0
 	for child in chamber.get_children():
 		if not (child is StaticBody3D):
@@ -110,11 +115,23 @@ func test_the_open_ground_is_large_and_has_no_invisible_walls() -> void:
 		if box == null:
 			continue
 		tallest_visible = maxf(tallest_visible, child.position.y + box.size.y * 0.5)
-		if absf(box.size.x - EXPECTED_GROUND_SIZE) < 0.01 \
-				and absf(box.size.z - EXPECTED_GROUND_SIZE) < 0.01:
-			floors += 1
+		if absf(child.position.y + box.size.y * 0.5) < 0.001:
+			grounds += 1
+			ground_area += box.size.x * box.size.z
+			min_x = minf(min_x, child.position.x - box.size.x * 0.5)
+			max_x = maxf(max_x, child.position.x + box.size.x * 0.5)
+			min_z = minf(min_z, child.position.z - box.size.z * 0.5)
+			max_z = maxf(max_z, child.position.z + box.size.z * 0.5)
+	var edge := EXPECTED_GROUND_SIZE * 0.5
+	var hole := ChamberScript.water_inner_size()
 	assert_eq(bodiless, 0, "四边的隐形碰撞墙应已全部去掉")
-	assert_eq(floors, 1, "应有一块 60×60 的可见地板")
+	assert_eq(grounds, 4, "水池把 60×60 地面切成四块")
+	assert_almost_eq(ground_area, EXPECTED_GROUND_SIZE * EXPECTED_GROUND_SIZE - hole.x * hole.y,
+		0.01, "四块地板的面积之和应等于 60×60 减去水池洞口")
+	assert_almost_eq(min_x, -edge, 0.001, "地面的西边界")
+	assert_almost_eq(max_x, edge, 0.001, "地面的东边界")
+	assert_almost_eq(min_z, -edge, 0.001, "地面的北边界")
+	assert_almost_eq(max_z, edge, 0.001, "地面的南边界")
 	assert_lt(tallest_visible, 5.0,
 		"不该再留下 8m 高的可见墙/天花板（关卡里最高的可见几何是 4.1m 的拴球横臂）")
 
@@ -368,3 +385,92 @@ func test_the_level_has_five_grapple_anchors_and_three_are_in_range_from_spawn()
 	assert_almost_eq(_player.grapple_anchor().distance_to(chosen.global_position), 0.0, 1e-4,
 		"绳子应连到选中的那个锚点")
 	_player.release_grapple()
+
+
+## 静态水池（v0.2.87，用户要求「制作水，只要静态的水就行」）：关卡里必须真的有水，
+## 而且水位在三层几何之间——池底顶面 < 水面 < 池沿顶面。水面本身没有碰撞、没有每帧逻辑
+## 这件事由 test_water.gd 单独钉；这里钉的是"池子真的摆出来了、尺寸对得上"。
+func test_the_level_has_a_static_water_pool_with_rim_and_basin() -> void:
+	var chamber := _spawn_chamber()
+	await wait_physics_frames(2)
+	var water := chamber.get_node_or_null("Water") as Water
+	assert_not_null(water, "关卡里应有 Water 节点（静态水面）")
+	if water == null:
+		return
+	assert_not_null(water.surface(), "Water 应真的建出水面网格")
+
+	var basin := chamber.get_node_or_null("WaterBasin") as StaticBody3D
+	assert_not_null(basin, "水池应有池底 WaterBasin（玩家/道具站在它上面）")
+	var rims: Array[StaticBody3D] = []
+	for side in ["North", "South", "West", "East"]:
+		var rim := chamber.get_node_or_null("WaterRim_" + side) as StaticBody3D
+		assert_not_null(rim, "水池缺少 %s 段池沿" % side)
+		if rim != null:
+			rims.append(rim)
+	assert_eq(rims.size(), 4, "水池应有四段池沿（南北通长、东西补中间）")
+
+	# 尺寸关系：内沿 = 外沿 − 两侧池沿；水面盖住内沿；池底顶面低于水面、水面低于池沿顶面
+	var inner := ChamberScript.water_inner_size()
+	assert_almost_eq(water.size.x, inner.x, 0.001, "水面宽度应等于池子内沿")
+	assert_almost_eq(water.size.y, inner.y, 0.001, "水面深度应等于池子内沿")
+	assert_almost_eq(water.global_position.x, ChamberScript.WATER_CENTER.x, 0.001,
+		"水面应在池子中心（x）")
+	assert_almost_eq(water.global_position.z, ChamberScript.WATER_CENTER.z, 0.001,
+		"水面应在池子中心（z）")
+	assert_almost_eq(water.global_position.y, ChamberScript.WATER_SURFACE_Y, 0.001,
+		"水面高度应是 WATER_SURFACE_Y")
+
+	var basin_mesh := basin.get_node("Mesh") as MeshInstance3D
+	var basin_box := basin_mesh.mesh as BoxMesh
+	var basin_top := basin.position.y + basin_box.size.y * 0.5
+	assert_almost_eq(basin_top, ChamberScript.WATER_BASIN_TOP, 0.001, "池底顶面高度")
+	assert_almost_eq(basin_box.size.y, ChamberScript.WATER_BASIN_THICKNESS, 0.001,
+		"池底厚度应封住地面挖出来的洞")
+	assert_lt(basin_top, 0.0, "v0.2.88 起池底应在地面以下（挖深）")
+	assert_lt(basin_top, water.global_position.y, "池底必须在水面之下，否则水就悬空了")
+	assert_almost_eq(water.global_position.y - basin_top, 0.60, 0.001,
+		"水深应是 0.60m（v0.2.87 是 0.19m）")
+	for rim in rims:
+		var rim_mesh := rim.get_node("Mesh") as MeshInstance3D
+		var rim_box := rim_mesh.mesh as BoxMesh
+		var rim_top := rim.position.y + rim_box.size.y * 0.5
+		assert_almost_eq(rim_top, ChamberScript.WATER_RIM_HEIGHT, 0.001,
+			"%s 的顶面高度" % rim.name)
+		assert_lt(water.global_position.y, rim_top,
+			"水面必须低于池沿顶面，否则看起来像水漫出来（%s）" % rim.name)
+
+	# 地面在水池内沿确实挖空了：从池子中心往下打射线，第一块实体应是池底（-0.38），
+	# 而不是 y=0 的地板。
+	var from := Vector3(ChamberScript.WATER_CENTER.x, 2.0, ChamberScript.WATER_CENTER.z)
+	var to := Vector3(from.x, -1.0, from.z)
+	var query := PhysicsRayQueryParameters3D.create(from, to, 1)
+	var hit := chamber.get_world_3d().direct_space_state.intersect_ray(query)
+	assert_false(hit.is_empty(), "池子中心往下应打到池底")
+	if not hit.is_empty():
+		assert_almost_eq(hit.position.y, ChamberScript.WATER_BASIN_TOP, 0.01,
+			"池子中心应是洞口：射线应打到池底 %.2f，而不是地面 y=0（实测 %.3f）"
+			% [ChamberScript.WATER_BASIN_TOP, hit.position.y])
+
+	# 水在最里面：池沿不能盖到水面上（内沿面积 > 0）
+	assert_gt(inner.x, 0.0, "池子内沿宽度应大于 0")
+	assert_gt(inner.y, 0.0, "池子内沿深度应大于 0")
+
+
+## "静态"还意味着**不托人**：水面只是视觉，玩家从上方落进池子会穿过水面、站到池底上，
+## 不会像游泳/浮力那样停在水面。这条用例同时确认池子中心没有池沿挡住下落。
+func test_a_player_dropped_into_the_pool_lands_on_the_basin_not_on_the_water() -> void:
+	var chamber := _spawn_chamber_with_player()
+	await wait_physics_frames(2)
+	var center := ChamberScript.WATER_CENTER
+	_player.global_position = Vector3(center.x, 2.0, center.z)
+	_player.velocity = Vector3.ZERO
+	await wait_physics_frames(40)
+	assert_true(_player.is_on_floor(), "玩家应落到池底上，而不是浮在水面")
+	assert_almost_eq(_player.global_position.y, ChamberScript.WATER_BASIN_TOP, 0.05,
+		"玩家应站在池底（实测 %.3f）" % _player.global_position.y)
+	assert_lt(_player.global_position.y, ChamberScript.WATER_SURFACE_Y,
+		"玩家脚应低于水面：水面没有碰撞，不会把人托住")
+	assert_almost_eq(ChamberScript.WATER_SURFACE_Y - _player.global_position.y, 0.60, 0.06,
+		"玩家站在池底时脚应在水面下 0.60m（实测 %.3f）"
+		% (ChamberScript.WATER_SURFACE_Y - _player.global_position.y))
+	assert_false(chamber.is_player_dead(), "落进水池不是失败")

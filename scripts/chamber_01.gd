@@ -106,6 +106,35 @@ const LADDER_PILLAR_SIZE := Vector3(0.8, 4.0, 0.8)
 const LADDER_WIDTH := 0.7
 const LADDER_ROTATION_Y := PI / 2.0
 
+## 静态水池（v0.2.87，用户要求「制作水，只要静态的水就行」；v0.2.88「深一点」）。
+##
+## 摆在出生点**西北侧的空地**上：中心 (-14, 0, -6)、外沿 8×6m，离出生点 (-8, 0, 0)
+## 最近的一角约 3.6m。出生点朝北看时它在左前方，不挡压力板/球/方块，也不碰任何已有机关
+## （水池最东边 x=-10，球在 x=-8）。
+##
+## v0.2.88：「深一点」把池底从地面（+0.03）**挖到 -0.38**，水深 0.19 → **0.60m**。
+## 地面不再是一整块 60×60：`_build_room()` 按池子**内沿**（7.5×5.5）挖一个洞，把地面切成
+## 南/北/东/西四块；池沿还摆在剩下的地面上（池沿下面那一圈 0.25m 宽的地板保留），池底
+## `WaterBasin` 是一块 12cm 厚、顶面 -0.38 的深色方块，正好把洞底封住（底面 -0.50 =
+## 地板底面）。水面仍是 `Water` 节点的一块**纯视觉**平面，水位 0.22（比池沿低 3cm），
+## 玩家跳进去脚踩 -0.38、水到 0.22 → **水深 0.60m**。没有游泳、浮力、流动或波浪，
+## 水面摆好之后每帧都不变。
+##
+## 尺寸关系（改这里时保持有序）：池底顶面 **-0.38** < 地面 0 < 水面 **0.22** < 池沿顶面 **0.25**。
+const WATER_CENTER := Vector3(-14.0, 0.0, -6.0)
+## 池子外沿（含池沿）的宽 × 深
+const WATER_SIZE := Vector2(8.0, 6.0)
+const WATER_RIM_THICKNESS := 0.25
+const WATER_RIM_HEIGHT := 0.25
+## 水面高度：比池沿低 3cm，水不会漫出来
+const WATER_SURFACE_Y := 0.22
+## 池底顶面（v0.2.88 挖到地面以下 0.38m）与厚度。底面 -0.38 − 0.12 = -0.50，
+## 正好和 0.5m 厚的地板底面齐平，洞底不会漏一个缝。
+const WATER_BASIN_TOP := -0.38
+const WATER_BASIN_THICKNESS := 0.12
+const WATER_RIM_COLOR := Color(0.63, 0.76, 0.80)
+const WATER_BASIN_COLOR := Color(0.05, 0.24, 0.31)
+
 var _materials: Dictionary[Color, StandardMaterial3D] = {}
 var _block_index := 0
 ## 开发期观测工具（F3/F5/F12）：它自己建面板、处理记录与截图，关卡只负责按键分发
@@ -121,9 +150,16 @@ static func terrain_physics_material() -> PhysicsMaterial:
 	return material
 
 
+## 水池内沿（水面、池底、地面洞口的共同尺寸）。池沿在它外面围一圈，所以
+## 内沿 = 外沿 − 2 × 池沿厚。地面挖洞和池底都用这一个函数，避免两个地方各算一次。
+static func water_inner_size() -> Vector2:
+	return WATER_SIZE - Vector2(WATER_RIM_THICKNESS * 2.0, WATER_RIM_THICKNESS * 2.0)
+
+
 func _ready() -> void:
 	_sync_physics_to_display()
 	_build_room()
+	_build_water()
 	_build_platforms()
 	_build_ramps()
 	_build_pillars()
@@ -262,12 +298,119 @@ func _material(color: Color) -> StandardMaterial3D:
 	return _materials[color]
 
 
-## v0.2.68：用户要求「房间改成平地」「去掉隐形墙，扩大地面」——只保留一块 60×60 的地板
-## （顶面 y=0），天花板、四面墙、以及第一版临时加的四方隐形碰撞墙全部删掉。
-## 走出地面边缘会掉下去，由 `_physics_process` 的掉落复位送回出生点（`FALL_RESET_Y`）。
+## v0.2.68：用户要求「房间改成平地」「去掉隐形墙，扩大地面」——60×60 的地板（顶面 y=0），
+## 天花板、四面墙、以及第一版临时加的四方隐形碰撞墙全部删掉。走出边缘会掉下去，由
+## `_physics_process` 的掉落复位送回出生点（`FALL_RESET_Y`）。
+##
+## v0.2.88：水池要「深一点」，所以地面按水池**内沿**挖了一个 7.5×5.5m 的洞，切成四块
+## （北/南通长、东/西夹在洞口两侧）。池沿（外沿 8×6m、内沿 7.5×5.5m）摆在洞边剩下的
+## 0.25m 宽地板上；洞底由 `_build_water()` 的 `WaterBasin` 封住（底面 -0.50 = 地板底面）。
+## 四块地板的顶面仍然全是 y=0，所以场地本身还是 60×60，只是水池那一块能掉下去。
 func _build_room() -> void:
-	_spawn_block(Vector3(0, -FLOOR_THICKNESS / 2.0, 0),
-		Vector3(GROUND_SIZE, FLOOR_THICKNESS, GROUND_SIZE), WHITE)  # 地板
+	var inner := water_inner_size()
+	var hole_min := Vector2(
+		WATER_CENTER.x - inner.x * 0.5, WATER_CENTER.z - inner.y * 0.5)
+	var hole_max := Vector2(
+		WATER_CENTER.x + inner.x * 0.5, WATER_CENTER.z + inner.y * 0.5)
+	var edge := GROUND_SIZE * 0.5
+	var y := -FLOOR_THICKNESS * 0.5
+
+	# 北/南两条通长（x 覆盖整个 60m），东/西两条只补洞口那 5.5m 深
+	var north := _spawn_block(
+		Vector3(0.0, y, (-edge + hole_min.y) * 0.5),
+		Vector3(GROUND_SIZE, FLOOR_THICKNESS, hole_min.y + edge), WHITE)
+	north.name = "Ground_North"
+	var south := _spawn_block(
+		Vector3(0.0, y, (hole_max.y + edge) * 0.5),
+		Vector3(GROUND_SIZE, FLOOR_THICKNESS, edge - hole_max.y), WHITE)
+	south.name = "Ground_South"
+	var west := _spawn_block(
+		Vector3((-edge + hole_min.x) * 0.5, y, WATER_CENTER.z),
+		Vector3(hole_min.x + edge, FLOOR_THICKNESS, inner.y), WHITE)
+	west.name = "Ground_West"
+	var east := _spawn_block(
+		Vector3((hole_max.x + edge) * 0.5, y, WATER_CENTER.z),
+		Vector3(edge - hole_max.x, FLOOR_THICKNESS, inner.y), WHITE)
+	east.name = "Ground_East"
+
+
+## 静态水池（v0.2.87；v0.2.88 挖深）：池底 + 四段池沿 + 一块纯视觉水面。尺寸全部从
+## `WATER_*` 常量推出来，没有写死的第二份 8×6 或 0.25——改常量时地面洞口、池沿、池底、
+## 水面会一起跟着变。
+##
+## 池沿的南北两条通长、东西两条夹在中间（四角不重复生成）；水面只盖池沿内沿那一块，
+## 边缘被池沿挡住，不会看到"悬空的一张蓝色薄片"。池底顶面 -0.38m、厚 0.12m，正好封住
+## `_build_room()` 挖出的洞（底面 -0.50 = 地板底面）。
+func _build_water() -> void:
+	var half := WATER_SIZE * 0.5
+	var rim := WATER_RIM_THICKNESS
+	var inner := water_inner_size()
+	var rim_center_y := WATER_RIM_HEIGHT * 0.5
+
+	# 池底：深色，玩家/道具落在它上面（顶面 y = WATER_BASIN_TOP）
+	var basin := _spawn_block(
+		Vector3(WATER_CENTER.x,
+			WATER_BASIN_TOP - WATER_BASIN_THICKNESS * 0.5, WATER_CENTER.z),
+		Vector3(inner.x, WATER_BASIN_THICKNESS, inner.y), WATER_BASIN_COLOR)
+	basin.name = "WaterBasin"
+
+	# 洞口四壁本来是地板切出来的**白色断面**：从低角度看过去，会透过半透明水面看到
+	# 一条白带（v0.2.88 挖深后实测截图里就是这样）。给洞口铺一圈深色内衬（纯视觉、
+	# 没有碰撞），水下看到的才是深色池壁。顶面到 y=0（地面），底面接池底 -0.38。
+	var wall_height := -WATER_BASIN_TOP
+	var wall_y := WATER_BASIN_TOP + wall_height * 0.5
+	var liner_thickness := 0.02
+	var hole_min := Vector2(
+		WATER_CENTER.x - inner.x * 0.5, WATER_CENTER.z - inner.y * 0.5)
+	var hole_max := Vector2(
+		WATER_CENTER.x + inner.x * 0.5, WATER_CENTER.z + inner.y * 0.5)
+	_water_liner("North", Vector3(WATER_CENTER.x, wall_y, hole_min.y + liner_thickness * 0.5),
+		Vector3(inner.x, wall_height, liner_thickness))
+	_water_liner("South", Vector3(WATER_CENTER.x, wall_y, hole_max.y - liner_thickness * 0.5),
+		Vector3(inner.x, wall_height, liner_thickness))
+	_water_liner("West", Vector3(hole_min.x + liner_thickness * 0.5, wall_y, WATER_CENTER.z),
+		Vector3(liner_thickness, wall_height, inner.y - liner_thickness * 2.0))
+	_water_liner("East", Vector3(hole_max.x - liner_thickness * 0.5, wall_y, WATER_CENTER.z),
+		Vector3(liner_thickness, wall_height, inner.y - liner_thickness * 2.0))
+
+	# 南/北两条池沿通长铺满外沿，东/西两条只补中间那段
+	var north := _spawn_block(
+		Vector3(WATER_CENTER.x, rim_center_y, WATER_CENTER.z - half.y + rim * 0.5),
+		Vector3(WATER_SIZE.x, WATER_RIM_HEIGHT, rim), WATER_RIM_COLOR)
+	north.name = "WaterRim_North"
+	var south := _spawn_block(
+		Vector3(WATER_CENTER.x, rim_center_y, WATER_CENTER.z + half.y - rim * 0.5),
+		Vector3(WATER_SIZE.x, WATER_RIM_HEIGHT, rim), WATER_RIM_COLOR)
+	south.name = "WaterRim_South"
+	var west := _spawn_block(
+		Vector3(WATER_CENTER.x - half.x + rim * 0.5, rim_center_y, WATER_CENTER.z),
+		Vector3(rim, WATER_RIM_HEIGHT, inner.y), WATER_RIM_COLOR)
+	west.name = "WaterRim_West"
+	var east := _spawn_block(
+		Vector3(WATER_CENTER.x + half.x - rim * 0.5, rim_center_y, WATER_CENTER.z),
+		Vector3(rim, WATER_RIM_HEIGHT, inner.y), WATER_RIM_COLOR)
+	east.name = "WaterRim_East"
+
+	# 水面：纯视觉、没有碰撞。节点原点 = 水面中心，所以 y 直接就是水位。
+	var water: Water = Water.new()
+	water.name = "Water"
+	water.size = inner
+	water.position = Vector3(WATER_CENTER.x, WATER_SURFACE_Y, WATER_CENTER.z)
+	add_child(water)
+
+
+## 水池洞口的深色内衬：只是一块 `MeshInstance3D`，没有碰撞（玩家/道具由地板与池底挡）。
+## 目的见 `_build_water()` 里的注释——盖住地板切出来的白色断面。
+func _water_liner(part: String, pos: Vector3, size: Vector3) -> void:
+	var mesh := MeshInstance3D.new()
+	mesh.name = "WaterLiner_" + part
+	var box := BoxMesh.new()
+	box.size = size
+	box.material = _material(WATER_BASIN_COLOR)
+	mesh.mesh = box
+	mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mesh.position = pos
+	add_child(mesh)
 
 
 func _build_platforms() -> void:
