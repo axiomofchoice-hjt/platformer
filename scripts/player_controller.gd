@@ -202,6 +202,52 @@ const CLIMB_BOTTOM_EPSILON := 0.001
 ## 平台顶面之内"的最小余量（再小就可能只压着边缘的棱）。
 const CLIMB_TOP_STEP := 0.05
 
+## --- 游泳与池边（v0.2.93 游泳；v0.2.94 爬出改为玩家自己按；v0.2.95 只许方向键上岸）----
+##
+## 用户要求「做游泳和爬出泳池动作」，随后又要求「爬出去不要吸附，和梯子逻辑一样在边缘
+## 可以按方向键向边缘走或空格往上浮」，最后明确「改成只能方向键上岸，空格无法浮出水面」。
+## 所以这里**没有**0.7s 自动翻越、没有固定落点，也**不直接写位置**：游泳和出水全部由
+## velocity + `move_and_slide()` 产生，玩家自己按出来。
+##
+## 水本身就是 `Water`（无碰撞的视觉水面 + 池子范围）。只要玩家的**胶囊中心**在水面以下、
+## 且在池子内沿的 XZ 范围里（`Water.contains_xz` + `surface_y`），就接管移动——
+##   ① 水平：WASD 照旧相对视角，速度 `SWIM_SPEED`，用 `SWIM_ACCEL` 加速/减速（水里不是"一帧
+##      到位"的硬赋值，松手会滑一小段）；
+##   ② 竖直：空格 = 上浮、Shift = 下潜，速度 `SWIM_VERTICAL_SPEED`；**什么都不按时靠浮力**
+##      回到 `SWIM_FLOAT_DEPTH`（脚底在水面下 1.35m，眼睛 1.62m → 水面以上 0.27m），
+##      所以掉进池子会自己浮到水面上，不会像 v0.2.92 那样站到池底；
+##   ③ 水面是"天花板"（脚底最多到浮力平衡位置）。**只有贴着池边、朝池壁按方向键**才能把
+##      天花板抬到水面以上 `EDGE_RISE_ABOVE_SURFACE`（梯子逻辑：朝里的分量转成向上），
+##      再用方向键朝池沿走，走出池子的 XZ 范围后交给普通重力落到池沿上。**空格永远只能
+##      浮到平衡位置，不能把身体提出水面**（v0.2.95）。
+##
+## 池沿 0.25m、水面 0.22m ⇒ 脚底要抬到 0.30m 才高过池沿 5cm。`EDGE_RISE_ABOVE_SURFACE`
+## 取 0.08，镜头在脚上方 1.62m，所以提出水面时镜头在水面上约 1.7m——这是"撑上池沿"的
+## 姿势，不是站在水里。**没有吸附**：从抬身到走过去，水平位置只有在按方向键时才变。
+##
+## **浮力平衡位置取 1.35m**：眼睛在脚上方 1.62m，浮到这里时眼睛高出水面 0.27m——
+## 能看见水面、又几乎贴着水，浪不会拍到镜头；再深一点（1.42m）镜头只剩 0.2m，
+## 池面 0.025m 的波峰会在画面下沿抖。
+const SWIM_SPEED := 3.2
+const SWIM_VERTICAL_SPEED := 2.2
+const SWIM_ACCEL := 14.0
+## 脚底低于水面多少米时是浮力平衡位置（见上：眼睛高出水面 0.27m）
+const SWIM_FLOAT_DEPTH := 1.35
+## 浮力把脚底拉向平衡位置的"弹簧"增益（1/s）：离平衡位置 1m 时给 2m/s 的目标速度，
+## 再由 SWIM_ACCEL 限加速度。数值小 → 从池底浮上来要好几秒，大 → 像电梯。
+const SWIM_RISE_GAIN := 2.0
+## 判定"人在池子里"用胶囊中心：中心低于水面（= 胸口入水）就进入游泳。
+## 不用脚底：从池沿走下去时脚先入水，人还会再走/掉一段，脚底判定会让玩家在岸上就"游"起来。
+## 池边判定：胶囊中心离最近池壁 ≤ 这个距离时，**方向键**允许把脚底抬到水面以上
+## （池壁会把胶囊挡在 0.30m，所以实际能"提出水面"的区间是 0.30~0.85m）。
+## 它只影响**竖直上限**，不把玩家往池边吸、也不改水平位置；空格不用这个上限。
+const EDGE_CLIMB_REACH := 0.85
+## 池边朝池壁按方向键时脚底最多抬到水面以上多少米：0.22 + 0.08 = 0.30m，比 0.25m 的池沿高 5cm。
+const EDGE_RISE_ABOVE_SURFACE := 0.08
+## "已经贴到池壁"的额外余量（m）：池壁把胶囊挡在 0.30m，加 5cm 后 0.35m 以内都算贴住。
+## 只有贴住以后才把"朝池边"的方向输入转成向上（梯子逻辑）；离 0.4m 外按 W 只是游过去。
+const EDGE_CONTACT_MARGIN := 0.05
+
 ## 把道具挪出玩家胶囊体时留的余量（放下/放置都用它，见 _clear_of_player）
 const CAPSULE_CLEARANCE := 0.02
 ## 落点不合法时返回的哨兵位姿（origin = INF）：用 `origin.is_finite()` 判有没有落点
@@ -259,6 +305,10 @@ var _air_momentum := false
 var _ladder: Ladder = null
 ## 在攀爬状态（挂着梯子）。方向键/Shift 的处理见 _process_climb()。
 var _climbing := false
+## 正在游泳的水面（null = 不在水里）。进入后由 `_process_swim()` 接管移动。
+var _water: Water = null
+## 在游泳状态（`_water != null`）。和 `_climbing` 一样是互斥的接管状态。
+var _swimming := false
 ## 攀爬中"朝里走但被挡住"的状态（见 `_process_climb()`）：物理接触余量让胶囊停在离
 ## 柱面几毫米的地方，局部 z 到不了几何上的"最里面"。置位后视同贴到最里面，朝里分量
 ## 转成向上；往外走开或重新吸附时清零。
@@ -325,6 +375,17 @@ func _physics_process(delta: float) -> void:
 	# 吸附判定放在重力**之前**：吸上的那一帧就不该再吃一次重力（否则人会先掉 g·dt² 再爬）。
 	if _try_attach_ladder():
 		_process_climb()
+		_finish_physics_frame()
+		return
+	# 游泳（v0.2.93）：在梯子之后判定——池内北壁有 `PoolLadder`，贴上去按空格仍然先爬梯子，
+	# 泳池其他三面要贴住池壁朝池壁按方向键才能抬出水面。游泳时没有重力，竖直由浮力/空格/Shift 接管。
+	if _swimming:
+		_process_swim(delta)
+		_finish_physics_frame()
+		return
+	# 入水判定同样放在重力之前：胸口沉到水面的那一帧就交给游泳，不再多吃一次重力。
+	if _try_enter_water():
+		_process_swim(delta)
 		_finish_physics_frame()
 		return
 
@@ -500,6 +561,7 @@ func _die() -> void:
 	_dead = true
 	# 死了就别再挂在天上/梯子上：失败画面里应该看得见自己掉下去/停住，绳子留着也没有意义
 	_leave_ladder()
+	_leave_water()
 	release_grapple()
 	_air_momentum = false
 	velocity = Vector3.ZERO
@@ -630,6 +692,10 @@ func find_grapple_anchor() -> GrappleAnchor:
 ## 荡到半空中再挂，绳子都是刚好绷直的，不会一挂上就被拽一下。
 func try_grapple() -> bool:
 	if not is_inside_tree() or _dead or _rope != null:
+		return false
+	# 游泳时不挂钩索：游泳状态不处理绳子约束，挂上会变成"绳子在、约束不在"。
+	# 想从水里出来请贴住池壁朝池壁按方向键，或沿池内北壁的 PoolLadder 爬上去。
+	if _swimming:
 		return false
 	var anchor := find_grapple_anchor()
 	if anchor == null:
@@ -808,6 +874,8 @@ func _attach_ladder(ladder: Ladder) -> void:
 	_climbing = true
 	_air_momentum = false
 	_climb_blocked_inward = false
+	# 从水里贴到池内爬梯时先退出游泳状态，之后由梯子规则接管（v0.2.93）。
+	_leave_water()
 	velocity = Vector3.ZERO
 
 
@@ -909,6 +977,156 @@ func _leave_ladder() -> void:
 	_climbing = false
 	_climb_blocked_inward = false
 	velocity = Vector3.ZERO
+
+
+## --- 游泳与池边（v0.2.93 游泳；v0.2.94 爬出改为玩家自己按；v0.2.95 只许方向键）----
+##
+## 规则与常量选取见文件上方 `SWIM_SPEED` 那一节。这里只列"怎么判"：
+##   ① `find_water()`：胶囊**中心**在某个 Water 的 XZ 内沿范围内、且低于它的水面；
+##   ② `_try_enter_water()`：不在梯子/死亡状态时进入游泳（保留入水速度，所以从高处
+##      跳进池子会先冲下去，再由浮力拉回水面）；
+##   ③ `_process_swim()`：水平 WASD 3.2m/s、空格上浮、Shift 下潜、什么都不按浮回
+##      `SWIM_FLOAT_DEPTH`；池子中央的上浮上限就是浮力平衡位置；
+##   ④ **池边**（中心距最近池壁 ≤ `EDGE_CLIMB_REACH`）：**只有**贴住池壁、朝池壁按
+##      方向键才把上限抬到水面以上 `EDGE_RISE_ABOVE_SURFACE`（脚底 0.30m，高过 0.25m
+##      池沿 5cm）；**空格永远只能浮到平衡位置**。走出池子的 XZ 范围后交给普通重力落到
+##      池沿上。**没有 0.7s 动作、没有固定落点、没有把玩家往池边吸**——方向键只改自己的
+##      水平速度和（贴壁时）竖直速度，位置全由 move_and_slide 产生；
+##   ⑤ 池内北壁的 `PoolLadder` 优先级更高（`_try_attach_ladder()` 在游泳之前），
+##      所以同一处按空格仍然是"爬梯子"。
+
+## 玩家胶囊中心此刻所在的水（不在任何水池里时 null）。多个水池重叠时取水面最高的那个
+## （人只可能在最上面的水里），深度相同则取节点顺序靠前的。
+func find_water() -> Water:
+	if not is_inside_tree():
+		return null
+	var center := _capsule_node.global_position
+	var best: Water = null
+	var best_surface := -INF
+	for node in get_tree().get_nodes_in_group(Water.GROUP):
+		var water := node as Water
+		if water == null or not water.is_inside_tree():
+			continue
+		if not water.contains_xz(center):
+			continue
+		var surface := water.surface_y()
+		if center.y >= surface:
+			continue
+		if surface > best_surface:
+			best_surface = surface
+			best = water
+	return best
+
+
+## 此刻正在游泳（在水里、且没有被梯子接管）
+func is_swimming() -> bool:
+	return _swimming
+
+
+## 正在其中游泳的水面（不在水里时 null）
+func current_water() -> Water:
+	return _water
+
+
+## 入水：接管移动，但**不重置速度**（从高处跳进来时保留俯冲动量，再由浮力拉回水面）。
+## 手里拿着的道具不受影响；挂着钩索的话先松绳（游泳状态不处理绳子约束）。
+func _enter_water(water: Water) -> void:
+	if _rope != null:
+		release_grapple()
+	_water = water
+	_swimming = true
+	_air_momentum = false
+	_climb_blocked_inward = false
+
+
+func _leave_water() -> void:
+	_swimming = false
+	_water = null
+
+
+## 这一帧要不要进入游泳。返回 true 表示已经接管（调用方本帧不要再走普通移动）。
+func _try_enter_water() -> bool:
+	if _dead or _swimming or _ladder != null:
+		return false
+	var water := find_water()
+	if water == null:
+		return false
+	_enter_water(water)
+	return true
+
+
+## 游泳一帧。竖直目标速度分四种：Shift 下潜、贴壁朝池边按方向键（按分量转成向上，和梯子
+## 一致）、空格上浮、其余浮力拉回平衡位置。上浮能到哪由 `ceiling` 决定：池子中央和空格 =
+## 浮力平衡位置（脚底水面下 1.35m），只有池边朝池壁按方向键才抬到水面以上 0.08m
+## （脚底 0.30m，刚好高过池沿）。水平永远是"向输入速度靠拢"，不会因为贴边而多出任何位移；
+## 走出池子的 XZ 范围后 `_leave_water()`，交给普通物理。
+func _process_swim(delta: float) -> void:
+	if _water == null or not is_instance_valid(_water):
+		_leave_water()
+		return
+	var center := _capsule_node.global_position
+	var edge := _water.nearest_edge(global_position)
+	var edge_distance := float(edge.get("distance", INF))
+	var at_edge := edge_distance <= EDGE_CLIMB_REACH
+	var surface := _water.surface_y()
+	# 池子中央：胶囊中心一旦高于水面就离开游泳（正常重力）。池边例外：提出水面时
+	# 中心当然会高过水面，但只要还在池子的 XZ 里、还在边缘附近，就继续由这里控制。
+	if not _water.contains_xz(center):
+		_leave_water()
+		return
+	if center.y >= surface and not at_edge:
+		_leave_water()
+		return
+
+	var dir := movement_direction()
+	var wish := Vector3(dir.x, 0.0, dir.y) * SWIM_SPEED
+	velocity.x = move_toward(velocity.x, wish.x, SWIM_ACCEL * delta)
+	velocity.z = move_toward(velocity.z, wish.z, SWIM_ACCEL * delta)
+
+	var feet := global_position.y
+	var float_feet := surface - SWIM_FLOAT_DEPTH
+	var ceiling := float_feet
+	if at_edge:
+		ceiling = surface + EDGE_RISE_ABOVE_SURFACE
+	# 和梯子一样：已经贴住池壁、还朝池壁按方向键 → 把朝里的分量转成向上。
+	# 只在贴住后（≤ 胶囊半径 + 5cm）生效，离得远时按 W 只是游到墙边，不会隔空上升。
+	var toward_edge := 0.0
+	if at_edge and edge_distance <= _capsule.radius + EDGE_CONTACT_MARGIN:
+		var outward: Vector3 = edge["outward"]
+		var flat_out := Vector3(outward.x, 0.0, outward.z).normalized()
+		toward_edge = maxf(Vector3(dir.x, 0.0, dir.y).dot(flat_out), 0.0)
+	# 只有"贴住池壁 + 朝池壁按方向键"允许把身体抬出水面（梯子逻辑）。
+	# 空格只负责上浮，最多到浮力平衡位置：用户 v0.2.95「只能方向键上岸，空格无法浮出水面」。
+	var climbing_edge := toward_edge > 0.01 and feet < ceiling
+	var target_vertical := 0.0
+	if Input.is_action_pressed("climb_hold"):
+		target_vertical = -SWIM_VERTICAL_SPEED
+	elif climbing_edge:
+		target_vertical = toward_edge * SWIM_VERTICAL_SPEED
+	elif Input.is_action_pressed("jump") and feet <= float_feet:
+		target_vertical = SWIM_VERTICAL_SPEED
+	else:
+		# 浮力：离平衡位置越远，目标速度越大（再由 SWIM_ACCEL 限加速度）。
+		# 已经在平衡位置以上时括号为负 → 往下沉回水面；松开方向键后也一样。
+		target_vertical = clampf((float_feet - feet) * SWIM_RISE_GAIN,
+			-SWIM_VERTICAL_SPEED, SWIM_VERTICAL_SPEED)
+	velocity.y = move_toward(velocity.y, target_vertical, SWIM_ACCEL * delta)
+
+	move_and_slide()
+
+	# 上浮上限：只削"向上"，不削向下。
+	#   ① 方向键爬边时用抬高后的 ceiling（水面以上 0.08m）；
+	#   ② 其余情况（空格/浮力）从水下浮到浮力平衡位置就停住，空格不能把身体提出水面。
+	# 只在**这一帧起点还在平衡位置以下**时夹，已经靠方向键抬到水面以上的部分不会因为
+	# 松手/按住空格被瞬间拉回（那会变成一次下坠瞬移）。位置只夹竖直，水平一位不动。
+	var upward_limit := ceiling if climbing_edge else float_feet
+	var clamp_upward := climbing_edge or feet <= float_feet
+	if clamp_upward and global_position.y > upward_limit and velocity.y > 0.0:
+		global_position.y = upward_limit
+		velocity.y = 0.0
+
+	if not _water.contains_xz(_capsule_node.global_position):
+		_leave_water()
 
 
 ## 挂着绳子时把这一帧的输入当**力**加到速度上：绷着是沿球面的切向推力（见 GRAPPLE_ACCEL），

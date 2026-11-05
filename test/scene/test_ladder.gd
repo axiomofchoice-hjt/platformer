@@ -710,17 +710,18 @@ func test_grappling_while_climbing_leaves_the_ladder() -> void:
 	assert_true(player.is_grappling())
 
 
-## 关卡里恰好一架梯子，挂在西南蓝柱的东面，梯子顶 = 柱顶 4.0m。
-func test_the_level_has_one_ladder_on_the_southwest_pillar() -> void:
+## 关卡里有**两架**梯子：西南蓝柱的 Ladder（顶=柱顶 4.0m）和 3m 深水池北壁的 PoolLadder
+## （顶=池沿顶面 0.25m，v0.2.90 加；v0.2.93 起游泳也能从其他三面爬出，这架仍是北壁出口）。
+func test_the_level_has_two_ladders_pillar_and_pool() -> void:
 	var chamber := _spawn_chamber()
 	await wait_physics_frames(2)
 	var ladders := 0
 	for child in chamber.get_children():
 		if child is Ladder:
 			ladders += 1
-	assert_eq(ladders, 1, "关卡里应恰好有 1 架梯子")
+	assert_eq(ladders, 2, "关卡里应恰好有 2 架梯子（柱子 + 水池）")
 	var ladder := chamber.get_node_or_null("Ladder") as Ladder
-	assert_not_null(ladder, "梯子节点应叫 Ladder")
+	assert_not_null(ladder, "柱子梯子节点应叫 Ladder")
 	if ladder == null:
 		return
 	assert_almost_eq(ladder.global_position, Vector3(-3.1, 0.0, 5.0),
@@ -775,3 +776,37 @@ func test_walking_straight_at_the_level_ladder_climbs_up() -> void:
 	assert_gt(feet, 0.5,
 		"从 2m 外直着走向梯子应真的爬上去（实测 feet=%.4f）" % feet)
 	assert_true(player.is_climbing(), "上升时应挂在梯子上")
+
+
+## v0.2.90：水池 3m 深，玩家掉进去必须能靠北壁的 PoolLadder 爬出来。
+## v0.2.93 起玩家会先浮到水面，但仍只按 W：朝北游到梯子、吸附后自动向上爬、到顶走上池沿。
+func test_the_pool_ladder_gets_the_player_out_of_the_deep_pool() -> void:
+	var chamber := _spawn_chamber_with_player()
+	await wait_physics_frames(3)
+	var player := _player
+	player.global_position = Vector3(
+		ChamberScript.WATER_CENTER.x, ChamberScript.WATER_BASIN_TOP, ChamberScript.WATER_CENTER.z)
+	player.rotation.y = 0.0  # 面向 -Z（北壁的梯子）
+	player.set_view_pitch(0.0)
+	player.velocity = Vector3.ZERO
+	await wait_physics_frames(3)
+	assert_lt(player.global_position.y, ChamberScript.WATER_SURFACE_Y,
+		"起点应在水面以下（池底）")
+
+	var highest := player.global_position.y
+	Input.action_press("move_forward")
+	for i in 360:
+		await get_tree().physics_frame
+		highest = maxf(highest, player.global_position.y)
+		# 已经站上池沿/地面（离开梯子）就松手，别继续往北走出 60×60 地面。
+		if player.global_position.y > -0.2 and not player.is_climbing():
+			break
+	Input.action_release("move_forward")
+	await wait_physics_frames(30)
+
+	assert_gte(highest, ChamberScript.WATER_RIM_HEIGHT - 0.03,
+		"按 W 应能沿池内爬梯爬到池沿高度（实测最高 %.3f）" % highest)
+	assert_gt(player.global_position.y, -0.2,
+		"应已经站到池沿/地面上（实测 feet=%.3f）" % player.global_position.y)
+	assert_true(player.is_on_floor(), "爬出后应站在实体上，而不是又掉回池底")
+	assert_false(player.is_climbing(), "到顶/走出触发区后应回到普通移动")

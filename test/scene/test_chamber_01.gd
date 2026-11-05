@@ -5,6 +5,7 @@ extends "res://test/scene_case.gd"
 ## 用户要求"扩大地面"后的实际尺寸。故意不引用 `ChamberScript.GROUND_SIZE`：
 ## 否则把常量改回 20 时用例会跟着一起变，测不出"地面又缩回去了"。
 const EXPECTED_GROUND_SIZE := 60.0
+const PlayerScript := preload("res://scripts/player_controller.gd")
 
 
 func test_chamber_generates_terrain_bodies() -> void:
@@ -387,14 +388,14 @@ func test_the_level_has_five_grapple_anchors_and_three_are_in_range_from_spawn()
 	_player.release_grapple()
 
 
-## 静态水池（v0.2.87，用户要求「制作水，只要静态的水就行」）：关卡里必须真的有水，
-## 而且水位在三层几何之间——池底顶面 < 水面 < 池沿顶面。水面本身没有碰撞、没有每帧逻辑
-## 这件事由 test_water.gd 单独钉；这里钉的是"池子真的摆出来了、尺寸对得上"。
-func test_the_level_has_a_static_water_pool_with_rim_and_basin() -> void:
+## 水池（v0.2.87 静态；v0.2.88 加深；v0.2.90 挖到 3m 做水下渲染）：关卡里必须真的有水，
+## 而且水位在几何之间——池底顶面 < 水面 < 池沿顶面。水面本身没有碰撞、CPU 没有每帧逻辑
+## 这件事由 test_water.gd 单独钉；这里钉的是"池子真的摆出来了、尺寸/池壁/爬梯对得上"。
+func test_the_level_has_a_deep_water_pool_with_rim_walls_and_ladder() -> void:
 	var chamber := _spawn_chamber()
 	await wait_physics_frames(2)
 	var water := chamber.get_node_or_null("Water") as Water
-	assert_not_null(water, "关卡里应有 Water 节点（静态水面）")
+	assert_not_null(water, "关卡里应有 Water 节点")
 	if water == null:
 		return
 	assert_not_null(water.surface(), "Water 应真的建出水面网格")
@@ -425,11 +426,11 @@ func test_the_level_has_a_static_water_pool_with_rim_and_basin() -> void:
 	var basin_top := basin.position.y + basin_box.size.y * 0.5
 	assert_almost_eq(basin_top, ChamberScript.WATER_BASIN_TOP, 0.001, "池底顶面高度")
 	assert_almost_eq(basin_box.size.y, ChamberScript.WATER_BASIN_THICKNESS, 0.001,
-		"池底厚度应封住地面挖出来的洞")
-	assert_lt(basin_top, 0.0, "v0.2.88 起池底应在地面以下（挖深）")
+		"池底厚度")
+	assert_lt(basin_top, 0.0, "池底应在地面以下（挖深）")
 	assert_lt(basin_top, water.global_position.y, "池底必须在水面之下，否则水就悬空了")
-	assert_almost_eq(water.global_position.y - basin_top, 0.60, 0.001,
-		"水深应是 0.60m（v0.2.87 是 0.19m）")
+	assert_almost_eq(water.global_position.y - basin_top, 3.0, 0.001,
+		"水深应是 3.00m（v0.2.88 是 0.60m；v0.2.90 为了让相机能入水加深）")
 	for rim in rims:
 		var rim_mesh := rim.get_node("Mesh") as MeshInstance3D
 		var rim_box := rim_mesh.mesh as BoxMesh
@@ -439,10 +440,38 @@ func test_the_level_has_a_static_water_pool_with_rim_and_basin() -> void:
 		assert_lt(water.global_position.y, rim_top,
 			"水面必须低于池沿顶面，否则看起来像水漫出来（%s）" % rim.name)
 
-	# 地面在水池内沿确实挖空了：从池子中心往下打射线，第一块实体应是池底（-0.38），
+	# 池壁：地面只有 0.5m 厚，下面 2.28m 必须由四块 WaterWall_* 填成有碰撞的井壁。
+	# 顶面 = -0.50（地板底面），底面 = 池底顶面；不能留缝，玩家不能横着走进地板下方。
+	for side in ["North", "South", "West", "East"]:
+		var wall := chamber.get_node_or_null("WaterWall_" + side) as StaticBody3D
+		assert_not_null(wall, "3m 深池缺少 %s 段池壁" % side)
+		if wall == null:
+			continue
+		var wall_mesh := wall.get_node("Mesh") as MeshInstance3D
+		var wall_box := wall_mesh.mesh as BoxMesh
+		var wall_top := wall.position.y + wall_box.size.y * 0.5
+		var wall_bottom := wall.position.y - wall_box.size.y * 0.5
+		assert_almost_eq(wall_top, -ChamberScript.FLOOR_THICKNESS, 0.001,
+			"%s 顶面应接地板底面" % wall.name)
+		assert_almost_eq(wall_bottom, ChamberScript.WATER_BASIN_TOP, 0.001,
+			"%s 底面应接池底" % wall.name)
+
+	# 池内爬梯：北壁、从池底到池沿顶面，朝池内（南）一侧可爬。
+	var ladder := chamber.get_node_or_null("PoolLadder") as Ladder
+	assert_not_null(ladder, "3m 深池应有一架池内爬梯，玩家才出得来")
+	if ladder != null:
+		assert_almost_eq(ladder.bottom_y(), ChamberScript.WATER_BASIN_TOP, 0.001,
+			"爬梯底应在池底")
+		assert_almost_eq(ladder.top_y(), ChamberScript.WATER_RIM_HEIGHT, 0.001,
+			"爬梯顶应到池沿顶面")
+		assert_almost_eq(ladder.outward(), Vector3(0.0, 0.0, 1.0), Vector3(0.001, 0.001, 0.001),
+			"北壁的爬梯应朝池内（南，+Z）")
+		assert_almost_eq(ladder.width, ChamberScript.WATER_LADDER_WIDTH, 0.001, "爬梯宽度")
+
+	# 地面在水池内沿确实挖空了：从池子中心往下打射线，第一块实体应是池底（-2.78），
 	# 而不是 y=0 的地板。
 	var from := Vector3(ChamberScript.WATER_CENTER.x, 2.0, ChamberScript.WATER_CENTER.z)
-	var to := Vector3(from.x, -1.0, from.z)
+	var to := Vector3(from.x, -4.0, from.z)
 	var query := PhysicsRayQueryParameters3D.create(from, to, 1)
 	var hit := chamber.get_world_3d().direct_space_state.intersect_ray(query)
 	assert_false(hit.is_empty(), "池子中心往下应打到池底")
@@ -451,26 +480,74 @@ func test_the_level_has_a_static_water_pool_with_rim_and_basin() -> void:
 			"池子中心应是洞口：射线应打到池底 %.2f，而不是地面 y=0（实测 %.3f）"
 			% [ChamberScript.WATER_BASIN_TOP, hit.position.y])
 
+	# 池壁真的挡人：在水下高度（y=-1.5，地板以下）往东打射线，应打到 WaterWall_East
+	# 的内表面 x=-10.25，而不是穿到地板下面的空腔里。
+	var side_from := Vector3(ChamberScript.WATER_CENTER.x, -1.5, ChamberScript.WATER_CENTER.z)
+	var side_to := Vector3(ChamberScript.WATER_CENTER.x + 10.0, -1.5, ChamberScript.WATER_CENTER.z)
+	var side_query := PhysicsRayQueryParameters3D.create(side_from, side_to, 1)
+	var side_hit := chamber.get_world_3d().direct_space_state.intersect_ray(side_query)
+	assert_false(side_hit.is_empty(), "水下往东应被池壁挡住")
+	if not side_hit.is_empty():
+		assert_eq(side_hit.collider.name, "WaterWall_East", "挡住的应是东侧池壁")
+		assert_almost_eq(side_hit.position.x,
+			ChamberScript.WATER_CENTER.x + inner.x * 0.5, 0.01,
+			"东池壁内表面应和洞口边缘齐平")
+
 	# 水在最里面：池沿不能盖到水面上（内沿面积 > 0）
 	assert_gt(inner.x, 0.0, "池子内沿宽度应大于 0")
 	assert_gt(inner.y, 0.0, "池子内沿深度应大于 0")
 
 
-## "静态"还意味着**不托人**：水面只是视觉，玩家从上方落进池子会穿过水面、站到池底上，
-## 不会像游泳/浮力那样停在水面。这条用例同时确认池子中心没有池沿挡住下落。
-func test_a_player_dropped_into_the_pool_lands_on_the_basin_not_on_the_water() -> void:
+## 游泳与水下（v0.2.93）：3m 深的池子不再是"穿过水面站到池底"——玩家会浮在水面
+## （脚底在水面下 SWIM_FLOAT_DEPTH，镜头高出水面 0.27m）；按住 Shift 下潜到镜头入水后，
+## `UnderwaterEffect` 打开，松开 Shift 浮回水面后关闭。爬出池沿的动作见 test_swimming.gd。
+func test_a_player_dropped_into_the_pool_floats_and_dives_underwater() -> void:
 	var chamber := _spawn_chamber_with_player()
 	await wait_physics_frames(2)
 	var center := ChamberScript.WATER_CENTER
 	_player.global_position = Vector3(center.x, 2.0, center.z)
 	_player.velocity = Vector3.ZERO
-	await wait_physics_frames(40)
-	assert_true(_player.is_on_floor(), "玩家应落到池底上，而不是浮在水面")
-	assert_almost_eq(_player.global_position.y, ChamberScript.WATER_BASIN_TOP, 0.05,
-		"玩家应站在池底（实测 %.3f）" % _player.global_position.y)
-	assert_lt(_player.global_position.y, ChamberScript.WATER_SURFACE_Y,
-		"玩家脚应低于水面：水面没有碰撞，不会把人托住")
-	assert_almost_eq(ChamberScript.WATER_SURFACE_Y - _player.global_position.y, 0.60, 0.06,
-		"玩家站在池底时脚应在水面下 0.60m（实测 %.3f）"
-		% (ChamberScript.WATER_SURFACE_Y - _player.global_position.y))
-	assert_false(chamber.is_player_dead(), "落进水池不是失败")
+	await wait_physics_frames(150)
+	var water := chamber.get_node("Water") as Water
+	var float_feet := water.surface_y() - PlayerScript.SWIM_FLOAT_DEPTH
+	assert_true(_player.is_swimming(), "掉进池子后应进入游泳状态")
+	assert_false(_player.is_on_floor(), "浮在水面时脚下没有地板")
+	assert_almost_eq(_player.global_position.y, float_feet, 0.10,
+		"玩家应浮在水面下 %.2fm，而不是站在池底（实测 %.3f）"
+		% [PlayerScript.SWIM_FLOAT_DEPTH, _player.global_position.y])
+	assert_gt(_player.global_position.y, ChamberScript.WATER_BASIN_TOP + 0.5,
+		"玩家应浮起来，池底 -2.78m 不再是落脚点")
+	var camera := _player.get_node("Camera3D") as Camera3D
+	assert_not_null(camera, "玩家应有相机")
+	if camera != null:
+		assert_gt(camera.global_position.y, water.surface_y(),
+			"浮在水面时镜头应高出水面（眼高 1.62m）")
+	await wait_process_frames(2)
+	var effect := chamber.get_node_or_null("Underwater") as UnderwaterEffect
+	assert_not_null(effect, "关卡里应有 Underwater 节点")
+	if effect != null:
+		assert_false(effect.is_active(), "浮在水面、镜头在水上时水下效果应关闭")
+
+	# 按住 Shift 下潜：镜头入水 -> 水下效果打开
+	Input.action_press("climb_hold")
+	await wait_physics_frames(30)
+	Input.action_release("climb_hold")
+	if camera != null:
+		assert_lt(camera.global_position.y, water.surface_y(), "下潜后镜头应低于水面")
+	await wait_process_frames(2)
+	if effect != null:
+		assert_true(effect.is_active(), "镜头在水下时水下效果应自动打开")
+		assert_not_null(effect.overlay(), "水下效果应有全屏覆盖层")
+		if effect.overlay() != null:
+			assert_true(effect.overlay().visible, "水下时覆盖层应可见")
+
+	# 松开 Shift：浮力送回水面，效果关闭
+	await wait_physics_frames(180)
+	assert_almost_eq(_player.global_position.y, float_feet, 0.12,
+		"松开 Shift 后应浮回水面（实测 %.3f）" % _player.global_position.y)
+	if camera != null:
+		assert_gt(camera.global_position.y, water.surface_y(), "浮回水面后镜头应回到水上")
+	await wait_process_frames(2)
+	if effect != null:
+		assert_false(effect.is_active(), "回到水面后水下效果应关闭")
+	assert_false(chamber.is_player_dead(), "落进水池并游泳不是失败")

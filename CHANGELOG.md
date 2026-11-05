@@ -18,7 +18,7 @@
 
 ## 版本索引
 
-[v0.2.88](#v0288) · [v0.2.87](#v0287) · [v0.2.86](#v0286) · [v0.2.85](#v0285) · [v0.2.84](#v0284) · [v0.2.83](#v0283) · [v0.2.82](#v0282) · [v0.2.81](#v0281) · [v0.2.80](#v0280) · [v0.2.79](#v0279) · [v0.2.78](#v0278) · [v0.2.77](#v0277) · [v0.2.76](#v0276) · [v0.2.75](#v0275) · [v0.2.74](#v0274) · [v0.2.73](#v0273) · [v0.2.72](#v0272) · [v0.2.71](#v0271) · [v0.2.70](#v0270) · [v0.2.69](#v0269) · [v0.2.68](#v0268) · [v0.2.67](#v0267) · [v0.2.66](#v0266) · [v0.2.65](#v0265) · [v0.2.64](#v0264) · [v0.2.63](#v0263) · [v0.2.62](#v0262) · [v0.2.61](#v0261) · [v0.2.60](#v0260) · [v0.2.59](#v0259) · [v0.2.58](#v0258) · [v0.2.57](#v0257)
+[v0.2.95](#v0295) · [v0.2.94](#v0294) · [v0.2.93](#v0293) · [v0.2.92](#v0292) · [v0.2.91](#v0291) · [v0.2.90](#v0290) · [v0.2.89](#v0289) · [v0.2.88](#v0288) · [v0.2.87](#v0287) · [v0.2.86](#v0286) · [v0.2.85](#v0285) · [v0.2.84](#v0284) · [v0.2.83](#v0283) · [v0.2.82](#v0282) · [v0.2.81](#v0281) · [v0.2.80](#v0280) · [v0.2.79](#v0279) · [v0.2.78](#v0278) · [v0.2.77](#v0277) · [v0.2.76](#v0276) · [v0.2.75](#v0275) · [v0.2.74](#v0274) · [v0.2.73](#v0273) · [v0.2.72](#v0272) · [v0.2.71](#v0271) · [v0.2.70](#v0270) · [v0.2.69](#v0269) · [v0.2.68](#v0268) · [v0.2.67](#v0267) · [v0.2.66](#v0266) · [v0.2.65](#v0265) · [v0.2.64](#v0264) · [v0.2.63](#v0263) · [v0.2.62](#v0262) · [v0.2.61](#v0261) · [v0.2.60](#v0260) · [v0.2.59](#v0259) · [v0.2.58](#v0258) · [v0.2.57](#v0257)
 [v0.2.56](#v0256) · [v0.2.55](#v0255) · [v0.2.54](#v0254) · [v0.2.53](#v0253) · [v0.2.52](#v0252) · [v0.2.51](#v0251) · [v0.2.50](#v0250) · [v0.2.49](#v0249)
 [v0.2.48](#v0248) · [v0.2.47](#v0247) · [v0.2.46](#v0246) · [v0.2.45](#v0245) · [v0.2.44](#v0244) · [v0.2.43](#v0243) · [v0.2.42](#v0242) · [v0.2.41](#v0241)
 [v0.2.40](#v0240) · [v0.2.39](#v0239) · [v0.2.38](#v0238) · [v0.2.37](#v0237) · [v0.2.36](#v0236) · [v0.2.35](#v0235) · [v0.2.34](#v0234) · [v0.2.33](#v0233)
@@ -27,6 +27,102 @@
 [v0.2.16](#v0216) · [v0.2.15](#v0215) · [v0.2.14](#v0214) · [v0.2.13](#v0213) · [v0.2.12](#v0212) · [v0.2.11](#v0211) · [v0.2.10](#v0210) · [v0.2.9](#v029)
 [v0.2.8](#v028) · [v0.2.7](#v027) · [v0.2.6](#v026) · [v0.2.5](#v025) · [v0.2.4](#v024) · [v0.2.3](#v023) · [v0.2.2](#v022) · [v0.2.1](#v021)
 [v0.2](#v02) · [v0.1](#v01)
+
+## v0.2.95
+
+用户试了 v0.2.94 后说：「**改成只能方向键上岸，空格无法浮出水面**」。这一版把池边按空格的上浮上限收回到浮力平衡位置：空格仍然能把人从池底拉回水面，但**不能把身体提出水面**；出水只剩“贴住池壁 + 朝池壁按方向键”这一条路。
+
+- **`_process_swim()` 的两处收口**：
+  - 空格分支的条件从 `feet <= ceiling` 改成 **`feet <= float_feet`**（`float_feet = surface_y - SWIM_FLOAT_DEPTH = -1.13m`）。池边 `ceiling` 仍然是水面以上 `EDGE_RISE_ABOVE_SURFACE = 0.08m`，但空格不再使用它。
+  - 位置上限拆成 `upward_limit = ceiling if climbing_edge else float_feet`；`climbing_edge` 只在“贴住池壁（`distance ≤ 胶囊半径 + EDGE_CONTACT_MARGIN`）且朝池壁按方向键”时为真。空格/浮力从水下浮到平衡位置就被夹住，**不会因为 2.2 m/s 的动量冲过水面**。
+  - 夹取带 `clamp_upward = climbing_edge or feet <= float_feet`：只夹“这一帧起点还在平衡位置以下、正在向上穿”的那一下；已经靠方向键抬到水面以上的部分不会因为松手/按住空格被瞬间拉回（避免下坠瞬移）。
+- **方向键逻辑不变**：贴住池壁后继续朝池壁按，`toward_edge * SWIM_VERTICAL_SPEED` 把朝里分量转成向上；抬到脚底 0.30m（高过 0.25m 池沿）后，同一个方向键继续朝外走，离开池子的 XZ 范围才交给普通重力。没有插值、没有固定落点、没有吸附。
+- **实测**（`build/.tmp-check/probe_swim_v095.tscn`，60Hz）：池子中央按空格 90 帧仍停在 **-1.13m**；贴东壁按空格 **90 帧 / 150 帧**都停在 **-1.129999995m**、`above_float ≈ 0`、水平漂移 **0.0000m**、镜头 **0.49m**、`swimming=true`；贴壁按方向键 30 帧脚底 **-0.184986m**（**+0.9450m**）、水平只 **+0.0191m**（被池壁挡住）；继续按 60 帧走到 **x=-6.132131 / y=0.000838 / on_floor=true / swimming=false**，镜头 **1.6208m**。
+- **用例**：`test_swimming.gd` 仍是 **5 条**，断言 **42**（v0.2.94 是 39）：第③条改成“贴池壁按空格 90 帧仍停在平衡位置 + 空格不能把脚底提出水面 + 水平漂移 0”，再贴壁按方向键 30 帧抬起、继续 60 帧走出池沿；第④条保留“贴壁方向键像梯子一样抬起”。全量 **348/3205**（场景 **287/1653**、单元 **61/1552**），22 个测试脚本。
+- **反向验证**：① 临时允许空格使用池边上限（`jump` 条件改回 `feet <= ceiling`、`upward_limit` 改回 `ceiling`）→ `test_swimming` **4/5 通过、1 红 / 39/42 断言**：贴池壁按空格脚底升到 **0.483m**（比池沿高 23cm），第 134/136/150 行三条断言红；改回即全绿。② `EDGE_CONTACT_MARGIN` 0.05 → **-1.0**（禁用方向键爬边）→ **3/5 通过、2 红 / 36/42 断言**：第③条抬不起/走不出（5 条红）、第④条 **+0.000m**（1 条红）；改回即全绿。
+- **真渲染**（`build/.tmp-check/probe_swim_shot_v095.tscn`，lavapipe + WSLg Wayland，实际 **2560×1491**，五张都带 `v0.2.95`）：`swim_edge_space.png`（贴东壁按空格 90 帧：脚 **-1.130** / 镜头 **0.490** / 漂移 **0.000** / `effect=false`）、`swim_edge_climb.png`（贴壁按方向键 30 帧后松手：脚 **-0.284** / 镜头 **1.345** / `swimming=true`）、`swim_climb_out.png`（继续走出：**x=-8.376925 / y=0.000825 / on_floor=true** / 镜头 **1.620825** / `effect=false`）；`swim_surface.png` / `swim_dive.png` 也重拍成 v0.2.95。
+- **导出复核**：`build/platformer.exe` **109,204,016 字节**、md5 **`e43eaa305be66c10b7d3a9018cedba68`**（v0.2.94 是 109,203,840 / `5fa3a793…`，**+176 字节** = 空格上浮上限/夹取条件与注释）；连续导出 **2 次逐位相同**、**61** 个存储文件；`--main-pack` 跑 180 帧零脚本报错并打出 `platformer v0.2.95`。**包内探针**（`probe_pack_v095.gd/.tscn`，未入库）：`source_code` 长度 0，常量 `SWIM_SPEED=3.2 / SWIM_VERTICAL_SPEED=2.2 / SWIM_FLOAT_DEPTH=1.35 / EDGE_CLIMB_REACH=0.85 / EDGE_RISE_ABOVE_SURFACE=0.08 / EDGE_CONTACT_MARGIN=0.05`、`has_CLIMB_OUT=false`；包内玩家浮在 **-1.1496**、`swimming=true`；下潜镜头 **-0.7985**、`effect=true`；**贴池壁按空格 150 帧 y=-1.130 / 漂移 0.0**（不能出水）；贴壁按方向键 30 帧到 **-0.184986**，继续走到 **(-6.132131, 0.000838, -6.0)**、`on_floor=true`、`swimming=false`。`strings` 里 `res://test/` = 0、`tmp-check` = 0，`water.gdc` / `player_controller.gdc` / 两个 shader 各 **2**。
+- **已知边界 / 留给实机**：第一人称没有可见身体网格，方向键出水是镜头上升，不是手撑池沿动画；空格从池底仍然能浮到平衡位置（这是游泳，不是出水）；方向键爬边只在贴住池壁（≤0.35m）后生效，离墙 0.4m 外按方向键只是游过去；北壁 `PoolLadder` 仍优先；游泳仍不能挂钩索，道具仍无浮力（掉进池子沉底），没有入水音效。要确认的是：**方向键爬边的 2.2 m/s、0.30m 的抬身高度**是否合手——太慢/太快只动 `toward_edge * SWIM_VERTICAL_SPEED`，高度只动 `EDGE_RISE_ABOVE_SURFACE`。
+
+## v0.2.94
+
+用户试了 v0.2.93 后说：「**爬出去不要吸附，和梯子逻辑一样在边缘可以按方向键向边缘走或空格往上浮**」。这一版把 0.7s 自动翻越整套删掉，改成玩家自己按出来。
+
+- **删掉自动动作**：`_climb_out_active` / `_climb_out_time` / `_climb_out_start` / `_climb_out_target`、`_process_climb_out()`、`_begin_climb_out()`、`_try_start_climb_out()`、`is_climbing_out()` 以及 `CLIMB_OUT_REACH/MAX_DEPTH/DURATION/RISE_AT/FREEBOARD/CLEARANCE/LAND_OFFSET` 全部移除；不再插值位置、不再有固定落点、也不再在爬出时锁输入。
+- **池边规则（`player_controller.gd`）**：`_process_swim()` 每帧用 `Water.nearest_edge()` 拿最近池壁的 `distance`；`distance ≤ EDGE_CLIMB_REACH = 0.85m` 时把**上浮上限**从浮力平衡位置抬到水面以上 `EDGE_RISE_ABOVE_SURFACE = 0.08m`（脚底 **0.30m**，比 0.25m 池沿高 5cm）。
+  - **空格**：按住就按 `SWIM_VERTICAL_SPEED = 2.2 m/s` 上浮，到上限为止；**水平位置完全不动**（没有把玩家往池边吸）。
+  - **方向键（梯子逻辑）**：已经贴住池壁（`distance ≤ 胶囊半径 0.30 + EDGE_CONTACT_MARGIN 0.05 = 0.35m`）后继续朝池壁按，把朝里的分量转成向上（`toward_edge * 2.2 m/s`），和 `_process_climb()` 的 blocked-up 同一思路；离得远时按方向键只是游到墙边，不会隔空上升。
+  - 提出水面后仍要自己按方向键朝外走，胶囊中心离开池子的 XZ 范围时 `_leave_water()`，之后交给普通重力落到池沿/地面。水平位移全部来自 `velocity + move_and_slide()`，没有吸附/瞬移。
+- **实测**（`build/.tmp-check/probe_swim_v094.tscn`，60Hz）：池子中央按空格 60 帧仍停在 **-1.13m**（不会冲出水面）；贴东壁按空格 90 帧脚底 **0.2961m**、水平漂移 **0.0000m**、镜头 1.919m、`swimming=true`；再按方向键 45 帧走到 **x=-7.2230 / y=0.00083 / on_floor=true / swimming=false**；贴壁只按方向键 30 帧脚底 **+0.9450m**、水平只 **+0.0191m**（被池壁挡住），不需要空格也能像梯子一样爬。
+- **用例**：`test_swimming.gd` 从 4 条改为 **5 条 / 39 断言**：新增“贴壁按方向键像梯子一样抬起”；把自动翻越用例改成“空格抬身不吸附 + 方向键自己走出”；漂浮用例加“池子中央按空格不会冲出水面”。`test_chamber_01.gd` 落水测试不变。全量 **348/3202**（场景 **287/1650**、单元 **61/1552**），22 个测试脚本。**反向验证**：① `EDGE_CLIMB_REACH` 0.85 → **0.0** → `test_swimming` **3/5 通过、2 红 / 33/39 断言**（空格抬不起、走不出、还在水里）；② `EDGE_CONTACT_MARGIN` 0.05 → **-1.0**（禁用方向键爬边）→ **4/5 通过、1 红 / 38/39 断言**（贴壁 30 帧 **+0.000m**）；分别改回即全绿。
+- **真渲染**（`probe_swim_shot.tscn`，lavapipe + WSLg Wayland，本轮实际 **2560×1491**）：`swim_surface.png`、`swim_dive.png` 保持；新增 `swim_edge_rise.png`（脚 0.2961 / 镜头 1.919 / 水平漂移 0 / `effect=false`），重拍 `swim_climb_out.png`（走出后 **x=-7.426 / y=0.0008 / on_floor=true** / 镜头 1.620 / `effect=false`）。两张新图都带 `v0.2.94`。
+- **导出复核**：`build/platformer.exe` **109,203,840 字节**、md5 **`5fa3a7932c52d61f02cde3ff8bd03a7f`**（v0.2.93 是 109,205,136 / `bdcc6f3e…`，**-1,296 字节** = 删掉自动翻越状态机/插值代码，新增池边判定与方向键爬边更小）；连续导出 **2 次逐位相同**、**61** 个存储文件；`--main-pack` 跑 180 帧零脚本报错并打出 `platformer v0.2.94`。**包内探针**（`probe_pack_v094.gd/.tscn`，未入库）：`source_code` 长度 0，常量 `SWIM_SPEED=3.2 / SWIM_VERTICAL_SPEED=2.2 / SWIM_FLOAT_DEPTH=1.35 / EDGE_CLIMB_REACH=0.85 / EDGE_RISE_ABOVE_SURFACE=0.08 / EDGE_CONTACT_MARGIN=0.05`、`has_CLIMB_OUT=false`；包内玩家浮在 **-1.1496**、`swimming=true`；下潜镜头 **-0.7985**、`effect=true`；池边按空格脚 **0.2961 / 漂移 0.0**，再按方向键到 **(-7.2230, 0.00083, -6.0)**、`on_floor=true`、`swimming=false`。`strings` 里 `res://test/` = 0、`tmp-check` = 0，`water.gdc` / `player_controller.gdc` / 两个 shader 各 **2**。
+- **已知边界 / 留给实机**：第一人称没有可见身体网格，提出水面是镜头上升，不是手撑池沿动画；空格只在池边抬高上限，池子中央按空格仍只是浮到水面；方向键爬边只在贴住池壁（≤0.35m）后生效；游泳仍不能挂钩索，道具仍无浮力（掉进池子沉底），没有入水音效。要确认的是：池边空格抬到 **0.30m** 的高度、方向键爬边的 **2.2 m/s** 与“贴住墙才上升”的手感，是否就是“像梯子一样”想要的；如果嫌方向键爬得太快/太慢，只动 `toward_edge * SWIM_VERTICAL_SPEED` 这一处。
+
+## v0.2.93
+
+用户要求：「**做游泳和爬出泳池动作**」。v0.2.92 的 3m 池子只会穿过水面站到池底，出水只能走北壁爬梯；这一版给水加了两套接管状态：**游泳**和**爬出池沿**。
+
+- **水域查询**：`Water` 新增 `contains_xz(point, margin)`（只看池子内沿的 XZ，不看高度）与 `nearest_edge(point)`（返回最近池壁的 `distance` / 世界 `outward` / 边上最近点 `point`）。原来的 `is_underwater()` 行为一位没改，水面本身仍然**没有碰撞**。
+- **游泳（`player_controller.gd`）**：胶囊**中心**低于水面、且在某个 `Water` 的 XZ 内时，`_process_swim()` 接管移动（看中心而不是脚底：从池沿走下去时脚先入水，用脚底会让玩家在岸上就"游"起来）。水平 WASD = `SWIM_SPEED = 3.2 m/s`（相对视角，按 `SWIM_ACCEL = 14 m/s²` 加减速，松手会滑一小段）；竖直：**空格上浮 / Shift 下潜 = `SWIM_VERTICAL_SPEED = 2.2 m/s`**，什么都不按时浮力把脚底拉向 `surface_y - SWIM_FLOAT_DEPTH`（`SWIM_FLOAT_DEPTH = 1.35m`，眼高 1.62m ⇒ **镜头高出水面 0.27m**）。水面是上浮上限（不会自己蹦出去），但没有"入水重力"——从高处跳进来会保留俯冲动量先冲下去，再由浮力拉回水面。
+- **爬出泳池**：在水里贴池壁（胶囊中心距内沿 ≤ `CLIMB_OUT_REACH = 0.85m`，池壁会把胶囊挡在 0.30m，所以可触发区间是 0.30~0.85m）、脚底接近浮力平衡位置（低于平衡位置不超过 `CLIMB_OUT_MAX_DEPTH = 0.35m`）时按空格（**按住即可**，从池底一直按着会上浮到水面再翻），启动 **0.7s** 两段 smoothstep 动作：前 **62%** 竖直把身体提出水面、后 38% 水平送过池沿（反过来边升边爬会让胶囊穿池壁）。落点 = 池沿顶面（脚 0.25m = 水面 + 0.03 + 0.02 余量）、离内沿 **0.10m**（池沿宽 0.25m 的中段），之后交给普通物理走回地面；爬出期间不读输入、不吃重力，也不允许被梯子抢走。
+- **与已有状态的关系**：`_try_attach_ladder()` 仍在游泳之前，所以池内**北壁的 PoolLadder 优先级更高**（贴上去按 W/空格还是爬梯子）；`_attach_ladder()` 会先退出游泳。游泳/爬出时 `try_grapple()` 直接返回 false（这两套状态不处理绳子约束，挂上会变成"绳子在、约束不在"）；入水时如果正挂着钩索会先松绳。死亡会清掉游泳/爬出状态。
+- **实测**（`build/.tmp-check/probe_swim.tscn`，headless 60Hz）：掉进池子 180 帧后脚底 **-1.1496m**（平衡位置 -1.13）、`swimming=true`、`on_floor=false`、镜头 **0.4697m**（水面 0.22，高出 0.25m）；按住 W 30 帧水平游 **-1.2606m**、速度 **3.2 m/s**；按住 Shift 30 帧脚底 **-2.0756m**、镜头 **-0.4190m**（水下）、`effect=true`；松开 150 帧回到 **-1.1407m**；贴东壁（距内沿 **0.32m**）按空格 2 帧 `climb_out=true`，52 帧后落在 **(-10.15, 0.2500, -6.0)**、`on_floor=true`、镜头 **1.870m**、`effect=false`。池内爬梯从水面按 W 10 帧吸附，按空格 40 帧到顶（脚 0.25m），再按 W 25 帧走上池沿。
+- **用例**：新增 `test/scene/test_swimming.gd` **4 条 / 36 断言**（浮在水面；水平游 + 下潜/上浮 + 水下效果开关；贴东壁 0.7s 爬出并站上池沿、等 40 帧不回落；池内爬梯从水里仍优先）；`test_water.gd` 加 1 条 `contains_xz` / `nearest_edge` 边界（4 条 / 56 断言）；`test_chamber_01.gd` 的落水测试从"站到池底"改为"浮在水面 + 潜下去开效果 + 浮回来关效果"（17 条 / 260 断言）。全量 **347/3199**（场景 **286/1647**、单元 **61/1552**），22 个测试脚本。**反向验证**：① `SWIM_FLOAT_DEPTH` 1.35 → **3.20** → `test_swimming` + `test_chamber_01` **5 红 / 16 绿**（脚底停在池底 -2.7794、镜头 -1.1594、爬梯 -0.2292）；② `CLIMB_OUT_REACH` 0.85 → **0.0** → `test_swimming` **1 红 / 3 绿**（爬出未触发、脚仍 -1.130、x=-10.57），7 条断言红；分别改回即全绿。
+- **真渲染**（`probe_swim_shot.tscn`，lavapipe + WSLg Wayland，本轮实际 **2560×1491**）：`swim_surface.png`（浮在水面朝北看爬梯，镜头 y=0.479、`effect=false`）、`swim_dive.png`（下潜到脚 -2.639 / 镜头 -1.021，青蓝色调 + 焦散、`overlay=true`）、`swim_climb_out.png`（从东侧池沿回望整池，脚 0.250 / 镜头 1.870、`effect=false`）。三张都带 `v0.2.93`。
+- **导出复核**：`build/platformer.exe` **109,205,136 字节**、md5 **`bdcc6f3edffab7b5cc9467955970c680`**（v0.2.92 是 109,199,760 / `9b2364ba…`，**+5,376 字节** = 游泳/爬出代码 + 注释 token）；连续导出 **2 次逐位相同**、**61** 个存储文件；`--main-pack` 跑 180 帧零脚本报错并打出 `platformer v0.2.93`。**包内探针**（`probe_pack_v093.gd/.tscn`，未入库）：`source_code` 长度 0，常量 `SWIM_SPEED=3.2 / SWIM_VERTICAL_SPEED=2.2 / SWIM_FLOAT_DEPTH=1.35 / CLIMB_OUT_REACH=0.85 / CLIMB_OUT_DURATION=0.7 / CLIMB_OUT_LAND_OFFSET=0.1`；包内关卡的玩家 180 帧后脚 **-1.1496**、`swimming=true`、`on_floor=false`；下潜后镜头 **-0.7985**、`underwater=true`、`effect=true`；贴东壁距离 **0.32**、按空格 `climb_out=true`，50 帧后 **(-10.15, 0.2500, -6.0)**、`on_floor=true`、镜头 **1.870**、`effect=false`。`strings` 里 `res://test/` = 0、`tmp-check` = 0，`water.gdc` / `player_controller.gdc` / 两个 shader 各 **2**。
+- **已知边界 / 留给实机**：这是第一人称的"移动动作"，玩家没有可见身体网格，所以爬出时看到的是镜头先升、再前送，**没有手/身体动画**；爬出只判断"最近池壁 + 距离 + 脚底高度"，不要求看池边，因此在任意一边贴边按空格都能出来（北壁爬梯除外，优先爬梯）；游泳状态里不挂钩索，也不给道具浮力（球/方块掉进池子仍然沉底）；没有溅水/入水音效。要确认的是：3.2 / 2.2 m/s 的游速、1.35m 的浮力深度（镜头高出水面 0.27m）、0.7s 爬出时长与落点（池沿中段）是否合手；如果觉得爬出太"自动"，下一步可以把触发收窄到"必须朝池边看/朝池边按 W"。
+
+## v0.2.92
+
+用户看了 v0.2.91 后仍说：「**还是晃**」。0.0006（1600 宽约 1.4px）仍然能被感知，这一版不再继续微调，直接把屏幕折射默认关掉。
+
+- **`underwater_overlay.gdshader` 的 `wobble` 0.0006 → 0.0**：屏幕纹理采样回到 `uv + 0`，整屏不再有 UV 位移；`hint_range(0.0, 0.003)` 保留，注释里记下想恢复一点水感可调到 **0.0004~0.0006**。水下仍保留青蓝吸收、雾、焦散亮斑和暗角，只是不再扭动画面。
+- **`UnderwaterEffect` 的打开/恢复逻辑、`FOG_COLOR (0.06, 0.32, 0.40)`、密度 0.16、`tint_strength 0.32`、`caustic_strength 0.07`、暗角 0.50 全部不动**；相机、玩家控制、水面 shader 也一行没改。
+- **用例**：`test_the_underwater_refraction_stays_subtle` 改名为 `test_the_underwater_screen_warp_is_off_by_default`，断言 `wobble == 0.0`；全量 **342/3144**（场景 **281/1592**、单元 **61/1552**），21 个测试脚本。**反向验证**：把 `wobble` 改回 **0.0006** → `test_underwater` **1 红 / 28/29**（`[0.0006] expected to equal [0.0]`），改回即绿。
+- **真渲染**：`probe_water_anim_shot.tscn`（lavapipe + WSLg，本轮实际 **2560×1491**）重拍 `water_under_wall.png` / `water_under_up.png` / `water_deep_overview.png`；北壁与爬梯边缘已是直线，水下读数仍为 `is_underwater=true / effect=true / overlay=true / fog=true / density=0.16`，回到水面以上 `effect=false / fog=false`。
+- **导出复核**：`build/platformer.exe` **109,199,760 字节**、md5 **`9b2364ba9d42bb6dda5411ba0167af9f`**（v0.2.91 是 109,199,744 / `3fa82938…`，**+16 字节**），连导两次**逐位相同**，**61** 个存储文件；`--main-pack` 跑 180 帧零脚本报错并打出 `platformer v0.2.92`，包内探针读到 `wobble=0.0`；`strings` 里 `res://test/` = 0、`tmp-check` = 0，两个 shader 各 **2**。
+- **留给实机**：屏幕折射已经关掉，直墙/爬梯不会再被扭动。如果仍然觉得"晃"，剩下的动态来源只可能是**焦散的明暗随时间漂移**或**头顶水面本身的波纹**；前者可以下一步把 `time_scale` 设成 0 冻结，后者是水面动画（不是镜头扭曲）。
+
+## v0.2.91
+
+用户试了 v0.2.90 的水下后说：「**水里视角扭曲太大了**」。这一版只动水下覆盖层的屏幕折射幅度；青蓝色调、雾、焦散和开关逻辑都不变。
+
+- **`underwater_overlay.gdshader` 的 `wobble` 0.0018 → 0.0006**（`hint_range` 上限也从 0.01 收到 0.003）。两组波形叠加后的峰值是 **1.5×wobble**，所以 1600×900 下最大屏幕偏移从 **4.32×2.43px** 降到 **1.44×0.81px**（2560×1491 下是 **2.30×1.29px**），约为原来的三分之一；水下的晃动感还在，但直墙 / 爬梯边缘不再整屏摆。
+- **只改折射**：`tint_strength 0.32`、`FOG_COLOR (0.06, 0.32, 0.40)`、`FOG_DENSITY 0.16`、`caustic_strength 0.07`、暗角 0.50 全部保持 v0.2.90；`UnderwaterEffect` 的开关与 13 项 `fog_*` 保存/恢复没有改动。
+- **用例**：`test/scene/test_underwater.gd` 新增 `test_the_underwater_refraction_stays_subtle`，用正则从 shader 源码读 `wobble` 默认值，断言 `0 < wobble ≤ 0.001`（1600 宽最多 2.4px）；全量 **342/3145**（场景 **281/1593**、单元 **61/1552**），21 个测试脚本。**反向验证**：把 `wobble` 改回 **0.0018** → 该文件 **1 红 / 29/30**（`[0.0018] expected to be <= [0.001]`），改回即绿。
+- **真渲染**：`build/.tmp-check/probe_water_anim_shot.tscn`（lavapipe + WSLg Wayland，本轮实际窗口 **2560×1491**）重拍 `water_under_wall.png` / `water_under_up.png` / `water_deep_overview.png`；水下读数仍是 `is_underwater=true / effect=true / overlay=true / fog=true / density=0.16`，回到水面以上 `effect=false / fog=false`。截图里北壁与爬梯边缘保持直线，只剩 1~2px 的细波。
+- **导出复核**：`build/platformer.exe` **109,199,744 字节**、md5 **`3fa8293828bd2e5441faee8246a9c886`**（v0.2.90 是 109,199,408 / `69397029…`，**+336 字节** = shader 默认值/上限/注释与用例），连导两次**逐位相同**，**61** 个存储文件；`--main-pack` 跑 180 帧零脚本报错并打出 `platformer v0.2.91`，包内探针读到 `wobble=0.0006`；`strings` 里 `res://test/` = 0、`tmp-check` = 0，两个 shader 各 **2**。
+- **留给实机**：0.0006 是否还是偏晃，或者已经几乎看不出来；可调区间大约 **0.0004~0.0010**（0.0010 在 1600 宽下约 2.4px，是用例允许的上界）。
+
+## v0.2.90
+
+用户接着说：「**做水下渲染**」。v0.2.88 的水深只有 0.60m，玩家站到池底时眼睛仍在 **+1.24m**（水面 0.22m 以上），相机永远进不了水下——所以本版先把池子挖到 **3m** 并补上池壁/出口爬梯，再做相机入水后的后处理。
+
+- **池深 0.60 → 3.00m**：`WATER_DEPTH = 3.0`，`WATER_BASIN_TOP = WATER_SURFACE_Y - WATER_DEPTH =` **-2.78m**（不再写死 -0.38）。玩家站到池底时脚 -2.78m、眼睛（脚 +1.62m）-1.16m，比水面低 **1.38m**，水下效果真正会出现。
+- **池壁**：地面只有 0.50m 厚，3m 深的洞在地面以下那 2.28m 原本没有碰撞（玩家会横着走进地板下方的空腔）。`_build_water()` 新增四块 `WaterWall_North/South/West/East`（`_spawn_block()` 生成的深色 **StaticBody3D + BoxMesh + BoxShape3D**，有碰撞），从顶面 **-0.50m**（地板底面）填到 **-2.78m**（池底），向洞外延伸 0.5m、内表面与洞口边缘齐平，不占水面面积。池底浅于 -0.50m 时跳过这段（否则 `wall_height` 会变成负数、BoxMesh 报 `size < 0`）。
+- **池内爬梯**：北壁内表面加一架 `PoolLadder`（`Ladder` 类），高 `0.25 - (-2.78) =` **3.03m**、宽 0.7m，底=池底、顶=池沿顶面 0.25m，局部 +Z 朝池内（南）。玩家掉进 3m 深的池子后走到北壁、按 W/空格就能沿梯子爬回池沿——没有游泳/浮力，也不需要。
+- **新增 `scripts/underwater_effect.gd`**（`class_name UnderwaterEffect extends CanvasLayer`，layer **0**，位于 3D 与准星 layer 1 之间、失败层 20 / 暂停菜单 30 之下）：每帧取 `get_viewport().get_camera_3d()`，用 `Water.is_underwater(camera.global_position)` 判断（水面以下 + 池子 XZ 内；池外压低镜头不算）。状态翻转时：① 显示/隐藏 **`Tint`**（全屏 `ColorRect` + `scripts/shaders/underwater_overlay.gdshader`：screen texture 轻微折射、青蓝吸收、焦散亮斑、暗角，全部用 `TIME` 动）；② 把当前 `WorldEnvironment` 的 **13 项 `fog_*`** 存进字典，改成青蓝色雾（`FOG_COLOR (0.06, 0.32, 0.40)`、`FOG_DENSITY 0.16`、`fog_sky_affect 1`、指数雾），离开水面时逐项恢复。只在翻转那一帧写 Environment，不每帧重写。关卡 `_build_underwater()` 在 `_build_water()` 之后创建它，并把 `Water` / `WorldEnvironment` 直接传进去。
+- **`water.gd` 只加“水下查询”**：`surface_y()` 返回水面世界 y；`is_underwater(world_point, margin = 0)` 把点换到水面局部系，要求 `local.y < 0` 且 `|local.x| ≤ size.x/2`、`|local.z| ≤ size.y/2`。`Water` 进组 `water`，UnderwaterEffect 在没显式传引用时按组找。水面本身仍**没有碰撞、没有 CPU 每帧逻辑**。
+- **实测**（`build/.tmp-check/probe_water_anim_shot.gd/.tscn`，lavapipe + WSLg Wayland，1600×900）：水下机位 `cam.y=-1.0` → `is_underwater=true`、`effect=true`、`overlay=true`、`fog=true`、`density=0.16`；回到水面以上 → `effect=false`、`fog=false`。`water_under_wall.png`（水下北壁 + 爬梯 + 头顶水面线）、`water_under_up.png`（仰视水面背面）、`water_deep_overview.png`（池沿俯视）三张；水面动画同一机位隔 60 帧抽样像素差 **0.00473**。
+- **用例**：新增 `test/scene/test_underwater.gd` **2 条**（相机在水下且池内 → 覆盖层可见 + 雾打开/颜色密度正确；水面以上/池外不触发；回到水面以上逐项恢复；按组/父节点自动找 Water/Environment）。`test_chamber_01.gd` 水池测试改成 3m 水深、四块 `WaterWall_*` 顶/底、中心射线到 -2.78、水下 y=-1.5 往东射线命中 `WaterWall_East`、爬梯底/顶/朝向、玩家落水后相机低于水面且 `Underwater` 打开。`test_ladder.gd` 关卡梯子数 1→2，并新增 `test_the_pool_ladder_gets_the_player_out_of_the_deep_pool`（从池底中心只按 W，沿北壁爬梯爬出，最高 ≥ 0.22，离开梯子后站在池沿/地面上（`is_on_floor`））。全量 **341/3141**（场景 **280/1589**、单元 **61/1552**），21 个测试脚本。
+- **反向验证**：① `WAVE_AMPLITUDE` 0.025 → **0** → **1 红 / 3140**（`test_water` 的“波幅必须 >0”）；② 注释掉 `_build_underwater()` → **1 红 / 3137**（关卡里找不到 `Underwater`）；③ `WATER_DEPTH` 3.0 → **0.6** → **2 红 / 3108**（水深/井壁/相机水下两条；池浅时井壁按设计跳过）；④ `_apply_underwater_environment()` 开头直接 `return` → **1 红 / 3135**（雾没打开、也没恢复）；分别改回即 **341/3141 全绿**。
+- **包内探针**（`build/.tmp-check/probe_pack_v090.gd/.tscn`，未入库）：`version=0.2.90`；`Water` 位置 **(-14, 0.22, -6)** / size **(7.5, 5.5)** / `amplitude=0.025` / `speed=0.85` / shader 含 `TIME`；`is_underwater` 中心水下 **true**、水面以上 **false**、池外 **false**；`WaterBasin` 顶 **-2.78**、`depth=3.0`；`WaterWall_North/South/West/East` 全在、顶面 **-0.5**；`PoolLadder` 底 **-2.78** / 顶 **0.25** / 朝 **+Z**；玩家站到池底后 `feet=-2.78`、`cam=-1.16`、`under=true`、`effect=true`、`overlay=true`、`fog=true`、`density=0.16`。
+- **导出复核**：`build/platformer.exe` **109,199,408 字节**、md5 **`693970291876c8f097df19c6621e2b17`**（v0.2.88 是 109,187,048 / `323761b7…`，**+12,360 字节** = 两个 shader、`underwater_effect.gdc`/remap、水面 shader 化、3m 池壁/爬梯代码）；连导两次**逐位相同**；导出日志 **61** 个存储文件（v0.2.88 是 57）；`--main-pack` 跑 180 帧零脚本报错并打出 `platformer v0.2.90`；`strings` 里 `res://test/` = **0**、`tmp-check` = **0**，`water.gdc` / `underwater_effect.gdc` / `water_surface.gdshader` / `underwater_overlay.gdshader` 各 **2**。
+- **留给实机**：① 青蓝色调/雾密度/屏幕扭曲幅度是否合意（雾是全局的，水里水外切换时不能残留）；② 3m 池深掉下去再沿梯子爬出来的手感，池沿 0.25m 进出是否别扭；③ 水下屏幕层要采样一次 screen texture，实机上帧率有没有可见影响；④ 是否还需要游泳/浮力（本版明确没做，掉进深池只能走爬梯）。
+
+## v0.2.89
+
+用户要求：「**让水面动起来**」。v0.2.87/0.2.88 的水面是一块静态平面 + 一张静态噪声法线贴图，这一版把它换成 GPU 上的波形动画——**仍然不是流体模拟**，没有流动、浮力、游泳，也没有碰撞。
+
+- **`water.gd` 换材质**：`StandardMaterial3D` + `NoiseTexture2D(as_normal_map = true)` → **`ShaderMaterial` + `scripts/shaders/water_surface.gdshader`**；`PlaneMesh` 细分 **48×36**（7.5×5.5m 上约 0.16m 一格），顶点才有波形。节点仍是 `Node3D` + 一个 `Surface` 子节点，**没有 PhysicsBody3D / Area3D / CollisionShape3D，也没有 `_process` / `_physics_process` / Timer / AnimationPlayer**——动画全部在 shader 里。
+- **shader**：`render_mode blend_mix, depth_draw_never, cull_disabled, diffuse_burley, specular_schlick_ggx`。顶点位移 = **4 组不同方向/频率的正弦波**，总波幅 **0.025m**（水面 0.22 + 0.025 = 0.245m < 池沿 0.25m，水不会从沿上溢出来）；法线用同一个波高函数的**有限差分**（x/z 各走 5cm）算出，另加两组高频细碎涟漪；片元里做波峰偏亮/波谷偏深、菲涅尔天空色、以及一道与场景太阳同向的窄高光（`EMISSION`，`sun_direction = (0.27131, 0.717356, 0.641709)`，默认 `sun_glint 1.25`）。`cull_disabled` 双面：水下往上看到的是背面，法线翻转、颜色提亮并加一点青蓝自发光。`cast_shadow = OFF` 不变。
+- **API**：`material() -> ShaderMaterial`、`shader()`、`surface_y()`、`is_underwater(point, margin = 0)`；常量 `WAVE_AMPLITUDE / WAVE_SPEED / RIPPLE_STRENGTH / SUBDIVISIONS`；加入组 `water`（v0.2.90 的 UnderwaterEffect 用）。旧的 `NoiseTexture2D` 静态波纹贴图与 `UV_TILE` 删除。
+- **用例**：`test/scene/test_water.gd` 从 2 条改成 **3 条**：① 水平面/48×36 细分/材质必须是 `ShaderMaterial`/shader 含 `TIME` 与 `wave_height`/波幅 >0 且 <0.05（不高于池沿）/`cull_disabled` 双面/不投影；② `is_underwater` 在中心、边缘、水面以上、池外与 `margin` 下的判定；③ 无碰撞（射线穿过水面打到地板）+ **无 CPU 每帧逻辑**（没有 `_process`/`_physics_process`/Timer/AnimationPlayer）。池沿/池壁/爬梯属于关卡，见 `test_chamber_01`。
+- **实测**：真渲染（lavapipe + WSLg Wayland，1600×900，`build/.tmp-check/probe_water_anim_shot.tscn`）同一机位隔 **60 帧**抓两张 `water_anim_a.png` / `water_anim_b.png`，抽样像素平均差 **0.00473**（水面在动）；`water_deep_overview.png` 能看出水面沿池长方向的波带与太阳高光。shader 在 Vulkan/Mobile 下编译无报错。
+- **反向验证**：`WAVE_AMPLITUDE` 0.025 → **0** → **1 红 / 3140**（`test_water`，波幅必须 >0）；改回即全绿。
+- **导出**：v0.2.89 与 v0.2.90 同一次提交/导出，导出数据（109,199,408 B / `69397029…` / 61 个存储文件）记在 v0.2.90；水面 shader 在包内 `strings` 里各出现 **2** 次。
+- **留给实机**：波幅/频率/高光强度是否像水；`0.025m` 的波峰从池沿上能否看出起伏；低角度太阳高光会不会太亮或太窄。
 
 ## v0.2.88
 
