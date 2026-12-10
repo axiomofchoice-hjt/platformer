@@ -10,12 +10,12 @@ const MAX_SPEED = 8.6;
 const GROUND_ACCELERATION = 70;
 const AIR_ACCELERATION = 28;
 
-// 跳跃高度以角色身高为单位：一段跳 3 个身高，二段跳再增加 2 个身高。
+// 跳跃高度以角色身高为单位：一段跳 1.8 个身高，二段跳再增加 1.5 个身高。
 const GRAVITY_HOLDING = 23;
 const GRAVITY_FALLING = 30;
 const GRAVITY_RELEASED = 36;
-const JUMP_HEIGHT = PLAYER_HEIGHT * 3;
-const DOUBLE_JUMP_HEIGHT = PLAYER_HEIGHT * 2;
+const JUMP_HEIGHT = PLAYER_HEIGHT * 1.8;
+const DOUBLE_JUMP_HEIGHT = PLAYER_HEIGHT * 1.5;
 const JUMP_SPEED = Math.sqrt(2 * GRAVITY_HOLDING * JUMP_HEIGHT);
 const DOUBLE_JUMP_SPEED = Math.sqrt(2 * GRAVITY_HOLDING * DOUBLE_JUMP_HEIGHT);
 
@@ -106,12 +106,12 @@ export class Player {
 
     if (this.jumpBufferTimer > 0) {
       if (this.grounded || this.coyoteTimer > 0) {
-        this.performJump(JUMP_SPEED);
+        this.performJump(JUMP_SPEED, delta, jumpHeld);
         this.airJumps = 1;
         result.jumped = true;
       } else if (this.airJumps > 0) {
         this.airJumps -= 1;
-        this.performJump(DOUBLE_JUMP_SPEED);
+        this.performJump(DOUBLE_JUMP_SPEED, delta, jumpHeld);
         result.doubleJumped = true;
         this.squashX = 0.82;
         this.squashY = 1.19;
@@ -205,8 +205,10 @@ export class Player {
     }, new THREE.Vector3());
   }
 
-  private performJump(speed: number): void {
-    this.velocity.y = speed;
+  private performJump(speed: number, delta: number, jumpHeld: boolean): void {
+    // 抵消半隐式积分的首帧高度损失，让跳跃峰值贴近设计身高。
+    const ascentGravity = jumpHeld ? GRAVITY_HOLDING : GRAVITY_RELEASED;
+    this.velocity.y = speed + ascentGravity * delta * 0.5;
     this.grounded = false;
     this.coyoteTimer = 0;
     this.jumpBufferTimer = 0;
