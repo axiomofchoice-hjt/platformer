@@ -23,6 +23,12 @@ interface UiElements {
   timer: HTMLElement;
   resultTime: HTMLElement;
   resultFalls: HTMLElement;
+  pauseTime: HTMLElement;
+  pauseCheckpoint: HTMLElement;
+  pauseCheckpointTotal: HTMLElement;
+  pauseFalls: HTMLElement;
+  lockStatus: HTMLElement;
+  lockStatusText: HTMLElement;
   dragHint: HTMLElement;
   toast: HTMLElement;
   screenFlash: HTMLElement;
@@ -43,7 +49,16 @@ function formatTime(seconds: number): string {
   return `${String(minutes).padStart(2, '0')}:${String(remainder).padStart(2, '0')}`;
 }
 
+// Browsers refuse to re-lock the pointer right after the user presses Esc,
+// so re-locking is delayed until that cooldown has passed.
+const POINTER_LOCK_COOLDOWN_MS = 1200;
+const POINTER_LOCK_SETTLE_MS = 140;
+const POINTER_LOCK_COOLDOWN_MARGIN_MS = 80;
+const POINTER_LOCK_STATUS_DELAY_MS = 180;
+const ESCAPE_DUPLICATE_GUARD_MS = 50;
+
 export class Game {
+  private readonly canvas: HTMLCanvasElement;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
   private readonly camera: THREE.PerspectiveCamera;
@@ -77,7 +92,21 @@ export class Game {
   private readonly isMobile =
     window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
 
+  // Desktop-only mouse look: touch-capable devices keep the joystick instead.
+  private readonly isDesktop =
+    !this.isMobile && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+  private pointerLockFailed = false;
+  private pointerLockPauseAt = 0;
+  private pointerLockReadyAt = 0;
+  private pointerLockTimer = 0;
+  private pointerLockPending = false;
+  private pointerLockAttempting = false;
+  private lockStatusTimer = 0;
+
   constructor(canvas: HTMLCanvasElement) {
+    this.canvas = canvas;
+    document.body.classList.toggle('is-desktop', this.isDesktop);
+
     this.ui = {
       joystick: getElement('joystick'),
       joystickKnob: getElement('joystick-knob'),
@@ -94,6 +123,12 @@ export class Game {
       timer: getElement('timer'),
       resultTime: getElement('result-time'),
       resultFalls: getElement('result-falls'),
+      pauseTime: getElement('pause-time'),
+      pauseCheckpoint: getElement('pause-checkpoint'),
+      pauseCheckpointTotal: getElement('pause-checkpoint-total'),
+      pauseFalls: getElement('pause-falls'),
+      lockStatus: getElement('lock-status'),
+      lockStatusText: getElement('lock-status-text'),
       dragHint: getElement('drag-hint'),
       toast: getElement('toast'),
       screenFlash: getElement('screen-flash'),
@@ -129,6 +164,7 @@ export class Game {
     document.body.dataset.phase = 'menu';
     this.ui.checkpointCount.textContent = '0';
     this.ui.checkpointTotal.textContent = `/ ${this.world.totalCheckpoints}`;
+    this.ui.pauseCheckpointTotal.textContent = `/ ${this.world.totalCheckpoints}`;
     this.ui.timer.textContent = '00:00';
 
     this.bindEvents();
@@ -148,6 +184,9 @@ export class Game {
         state: () => ({
           phase: this.phase,
           portrait: this.isPortrait,
+          desktop: this.isDesktop,
+          pointerLocked: document.pointerLockElement === this.canvas,
+          yaw: this.cameraRig.yawAngle,
           position: this.player.position.toArray(),
           velocity: this.player.velocity.toArray(),
           grounded: this.player.isGrounded,
@@ -186,6 +225,17 @@ export class Game {
       void this.enterImmersive();
     });
 
+    // If the first lock request was refused, a click on the world can retry it.
+    this.canvas.addEventListener('pointerdown', () => {
+      if (
+        this.phase === 'playing' &&
+        this.isDesktop &&
+        document.pointerLockElement !== this.canvas
+      ) {
+        this.schedulePointerLock();
+      }
+    });
+
     window.addEventListener('resize', () => {
       window.clearTimeout(this.resizeTimer);
       this.resizeTimer = window.setTimeout(() => {
@@ -221,14 +271,41 @@ export class Game {
         this.pauseGame();
       }
     });
+
+    // Pointer lock swallows the Esc keydown, so losing the lock is the pause trigger.
+    document.addEventListener('pointerlockchange', this.onPointerLockChange);
+    document.addEventListener('pointerlockerror', this.onPointerLockError);
+
+    window.addEventListener('keydown', (event) => {
+      if (event.code !== 'Escape' || event.repeat) return;
+
+      if (this.phase === 'playing') {
+        event.preventDefault();
+        this.pauseGame();
+        return;
+      }
+
+      if (this.phase !== 'paused') return;
+
+      // Chrome suppresses the Esc that exits pointer lock, but other browsers
+      // may still deliver it just after pointerlockchange; ignore only that
+      // duplicate, not a deliberate second press.
+      if (performance.now() - this.pointerLockPauseAt < ESCAPE_DUPLICATE_GUARD_MS) return;
+
+      event.preventDefault();
+      this.resumeGame();
+    });
   }
 
   private setupDesktopNote(): void {
-    if (this.isMobile) return;
+    if (!this.isDesktop) return;
     const note = document.querySelector<HTMLElement>('.start-footnote');
     if (note) {
-      note.textContent = 'WASD 移动 · 空格跳跃 · 拖动鼠标旋转视角';
+      note.textContent = this.supportsPointerLock
+        ? 'WASD 移动 · 空格跳跃 · 移动鼠标转视角 · Esc 暂停 / 继续'
+        : 'WASD 移动 · 空格跳跃 · 按住鼠标拖动转视角 · Esc 暂停 / 继续';
     }
+    this.updateDragHintText();
   }
 
   private animate = (): void => {
@@ -355,11 +432,13 @@ export class Game {
     this.scene.updateMatrixWorld(true);
     this.cameraRig.reset(this.player.position, this.world.cameraBlockers, 0.08);
     this.setPhase('playing');
+    this.schedulePointerLock();
     this.showDragHint();
   }
 
   private pauseGame(): void {
     if (this.phase !== 'playing') return;
+    this.updatePauseStats();
     this.setPhase('paused');
     this.input.clear();
   }
@@ -367,6 +446,7 @@ export class Game {
   private resumeGame(): void {
     if (this.phase !== 'paused') return;
     this.setPhase('playing');
+    this.schedulePointerLock(POINTER_LOCK_SETTLE_MS);
     this.showDragHint();
   }
 
@@ -397,6 +477,165 @@ export class Game {
     );
   }
 
+  private updatePauseStats(): void {
+    this.ui.pauseTime.textContent = formatTime(this.playTime);
+    this.ui.pauseCheckpoint.textContent = String(this.lastCheckpoint + 1);
+    this.ui.pauseFalls.textContent = String(this.fallCount);
+  }
+
+  private get supportsPointerLock(): boolean {
+    return typeof this.canvas.requestPointerLock === 'function';
+  }
+
+  private requestPointerLock(): void {
+    if (!this.isDesktop || !this.supportsPointerLock) return;
+    if (document.pointerLockElement === this.canvas) return;
+
+    try {
+      const result = this.canvas.requestPointerLock() as unknown;
+      if (result instanceof Promise) {
+        void result.catch(() => this.onPointerLockError());
+      }
+    } catch {
+      this.onPointerLockError();
+    }
+  }
+
+  private releasePointerLock(): void {
+    if (document.pointerLockElement === this.canvas) {
+      this.pointerLockReadyAt = performance.now() + POINTER_LOCK_COOLDOWN_MS;
+      document.exitPointerLock();
+    }
+  }
+
+  private schedulePointerLock(minDelay = 0): void {
+    if (!this.isDesktop || !this.supportsPointerLock) return;
+
+    window.clearTimeout(this.pointerLockTimer);
+    this.pointerLockTimer = 0;
+
+    const cooldownRemaining = Math.max(0, this.pointerLockReadyAt - performance.now());
+    const wait = Math.max(
+      minDelay,
+      cooldownRemaining > 0 ? cooldownRemaining + POINTER_LOCK_COOLDOWN_MARGIN_MS : 0,
+    );
+
+    this.pointerLockAttempting = true;
+    this.pointerLockPending = wait > 250;
+    this.pointerLockTimer = window.setTimeout(() => {
+      this.pointerLockTimer = 0;
+      this.pointerLockPending = false;
+      if (this.phase === 'playing' && !this.isPortrait) {
+        this.requestPointerLock();
+      } else {
+        this.pointerLockAttempting = false;
+      }
+      this.updateDragHintText();
+      this.updateLockStatus();
+    }, wait);
+
+    this.updateDragHintText();
+    this.updateLockStatus();
+  }
+
+  private readonly onPointerLockChange = (): void => {
+    const locked = document.pointerLockElement === this.canvas;
+    document.body.classList.toggle('is-pointer-locked', locked);
+
+    if (locked) {
+      window.clearTimeout(this.pointerLockTimer);
+      this.pointerLockTimer = 0;
+      this.pointerLockPending = false;
+      this.pointerLockFailed = false;
+      this.pointerLockAttempting = false;
+    } else {
+      const now = performance.now();
+      this.pointerLockReadyAt = now + POINTER_LOCK_COOLDOWN_MS;
+      this.pointerLockAttempting = false;
+      if (this.phase === 'playing') {
+        this.pointerLockPauseAt = now;
+        // Esc releases the lock before the page sees the keydown.
+        this.pauseGame();
+      }
+    }
+
+    this.updateDragHintText();
+    this.updateLockStatus();
+  };
+
+  private readonly onPointerLockError = (): void => {
+    if (!this.isDesktop) return;
+    this.pointerLockAttempting = false;
+    this.pointerLockFailed = true;
+    this.updateDragHintText();
+    this.updateLockStatus();
+  };
+
+  private updateDragHintText(): void {
+    const label = this.ui.dragHint.querySelector<HTMLElement>('span');
+    if (!label) return;
+
+    if (!this.isDesktop) {
+      label.textContent = '拖动空白处 · 旋转视角';
+    } else if (this.pointerLockPending) {
+      label.textContent = '可按住拖动临时转视角 · Esc 暂停';
+    } else if (this.pointerLockFailed || !this.supportsPointerLock) {
+      label.textContent = '按住拖动 · 旋转视角 · Esc 暂停';
+    } else {
+      label.textContent = '移动鼠标 · 转视角 · Esc 暂停';
+    }
+  }
+
+  private updateLockStatus(): void {
+    if (!this.isDesktop) return;
+
+    const locked = document.pointerLockElement === this.canvas;
+    const shouldShow = this.phase === 'playing' && !locked && !this.isPortrait;
+
+    window.clearTimeout(this.lockStatusTimer);
+    this.lockStatusTimer = 0;
+
+    if (!shouldShow) {
+      this.ui.lockStatus.classList.remove('is-visible');
+      document.body.classList.remove('is-waiting-lock');
+      return;
+    }
+
+    if (this.pointerLockAttempting) {
+      this.ui.lockStatusText.textContent = '等待鼠标锁定…';
+    } else if (!this.supportsPointerLock) {
+      this.ui.lockStatusText.textContent = '鼠标锁定不可用 · 按住拖动转视角';
+    } else if (this.pointerLockFailed) {
+      this.ui.lockStatusText.textContent = '鼠标未锁定 · 点击画面重试';
+    } else {
+      this.ui.lockStatusText.textContent = '等待鼠标锁定…';
+    }
+
+    const show = (): void => {
+      this.lockStatusTimer = 0;
+      if (this.phase === 'playing' && document.pointerLockElement !== this.canvas) {
+        this.ui.lockStatus.classList.add('is-visible');
+        document.body.classList.add('is-waiting-lock');
+      }
+    };
+
+    if (this.ui.lockStatus.classList.contains('is-visible')) {
+      document.body.classList.add('is-waiting-lock');
+      return;
+    }
+
+    const delay =
+      this.pointerLockFailed || !this.supportsPointerLock
+        ? 0
+        : POINTER_LOCK_STATUS_DELAY_MS;
+
+    if (delay === 0) {
+      show();
+    } else {
+      this.lockStatusTimer = window.setTimeout(show, delay);
+    }
+  }
+
   private setPhase(phase: Phase): void {
     this.phase = phase;
     document.body.dataset.phase = phase;
@@ -405,11 +644,18 @@ export class Game {
     if (phase !== 'playing') {
       this.ui.dragHint.classList.remove('is-visible');
       this.input.clear();
+      window.clearTimeout(this.pointerLockTimer);
+      this.pointerLockTimer = 0;
+      this.pointerLockPending = false;
+      this.pointerLockAttempting = false;
+      this.releasePointerLock();
     }
+    this.updateLockStatus();
   }
 
   private showDragHint(): void {
     window.clearTimeout(this.hintTimer);
+    this.updateDragHintText();
     this.ui.dragHint.classList.remove('is-visible');
     // Restart the one-shot CSS animation.
     void this.ui.dragHint.offsetWidth;
@@ -452,6 +698,7 @@ export class Game {
       this.input.clear();
     }
     this.updateFullscreenButton();
+    this.updateLockStatus();
   }
 
   private updateFullscreenButton(): void {

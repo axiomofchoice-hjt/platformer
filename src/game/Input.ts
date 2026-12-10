@@ -12,6 +12,8 @@ const MOVEMENT_CODES = new Set([
 ]);
 
 const CAMERA_SENSITIVITY = 0.0048;
+const POINTER_LOCK_SENSITIVITY = 0.0024;
+const MAX_LOOK_DELTA = 90;
 
 export class Input {
   private readonly keys = new Set<string>();
@@ -70,8 +72,18 @@ export class Input {
     this.clear();
   };
 
+  private readonly onMouseMove = (event: MouseEvent): void => {
+    if (!this.enabled || document.pointerLockElement !== this.canvas) return;
+    const dx = THREE.MathUtils.clamp(event.movementX, -MAX_LOOK_DELTA, MAX_LOOK_DELTA);
+    const dy = THREE.MathUtils.clamp(event.movementY, -MAX_LOOK_DELTA, MAX_LOOK_DELTA);
+    this.cameraDelta.x += dx * POINTER_LOCK_SENSITIVITY;
+    this.cameraDelta.y += dy * POINTER_LOCK_SENSITIVITY;
+  };
+
   private readonly onCanvasPointerDown = (event: PointerEvent): void => {
     if (!this.enabled) return;
+    // In pointer lock the cursor is captured for mouse look; don't start a drag.
+    if (document.pointerLockElement === this.canvas) return;
     if (event.pointerType === 'mouse' && event.button !== 0) return;
     if (this.cameraPointerId !== null) return;
 
@@ -83,6 +95,7 @@ export class Input {
   };
 
   private readonly onCanvasPointerMove = (event: PointerEvent): void => {
+    if (document.pointerLockElement === this.canvas) return;
     if (event.pointerId !== this.cameraPointerId) return;
     const dx = event.clientX - this.lastCameraX;
     const dy = event.clientY - this.lastCameraY;
@@ -168,6 +181,7 @@ export class Input {
     window.addEventListener('keydown', this.onKeyDown, { passive: false });
     window.addEventListener('keyup', this.onKeyUp, { passive: false });
     window.addEventListener('blur', this.onWindowBlur);
+    document.addEventListener('mousemove', this.onMouseMove);
 
     canvas.addEventListener('pointerdown', this.onCanvasPointerDown);
     canvas.addEventListener('pointermove', this.onCanvasPointerMove);
