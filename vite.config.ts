@@ -1,8 +1,9 @@
 import { defineConfig } from 'vite';
 
-export default defineConfig({
-  // GitHub Pages 项目站点地址是 /platformer/，本地 dev 与 preview 不受影响。
-  base: '/platformer/',
+// 本地 dev 用根路径 / 方便测试；生产构建走 GitHub Pages 的项目站点路径 /platformer/。
+// 想在本地按根路径预览生产构建：BASE_PATH=/ npm run build && npm run preview
+export default defineConfig(({ command }) => ({
+  base: process.env.BASE_PATH ?? (command === 'build' ? '/platformer/' : '/'),
   server: {
     host: '0.0.0.0',
     port: 5173,
@@ -11,4 +12,4 @@ export default defineConfig({
     target: 'es2020',
     chunkSizeWarningLimit: 700,
   },
-});
+}));
