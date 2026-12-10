@@ -120,12 +120,26 @@
           </div>
         </div>
 
-        <button class="primary-button" id="start-button" type="button">
-          <span>开始跳跃</span>
-          <span class="button-arrow" aria-hidden="true">
-            <svg viewBox="0 0 24 24"><path d="M5 12h13M13 6l6 6-6 6" /></svg>
-          </span>
-        </button>
+        <div class="start-actions">
+          <button class="primary-button" id="start-button" type="button">
+            <span>开始跳跃</span>
+            <span class="button-arrow" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M5 12h13M13 6l6 6-6 6" /></svg>
+            </span>
+          </button>
+          <button
+            class="fullscreen-button"
+            id="fullscreen-button"
+            type="button"
+            aria-label="仅进入全屏，不开始游戏"
+            title="仅进入全屏，不开始游戏"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" />
+            </svg>
+            <span>全屏</span>
+          </button>
+        </div>
         <p class="start-footnote">建议横屏游玩 · 支持双段跳</p>
       </div>
       <div class="start-side" aria-hidden="true">

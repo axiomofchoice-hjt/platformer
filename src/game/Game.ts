@@ -13,6 +13,7 @@ interface UiElements {
   jumpButton: HTMLButtonElement;
   pauseButton: HTMLButtonElement;
   startButton: HTMLButtonElement;
+  fullscreenButton: HTMLButtonElement;
   resumeButton: HTMLButtonElement;
   restartButton: HTMLButtonElement;
   replayButton: HTMLButtonElement;
@@ -83,6 +84,7 @@ export class Game {
       jumpButton: getElement('jump-button'),
       pauseButton: getElement('pause-button'),
       startButton: getElement('start-button'),
+      fullscreenButton: getElement('fullscreen-button'),
       resumeButton: getElement('resume-button'),
       restartButton: getElement('restart-button'),
       replayButton: getElement('replay-button'),
@@ -133,6 +135,7 @@ export class Game {
 
     this.bindEvents();
     this.handleViewportChange();
+    this.updateFullscreenButton();
     this.setupDesktopNote();
 
     this.lastFrameTime = performance.now();
@@ -168,6 +171,9 @@ export class Game {
       void this.enterImmersive();
       this.startRun();
     });
+    this.ui.fullscreenButton.addEventListener('click', () => {
+      void this.enterFullscreenOnly();
+    });
     this.ui.pauseButton.addEventListener('click', () => this.pauseGame());
     this.ui.resumeButton.addEventListener('click', () => this.resumeGame());
     this.ui.restartButton.addEventListener('click', () => {
@@ -202,6 +208,14 @@ export class Game {
         window.setTimeout(() => this.handleViewportChange(), 120);
       });
     }
+
+    document.addEventListener('fullscreenchange', () => {
+      this.updateFullscreenButton();
+      window.setTimeout(() => {
+        this.resize();
+        this.handleViewportChange();
+      }, 120);
+    });
 
     document.addEventListener('visibilitychange', () => {
       if (document.hidden && this.phase === 'playing') {
@@ -374,6 +388,7 @@ export class Game {
   private setPhase(phase: Phase): void {
     this.phase = phase;
     document.body.dataset.phase = phase;
+    this.updateFullscreenButton();
     this.input.setEnabled(phase === 'playing' && !this.isPortrait);
     if (phase !== 'playing') {
       this.ui.dragHint.classList.remove('is-visible');
@@ -424,6 +439,47 @@ export class Game {
     if (portrait) {
       this.input.clear();
     }
+    this.updateFullscreenButton();
+  }
+
+  private updateFullscreenButton(): void {
+    const supported = typeof document.documentElement.requestFullscreen === 'function';
+    const shouldShow =
+      supported && !this.isPortrait && !document.fullscreenElement && this.phase === 'menu';
+    this.ui.fullscreenButton.hidden = !shouldShow;
+  }
+
+  private async enterFullscreenOnly(): Promise<void> {
+    if (document.fullscreenElement) return;
+    try {
+      if (typeof document.documentElement.requestFullscreen !== 'function') {
+        this.showToast('当前浏览器不支持全屏');
+        return;
+      }
+      await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+    } catch {
+      this.showToast('当前浏览器未允许全屏');
+      return;
+    }
+
+    if (this.isMobile) {
+      try {
+        const orientation = screen.orientation as ScreenOrientation & {
+          lock?: (orientation: 'landscape') => Promise<void>;
+        };
+        if (orientation?.lock) {
+          await orientation.lock('landscape');
+        }
+      } catch {
+        // Orientation locking is optional; the game already works in landscape.
+      }
+    }
+
+    this.updateFullscreenButton();
+    window.setTimeout(() => {
+      this.resize();
+      this.handleViewportChange();
+    }, 180);
   }
 
   private async enterImmersive(): Promise<void> {

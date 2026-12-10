@@ -805,6 +805,61 @@ body[data-phase='victory'] .victory-screen {
   stroke-linejoin: round;
 }
 
+.start-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.fullscreen-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 104px;
+  min-height: 52px;
+  padding: 0 16px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 15px;
+  color: rgba(255, 251, 240, 0.92);
+  background: rgba(255, 253, 246, 0.1);
+  box-shadow:
+    0 5px 18px rgba(7, 31, 47, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  backdrop-filter: blur(14px) saturate(130%);
+  -webkit-backdrop-filter: blur(14px) saturate(130%);
+  font-size: clamp(13px, 1.9vh, 14px);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  transition: transform 0.14s ease, background 0.14s ease, border-color 0.14s ease;
+}
+
+.fullscreen-button:hover {
+  color: #fffdf5;
+  background: rgba(255, 253, 246, 0.17);
+  border-color: rgba(255, 255, 255, 0.38);
+}
+
+.fullscreen-button:active {
+  transform: translateY(2px);
+  background: rgba(255, 253, 246, 0.08);
+}
+
+.fullscreen-button[hidden] {
+  display: none;
+}
+
+.fullscreen-button svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 .primary-button {
   position: relative;
   display: inline-flex;
@@ -1378,7 +1433,8 @@ body:not([data-phase='menu']) .build-tag {
     padding: 5px 8px;
   }
 
-  .primary-button {
+  .primary-button,
+  .fullscreen-button {
     min-height: 46px;
   }
 
