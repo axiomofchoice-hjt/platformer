@@ -13,7 +13,7 @@ const AIR_ACCELERATION = 28;
 // 跳跃高度以角色身高为单位：一段跳 1.5 个身高，二段跳再增加 1.2 个身高。
 const GRAVITY_HOLDING = 30;
 const GRAVITY_FALLING = 38;
-const GRAVITY_RELEASED = 44;
+const GRAVITY_RELEASED = 40;
 const JUMP_HEIGHT = PLAYER_HEIGHT * 1.5;
 const DOUBLE_JUMP_HEIGHT = PLAYER_HEIGHT * 1.2;
 const JUMP_SPEED = Math.sqrt(2 * GRAVITY_HOLDING * JUMP_HEIGHT);
