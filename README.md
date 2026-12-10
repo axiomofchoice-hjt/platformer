@@ -31,13 +31,9 @@ WASD / 方向键移动，空格跳跃，按住鼠标拖动旋转视角。
 
 推送到 `master` 会自动构建并发布到 `gh-pages` 分支（见 `.github/workflows/deploy.yml`），站点地址是 <https://axiomofchoice-hjt.github.io/platformer/>。
 
-首次发布前，在仓库 **Settings → Pages** 把 Source 选成 `Deploy from a branch`、分支 `gh-pages` / 根目录即可。构建 `base` 固定为 `/platformer/`，和这个项目站点路径一致。
+首次发布前，在仓库 **Settings → Pages** 把 Source 选成 `Deploy from a branch`、分支 `gh-pages` / 根目录即可。
 
-`npm run dev` 默认走根路径 `/`，本地照常访问。想按根路径预览生产构建，加一个环境变量：
-
-```bash
-BASE_PATH=/ npm run build && npm run preview
-```
+Vite 的 `base` 由环境变量 `BASE_PATH` 决定，默认 `/`，本地不用管。workflow 构建时传 `BASE_PATH=/platformer/`（config 不会硬编码部署路径），和这个项目站点路径一致。
 
 ## 手机适配
 

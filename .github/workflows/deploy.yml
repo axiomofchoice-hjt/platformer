@@ -29,6 +29,9 @@ jobs:
         run: npm ci
 
       - name: Build
+        env:
+          # 站点挂在 /platformer/ 下，Vite 的 base 从这里来。
+          BASE_PATH: /platformer/
         run: npm run build
 
       # Pages 默认走 Jekyll，关掉它，否则下划线开头的文件会被吞掉。
