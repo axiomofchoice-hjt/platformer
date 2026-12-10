@@ -59,10 +59,18 @@ const PLATFORM_SPECS: PlatformSpec[] = [
   { x: -9.4, z: -45.0, top: 5.0, width: 4.8, depth: 4.8, thickness: 1.3 },
   { x: 2.2, z: -54.0, top: 5.9, width: 5.8, depth: 5.8, thickness: 1.4 },
   { x: 13.6, z: -55.6, top: 5.2, width: 4.6, depth: 4.6, thickness: 1.3 },
-  { x: 3.8, z: -67.0, top: 6.3, width: 7.0, depth: 7.0, thickness: 1.6 },
-  // 最后一跳：两块平台边缘正好相隔 16 m（-70.5 → -86.5），用来试最大跳距。
-  { x: 3.8, z: -89.0, top: 6.3, width: 5.0, depth: 5.0, thickness: 1.4, final: true },
+  { x: 3.8, z: -67.0, top: 6.3, width: 7.0, depth: 7.0, thickness: 1.6, final: true },
 ];
+
+// 起点岛左边 16 m 的试跳平台：岛边缘 (-8.8) 到平台边缘 (-24.8)，和岛同高。
+const TEST_PLATFORM: PlatformSpec = {
+  x: -27.3,
+  z: 0,
+  top: 0,
+  width: 5.0,
+  depth: 5.0,
+  thickness: 1.4,
+};
 
 const STAR_SPECS: StarSpec[] = PLATFORM_SPECS.slice(0, 6).map((spec) => ({
   x: spec.x,
@@ -476,6 +484,7 @@ export class World {
       const platform = this.createPlatform(spec, index);
       this.group.add(platform);
     });
+    this.group.add(this.createPlatform(TEST_PLATFORM, 0));
   }
 
   private createPlatform(spec: PlatformSpec, index: number): THREE.Group {
