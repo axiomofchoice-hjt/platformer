@@ -319,7 +319,7 @@ body.portrait .lock-status {
   stroke-linejoin: round;
 }
 
-.hud-pause {
+.hud-icon-button {
   width: 38px;
   height: 38px;
   display: grid;
@@ -334,15 +334,50 @@ body.portrait .lock-status {
   transition: transform 0.16s ease, background 0.16s ease;
 }
 
-.hud-pause:active {
+.hud-icon-button:active {
   transform: scale(0.92);
   background: rgba(15, 48, 68, 0.65);
 }
 
-.hud-pause svg {
+.hud-icon-button svg {
   width: 18px;
   height: 18px;
   fill: rgba(255, 250, 238, 0.92);
+}
+
+.hud-sound .sound-wave,
+.hud-sound .sound-cross {
+  fill: none;
+  stroke: rgba(255, 250, 238, 0.92);
+  stroke-width: 1.7;
+  stroke-linecap: round;
+}
+
+.hud-sound .sound-off {
+  display: none;
+}
+
+.hud-sound.is-muted .sound-on {
+  display: none;
+}
+
+.hud-sound.is-muted .sound-off {
+  display: block;
+}
+
+.hud-sound.is-muted svg {
+  fill: rgba(255, 250, 238, 0.55);
+}
+
+.hud-sound.is-muted .sound-cross {
+  stroke: rgba(255, 250, 238, 0.7);
+}
+
+.menu-sound {
+  position: absolute;
+  z-index: 3;
+  top: var(--safe-top);
+  right: var(--safe-right);
 }
 
 /* --------------------------------------------------------------------------
@@ -1527,7 +1562,7 @@ body:not([data-phase='menu']) .build-tag {
     font-size: 11px;
   }
 
-  .hud-pause {
+  .hud-icon-button {
     width: 34px;
     height: 34px;
   }

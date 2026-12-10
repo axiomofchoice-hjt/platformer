@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { Audio } from './Audio';
 import { CameraRig } from './CameraRig';
 import { Effects } from './Effects';
 import { Input } from './Input';
@@ -12,6 +13,8 @@ interface UiElements {
   joystickKnob: HTMLElement;
   jumpButton: HTMLButtonElement;
   pauseButton: HTMLButtonElement;
+  soundButton: HTMLButtonElement;
+  menuSoundButton: HTMLButtonElement;
   startButton: HTMLButtonElement;
   fullscreenButton: HTMLButtonElement;
   resumeButton: HTMLButtonElement;
@@ -67,6 +70,7 @@ export class Game {
   private readonly input: Input;
   private readonly effects: Effects;
   private readonly cameraRig: CameraRig;
+  private readonly audio = new Audio();
   private readonly ui: UiElements;
   private lastFrameTime = 0;
 
@@ -112,6 +116,8 @@ export class Game {
       joystickKnob: getElement('joystick-knob'),
       jumpButton: getElement('jump-button'),
       pauseButton: getElement('pause-button'),
+      soundButton: getElement('sound-button'),
+      menuSoundButton: getElement('menu-sound-button'),
       startButton: getElement('start-button'),
       fullscreenButton: getElement('fullscreen-button'),
       resumeButton: getElement('resume-button'),
@@ -166,6 +172,7 @@ export class Game {
     this.ui.checkpointTotal.textContent = `/ ${this.world.totalCheckpoints}`;
     this.ui.pauseCheckpointTotal.textContent = `/ ${this.world.totalCheckpoints}`;
     this.ui.timer.textContent = '00:00';
+    this.updateSoundButton();
 
     this.bindEvents();
     this.handleViewportChange();
@@ -213,6 +220,13 @@ export class Game {
       void this.enterFullscreenOnly();
     });
     this.ui.pauseButton.addEventListener('click', () => this.pauseGame());
+    const toggleSound = (): void => {
+      this.audio.unlock();
+      this.audio.toggleMuted();
+      this.updateSoundButton();
+    };
+    this.ui.soundButton.addEventListener('click', toggleSound);
+    this.ui.menuSoundButton.addEventListener('click', toggleSound);
     this.ui.resumeButton.addEventListener('click', () => this.resumeGame());
     this.ui.restartButton.addEventListener('click', () => {
       this.startRun();
@@ -277,6 +291,12 @@ export class Game {
     document.addEventListener('pointerlockerror', this.onPointerLockError);
 
     window.addEventListener('keydown', (event) => {
+      if (event.code === 'KeyM' && !event.repeat) {
+        event.preventDefault();
+        toggleSound();
+        return;
+      }
+
       if (event.code !== 'Escape' || event.repeat) return;
 
       if (this.phase === 'playing') {
@@ -302,8 +322,8 @@ export class Game {
     const note = document.querySelector<HTMLElement>('.start-footnote');
     if (note) {
       note.textContent = this.supportsPointerLock
-        ? 'WASD 移动 · 空格跳跃 · 移动鼠标转视角 · Esc 暂停 / 继续'
-        : 'WASD 移动 · 空格跳跃 · 按住鼠标拖动转视角 · Esc 暂停 / 继续';
+        ? 'WASD 移动 · 空格跳跃 · 移动鼠标转视角 · M 静音 · Esc 暂停 / 继续'
+        : 'WASD 移动 · 空格跳跃 · 按住鼠标拖动转视角 · M 静音 · Esc 暂停 / 继续';
     }
     this.updateDragHintText();
   }
@@ -363,12 +383,19 @@ export class Game {
 
     if (result.jumped) {
       this.effects.jumpDust(this.player.position);
+      this.audio.jump();
     }
     if (result.doubleJumped) {
       this.effects.jumpDust(this.player.position, true);
+      this.audio.doubleJump();
     }
-    if (result.landed && result.landingSpeed > 3) {
-      this.effects.landingDust(this.player.position, result.landingSpeed);
+    if (result.landed) {
+      if (result.landingSpeed > 1.5) {
+        this.audio.land(result.landingSpeed);
+      }
+      if (result.landingSpeed > 3) {
+        this.effects.landingDust(this.player.position, result.landingSpeed);
+      }
     }
     if (result.footstep) {
       this.effects.runDust(this.player.position);
@@ -383,6 +410,7 @@ export class Game {
       this.ui.checkpointCount.textContent = String(checkpoint + 1);
       const flag = this.world.checkpoints[checkpoint];
       this.effects.checkpointBurst(flag.position);
+      this.audio.checkpoint();
       if (checkpoint + 1 === this.world.totalCheckpoints) {
         this.showToast('检查点已点亮 · 云门就在前面');
       } else {
@@ -413,6 +441,7 @@ export class Game {
   }
 
   private startRun(): void {
+    this.audio.unlock();
     this.goalReached = false;
     this.playTime = 0;
     this.lastTimerSecond = -1;
@@ -454,6 +483,8 @@ export class Game {
     if (this.goalReached) return;
     this.goalReached = true;
     this.effects.victoryBurst(this.world.goalPosition);
+    this.audio.unlock();
+    this.audio.victory();
     this.ui.resultTime.textContent = formatTime(this.playTime);
     this.ui.resultFalls.textContent = String(this.fallCount);
     this.setPhase('victory');
@@ -706,6 +737,17 @@ export class Game {
     const shouldShow =
       supported && !this.isPortrait && !document.fullscreenElement && this.phase === 'menu';
     this.ui.fullscreenButton.hidden = !shouldShow;
+  }
+
+  private updateSoundButton(): void {
+    const muted = this.audio.isMuted;
+    const label = muted ? '开启音效' : '关闭音效';
+    for (const button of [this.ui.soundButton, this.ui.menuSoundButton]) {
+      button.classList.toggle('is-muted', muted);
+      button.setAttribute('aria-pressed', String(muted));
+      button.setAttribute('aria-label', label);
+      button.title = label;
+    }
   }
 
   private async enterFullscreenOnly(): Promise<void> {

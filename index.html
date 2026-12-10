@@ -67,7 +67,25 @@
           </svg>
           <span id="timer">00:00</span>
         </div>
-        <button class="hud-pause" id="pause-button" type="button" aria-label="暂停游戏" aria-keyshortcuts="Escape">
+        <button
+          class="hud-icon-button hud-sound"
+          id="sound-button"
+          type="button"
+          aria-label="关闭音效"
+          aria-pressed="false"
+          title="关闭音效"
+        >
+          <svg class="sound-on" viewBox="0 0 24 24" aria-hidden="true">
+            <path class="sound-body" d="M4.4 9.4h3.2L12 5.2v13.6L7.6 14.6H4.4z" />
+            <path class="sound-wave" d="M15.4 9.2a4 4 0 0 1 0 5.6" />
+            <path class="sound-wave" d="M18 6.6a7.6 7.6 0 0 1 0 10.8" />
+          </svg>
+          <svg class="sound-off" viewBox="0 0 24 24" aria-hidden="true">
+            <path class="sound-body" d="M4.4 9.4h3.2L12 5.2v13.6L7.6 14.6H4.4z" />
+            <path class="sound-cross" d="M15.6 9.8l4.2 4.4M19.8 9.8l-4.2 4.4" />
+          </svg>
+        </button>
+        <button class="hud-icon-button hud-pause" id="pause-button" type="button" aria-label="暂停游戏" aria-keyshortcuts="Escape">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <rect x="6.5" y="5" width="4" height="14" rx="1.4" />
             <rect x="13.5" y="5" width="4" height="14" rx="1.4" />
@@ -122,6 +140,24 @@
     <!-- 开始界面 -->
     <section class="screen start-screen" id="start-screen" aria-label="游戏开始">
       <div class="start-glow" aria-hidden="true"></div>
+      <button
+        class="hud-icon-button hud-sound menu-sound"
+        id="menu-sound-button"
+        type="button"
+        aria-label="关闭音效"
+        aria-pressed="false"
+        title="关闭音效"
+      >
+        <svg class="sound-on" viewBox="0 0 24 24" aria-hidden="true">
+          <path class="sound-body" d="M4.4 9.4h3.2L12 5.2v13.6L7.6 14.6H4.4z" />
+          <path class="sound-wave" d="M15.4 9.2a4 4 0 0 1 0 5.6" />
+          <path class="sound-wave" d="M18 6.6a7.6 7.6 0 0 1 0 10.8" />
+        </svg>
+        <svg class="sound-off" viewBox="0 0 24 24" aria-hidden="true">
+          <path class="sound-body" d="M4.4 9.4h3.2L12 5.2v13.6L7.6 14.6H4.4z" />
+          <path class="sound-cross" d="M15.6 9.8l4.2 4.4M19.8 9.8l-4.2 4.4" />
+        </svg>
+      </button>
       <div class="start-content">
         <div class="eyebrow"><span class="status-dot"></span> CLOUDTOP ADVENTURE · LEVEL 01</div>
         <h1>platform<span>er</span></h1>
