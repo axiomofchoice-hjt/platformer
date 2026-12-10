@@ -27,6 +27,12 @@ npm run dev
 
 WASD / 方向键移动，空格跳跃，按住鼠标拖动旋转视角。
 
+### 部署
+
+推送到 `master` 会自动构建并发布到 `gh-pages` 分支（见 `.github/workflows/deploy.yml`），站点地址是 <https://axiomofchoice-hjt.github.io/platformer/>。
+
+首次发布前，在仓库 **Settings → Pages** 把 Source 选成 `Deploy from a branch`、分支 `gh-pages` / 根目录即可。构建 `base` 固定为 `/platformer/`，和这个项目站点路径一致。
+
 ## 手机适配
 
 - 横屏检测 + 旋转提示，并尝试在用户点击后进入全屏、锁定横屏（浏览器支持时）。
