@@ -114,7 +114,7 @@ export class Game {
     this.renderer.shadowMap.enabled = !lowQuality;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
 
-    this.camera = new THREE.PerspectiveCamera(58, 1, 0.1, 420);
+    this.camera = new THREE.PerspectiveCamera(60, 1, 0.1, 420);
     this.world = new World(this.scene);
     this.player = new Player();
     this.player.teleport(this.world.spawnPoint, Math.PI);
@@ -324,7 +324,8 @@ export class Game {
     if (!this.goalReached) {
       const dx = this.player.position.x - this.world.goalPosition.x;
       const dz = this.player.position.z - this.world.goalPosition.z;
-      if (dx * dx + dz * dz < 1.4 * 1.4 && this.player.position.y > 3.0) {
+      const dy = this.player.position.y - this.world.goalPosition.y;
+      if (dx * dx + dz * dz < 1.9 * 1.9 && dy > -0.4 && dy < 2.0) {
         this.winGame();
       }
     }

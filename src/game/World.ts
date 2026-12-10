@@ -49,7 +49,26 @@ interface StarSpec {
   z: number;
 }
 
-const ISLAND_RADIUS = 7.1;
+const ISLAND_RADIUS = 8.8;
+
+// 平台整体放大，跳跃间距按「奔跑 + 3 身高一段跳」重新排布。
+const PLATFORM_SPECS: PlatformSpec[] = [
+  { x: 0, z: -15.8, top: 1.3, width: 5.6, depth: 5.6, thickness: 1.3 },
+  { x: -10.2, z: -25.8, top: 2.6, width: 5.0, depth: 5.0, thickness: 1.3 },
+  { x: 1.4, z: -35.0, top: 3.9, width: 5.2, depth: 5.2, thickness: 1.3 },
+  { x: -9.4, z: -45.0, top: 5.0, width: 4.8, depth: 4.8, thickness: 1.3 },
+  { x: 2.2, z: -54.0, top: 5.9, width: 5.8, depth: 5.8, thickness: 1.4 },
+  { x: 13.6, z: -55.6, top: 5.2, width: 4.6, depth: 4.6, thickness: 1.3 },
+  { x: 3.8, z: -67.0, top: 6.3, width: 7.0, depth: 7.0, thickness: 1.6, final: true },
+];
+
+const STAR_SPECS: StarSpec[] = PLATFORM_SPECS.slice(0, 6).map((spec) => ({
+  x: spec.x,
+  y: spec.top + 1.15,
+  z: spec.z,
+}));
+
+const GOAL_SPEC = PLATFORM_SPECS[PLATFORM_SPECS.length - 1];
 
 function mulberry32(seed: number): () => number {
   let value = seed >>> 0;
@@ -115,8 +134,8 @@ export class World {
   readonly group = new THREE.Group();
   readonly solids: Solid[] = [];
   readonly island: Island;
-  readonly spawnPoint = new THREE.Vector3(0, 0.02, 2.5);
-  readonly goalPosition = new THREE.Vector3(0, 3.45, -29.4);
+  readonly spawnPoint = new THREE.Vector3(0, 0.02, 3.2);
+  readonly goalPosition = new THREE.Vector3(GOAL_SPEC.x, GOAL_SPEC.top, GOAL_SPEC.z);
   readonly totalStars = 6;
   readonly stars: StarPickup[] = [];
   readonly cameraBlockers: THREE.Mesh[] = [];
@@ -278,7 +297,7 @@ export class World {
     sky.renderOrder = -1000;
     scene.add(sky);
 
-    scene.fog = new THREE.Fog(0xc8ebff, 42, 142);
+    scene.fog = new THREE.Fog(0xc8ebff, 52, 188);
   }
 
   private createLights(scene: THREE.Scene): void {
@@ -287,16 +306,16 @@ export class World {
 
     const sun = new THREE.DirectionalLight(0xfff0cf, 2.75);
     sun.position.set(-24, 34, -26);
-    sun.target.position.set(0, 0, -13);
+    sun.target.position.set(0, 0, -34);
     sun.castShadow = true;
     const shadowSize = window.matchMedia('(pointer: coarse)').matches ? 1024 : 2048;
     sun.shadow.mapSize.set(shadowSize, shadowSize);
-    sun.shadow.camera.left = -34;
-    sun.shadow.camera.right = 34;
-    sun.shadow.camera.top = 34;
-    sun.shadow.camera.bottom = -34;
+    sun.shadow.camera.left = -48;
+    sun.shadow.camera.right = 48;
+    sun.shadow.camera.top = 48;
+    sun.shadow.camera.bottom = -48;
     sun.shadow.camera.near = 1;
-    sun.shadow.camera.far = 95;
+    sun.shadow.camera.far = 140;
     sun.shadow.bias = -0.00035;
     sun.shadow.normalBias = 0.045;
     sun.shadow.radius = 3;
@@ -451,17 +470,7 @@ export class World {
   }
 
   private createCourse(): void {
-    const specs: PlatformSpec[] = [
-      { x: 0, z: -9.0, top: 1.0, width: 3.2, depth: 3.2, thickness: 1.0 },
-      { x: -4.6, z: -13.2, top: 1.8, width: 2.6, depth: 2.6, thickness: 1.0 },
-      { x: 0.6, z: -16.6, top: 2.6, width: 2.8, depth: 2.8, thickness: 1.0 },
-      { x: -3.6, z: -20.4, top: 3.4, width: 2.4, depth: 2.4, thickness: 1.1 },
-      { x: 0.8, z: -24.2, top: 4.2, width: 3.0, depth: 3.0, thickness: 1.2 },
-      { x: 6.2, z: -22.0, top: 3.8, width: 2.2, depth: 2.2, thickness: 1.0 },
-      { x: 0, z: -29.4, top: 3.2, width: 4.4, depth: 4.4, thickness: 1.4, final: true },
-    ];
-
-    specs.forEach((spec, index) => {
+    PLATFORM_SPECS.forEach((spec, index) => {
       const platform = this.createPlatform(spec, index);
       this.group.add(platform);
     });
@@ -534,16 +543,7 @@ export class World {
   }
 
   private createStars(): void {
-    const specs: StarSpec[] = [
-      { x: 0, y: 2.15, z: -9.0 },
-      { x: -4.6, y: 2.95, z: -13.2 },
-      { x: 0.6, y: 3.75, z: -16.6 },
-      { x: -3.6, y: 4.6, z: -20.4 },
-      { x: 0.8, y: 5.5, z: -24.2 },
-      { x: 6.2, y: 4.95, z: -22.0 },
-    ];
-
-    specs.forEach((spec, index) => {
+    STAR_SPECS.forEach((spec, index) => {
       const group = new THREE.Group();
       group.position.set(spec.x, spec.y, spec.z);
 
@@ -580,7 +580,7 @@ export class World {
 
   private createGoal(): void {
     const goal = new THREE.Group();
-    goal.position.set(0, 3.2, -29.4);
+    goal.position.set(GOAL_SPEC.x, GOAL_SPEC.top, GOAL_SPEC.z);
 
     const ringMaterial = new THREE.MeshStandardMaterial({
       color: 0xffe39b,
@@ -657,7 +657,7 @@ export class World {
     goal.add(goalLight);
 
     this.group.add(goal);
-    this.goalPosition.set(0, 3.2, -29.4);
+    this.goalPosition.set(GOAL_SPEC.x, GOAL_SPEC.top, GOAL_SPEC.z);
   }
 
   private createClouds(scene: THREE.Scene): void {

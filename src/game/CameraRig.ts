@@ -2,12 +2,14 @@ import * as THREE from 'three';
 
 const MIN_PITCH = 0.06;
 const MAX_PITCH = 0.86;
-const BASE_DISTANCE = 7.35;
-const CAMERA_HEIGHT_OFFSET = 1.18;
+const BASE_DISTANCE = 11.4;
+const CAMERA_HEIGHT_OFFSET = 1.55;
+const MIN_COLLISION_DISTANCE = 2.9;
+const DEFAULT_PITCH = 0.3;
 
 export class CameraRig {
   readonly yaw = { value: 0.1 };
-  private pitch = 0.29;
+  private pitch = DEFAULT_PITCH;
   private distance = BASE_DISTANCE;
 
   private readonly smoothTarget = new THREE.Vector3();
@@ -46,11 +48,11 @@ export class CameraRig {
       this.smoothTarget.copy(this.desiredTarget);
       this.currentPosition.copy(this.computeDesiredPosition(blockers));
     } else {
-      const targetLerp = 1 - Math.exp(-13 * delta);
+      const targetLerp = 1 - Math.exp(-15 * delta);
       this.smoothTarget.lerp(this.desiredTarget, targetLerp);
 
       const desired = this.computeDesiredPosition(blockers);
-      const positionLerp = 1 - Math.exp(-10.5 * delta);
+      const positionLerp = 1 - Math.exp(-11.5 * delta);
       this.currentPosition.lerp(desired, positionLerp);
     }
 
@@ -73,7 +75,7 @@ export class CameraRig {
 
     let allowedDistance = this.distance;
     if (hits.length > 0) {
-      allowedDistance = Math.max(2.05, hits[0].distance - 0.32);
+      allowedDistance = Math.max(MIN_COLLISION_DISTANCE, hits[0].distance - 0.36);
     }
 
     return this.desiredPosition.set(
@@ -85,7 +87,7 @@ export class CameraRig {
 
   reset(playerPosition: THREE.Vector3, blockers: THREE.Mesh[], yaw = this.yaw.value): void {
     this.yaw.value = yaw;
-    this.pitch = 0.29;
+    this.pitch = DEFAULT_PITCH;
     this.update(0, playerPosition, new THREE.Vector2(), blockers, true);
   }
 }

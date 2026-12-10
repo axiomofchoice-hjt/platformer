@@ -4,17 +4,25 @@ import type { Island, Solid } from './World';
 
 const PLAYER_RADIUS = 0.38;
 const PLAYER_HEIGHT = 1.78;
-const MAX_SPEED = 5.6;
-const GROUND_ACCELERATION = 52;
-const AIR_ACCELERATION = 20;
-const JUMP_SPEED = 8.6;
-const DOUBLE_JUMP_SPEED = 7.8;
+
+// 奔跑手感：约 4.8 个身高/秒，平台间距按这个速度来设计。
+const MAX_SPEED = 8.6;
+const GROUND_ACCELERATION = 70;
+const AIR_ACCELERATION = 28;
+
+// 跳跃高度以角色身高为单位：一段跳 3 个身高，二段跳再增加 2 个身高。
 const GRAVITY_HOLDING = 23;
 const GRAVITY_FALLING = 30;
 const GRAVITY_RELEASED = 36;
+const JUMP_HEIGHT = PLAYER_HEIGHT * 3;
+const DOUBLE_JUMP_HEIGHT = PLAYER_HEIGHT * 2;
+const JUMP_SPEED = Math.sqrt(2 * GRAVITY_HOLDING * JUMP_HEIGHT);
+const DOUBLE_JUMP_SPEED = Math.sqrt(2 * GRAVITY_HOLDING * DOUBLE_JUMP_HEIGHT);
+
 const COYOTE_TIME = 0.12;
 const JUMP_BUFFER_TIME = 0.15;
-const FALL_LIMIT = -18;
+const FALL_LIMIT = -24;
+const HARD_LANDING_SPEED = 9;
 
 export interface PlayerStepResult {
   jumped: boolean;
@@ -121,7 +129,7 @@ export class Player {
         if (!wasGrounded) {
           result.landed = true;
           result.landingSpeed = Math.max(0, -this.velocity.y);
-          if (result.landingSpeed > 4.5) {
+          if (result.landingSpeed > HARD_LANDING_SPEED) {
             this.squashX = 1.16;
             this.squashY = 0.84;
             this.squashZ = 1.16;
@@ -339,7 +347,7 @@ export class Player {
       this.runPhase += delta * 1.2;
     }
 
-    if (result.landed && result.landingSpeed > 4.5) {
+    if (result.landed && result.landingSpeed > HARD_LANDING_SPEED) {
       this.runPhase = 0;
     }
 
