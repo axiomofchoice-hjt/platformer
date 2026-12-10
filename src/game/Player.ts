@@ -3,7 +3,7 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import type { Island, Solid } from './World';
 
 const PLAYER_RADIUS = 0.38;
-const PLAYER_HEIGHT = 1.78;
+export const PLAYER_HEIGHT = 1.78;
 
 // 奔跑手感：约 4.8 个身高/秒，平台间距按这个速度来设计。
 const MAX_SPEED = 8.6;
