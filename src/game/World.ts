@@ -18,12 +18,16 @@ export interface Island {
   top: number;
 }
 
-export interface StarPickup {
-  group: THREE.Group;
-  baseY: number;
-  phase: number;
-  collected: boolean;
+export interface Checkpoint {
   position: THREE.Vector3;
+  respawn: THREE.Vector3;
+  group: THREE.Group;
+  flag: THREE.Mesh;
+  restPositions: Float32Array;
+  glow: THREE.Sprite;
+  material: THREE.MeshStandardMaterial;
+  activated: boolean;
+  phase: number;
 }
 
 interface Cloud {
@@ -41,12 +45,6 @@ interface PlatformSpec {
   depth: number;
   thickness: number;
   final?: boolean;
-}
-
-interface StarSpec {
-  x: number;
-  y: number;
-  z: number;
 }
 
 const ISLAND_RADIUS = 8.8;
@@ -72,11 +70,10 @@ const TEST_PLATFORM: PlatformSpec = {
   thickness: 1.4,
 };
 
-const STAR_SPECS: StarSpec[] = PLATFORM_SPECS.slice(0, 6).map((spec) => ({
-  x: spec.x,
-  y: spec.top + 1.15,
-  z: spec.z,
-}));
+// 检查点插在第 3、5 块平台上，把整条路线切成三段。
+const CHECKPOINT_PLATFORM_INDEXES = [2, 4];
+const FLAG_WIDTH = 1.15;
+const FLAG_HEIGHT = 0.62;
 
 const GOAL_SPEC = PLATFORM_SPECS[PLATFORM_SPECS.length - 1];
 
@@ -146,8 +143,8 @@ export class World {
   readonly island: Island;
   readonly spawnPoint = new THREE.Vector3(0, 0.02, 3.2);
   readonly goalPosition = new THREE.Vector3(GOAL_SPEC.x, GOAL_SPEC.top, GOAL_SPEC.z);
-  readonly totalStars = 6;
-  readonly stars: StarPickup[] = [];
+  readonly totalCheckpoints = CHECKPOINT_PLATFORM_INDEXES.length;
+  readonly checkpoints: Checkpoint[] = [];
   readonly cameraBlockers: THREE.Mesh[] = [];
 
   readonly sunDirection = new THREE.Vector3(-24, 34, -26).normalize();
@@ -155,32 +152,6 @@ export class World {
   private readonly random = mulberry32(20260214);
   private readonly clouds: Cloud[] = [];
   private readonly glowTexture = createGlowTexture();
-  private readonly starGeometry = new THREE.OctahedronGeometry(0.27, 0);
-  private readonly starMaterial = new THREE.MeshStandardMaterial({
-    color: 0xffce5b,
-    emissive: 0xff9f1f,
-    emissiveIntensity: 0.72,
-    roughness: 0.23,
-    metalness: 0.24,
-  });
-  private readonly starRingGeometry = new THREE.TorusGeometry(0.43, 0.018, 7, 28);
-  private readonly starRingMaterial = new THREE.MeshBasicMaterial({
-    color: 0xfff2b3,
-    transparent: true,
-    opacity: 0.72,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    toneMapped: false,
-  });
-  private readonly starGlowMaterial = new THREE.SpriteMaterial({
-    map: this.glowTexture,
-    color: 0xffd86e,
-    transparent: true,
-    opacity: 0.82,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    toneMapped: false,
-  });
   private goalRing!: THREE.Mesh;
   private goalGlow!: THREE.Sprite;
   private goalBeam!: THREE.Mesh;
@@ -192,7 +163,7 @@ export class World {
     this.createLights(scene);
     this.createIsland();
     this.createCourse();
-    this.createStars();
+    this.createCheckpoints();
     this.createGoal();
     this.createClouds(scene);
     this.createDistantIslands();
@@ -204,13 +175,12 @@ export class World {
   }
 
   update(delta: number, elapsed: number): void {
-    for (const star of this.stars) {
-      if (star.collected) continue;
-      const bob = Math.sin(elapsed * 2.35 + star.phase) * 0.14;
-      star.group.position.y = star.baseY + bob;
-      star.group.rotation.y += delta * 1.45;
-      const ring = star.group.getObjectByName('star-ring');
-      if (ring) ring.rotation.z -= delta * 0.9;
+    for (const checkpoint of this.checkpoints) {
+      this.animateFlag(checkpoint, elapsed);
+      const glowOpacity = checkpoint.activated
+        ? 0.66 + Math.sin(elapsed * 3.1 + checkpoint.phase) * 0.16
+        : 0;
+      (checkpoint.glow.material as THREE.SpriteMaterial).opacity = glowOpacity;
     }
 
     const pulse = 1 + Math.sin(elapsed * 2.1) * 0.035;
@@ -227,27 +197,33 @@ export class World {
     }
   }
 
-  collectStars(position: THREE.Vector3): THREE.Vector3[] {
-    const collected: THREE.Vector3[] = [];
-    for (const star of this.stars) {
-      if (star.collected) continue;
-      const dx = star.position.x - position.x;
-      const dz = star.position.z - position.z;
-      const dy = star.group.position.y - (position.y + 0.9);
-      if (dx * dx + dz * dz < 1.05 * 1.05 && Math.abs(dy) < 1.35) {
-        star.collected = true;
-        star.group.visible = false;
-        collected.push(star.position.clone());
+  /** 站在检查点附近时点亮它，返回新点亮的检查点序号（从 0 开始），没有则返回 -1。 */
+  tryActivateCheckpoint(position: THREE.Vector3, grounded: boolean): number {
+    if (!grounded) return -1;
+    for (let index = 0; index < this.checkpoints.length; index += 1) {
+      const checkpoint = this.checkpoints[index];
+      if (checkpoint.activated) continue;
+      const dx = checkpoint.position.x - position.x;
+      const dz = checkpoint.position.z - position.z;
+      const dy = position.y - checkpoint.position.y;
+      if (dx * dx + dz * dz < 2.3 * 2.3 && dy > -0.5 && dy < 1.6) {
+        checkpoint.activated = true;
+        checkpoint.material.color.setHex(0xffc34f);
+        checkpoint.material.emissive.setHex(0xff8a24);
+        checkpoint.material.emissiveIntensity = 0.55;
+        return index;
       }
     }
-    return collected;
+    return -1;
   }
 
-  resetStars(): void {
-    for (const star of this.stars) {
-      star.collected = false;
-      star.group.visible = true;
-      star.group.position.y = star.baseY;
+  resetCheckpoints(): void {
+    for (const checkpoint of this.checkpoints) {
+      checkpoint.activated = false;
+      checkpoint.material.color.setHex(0x9fb8c4);
+      checkpoint.material.emissive.setHex(0x000000);
+      checkpoint.material.emissiveIntensity = 0;
+      (checkpoint.glow.material as THREE.SpriteMaterial).opacity = 0;
     }
   }
 
@@ -553,40 +529,103 @@ export class World {
     return group;
   }
 
-  private createStars(): void {
-    STAR_SPECS.forEach((spec, index) => {
+  private createCheckpoints(): void {
+    const poleMaterial = new THREE.MeshStandardMaterial({
+      color: 0x2f5a6d,
+      roughness: 0.42,
+      metalness: 0.52,
+    });
+    const baseMaterial = new THREE.MeshStandardMaterial({
+      color: 0x3f748a,
+      roughness: 0.7,
+      metalness: 0.24,
+    });
+
+    CHECKPOINT_PLATFORM_INDEXES.forEach((platformIndex, order) => {
+      const spec = PLATFORM_SPECS[platformIndex];
       const group = new THREE.Group();
-      group.position.set(spec.x, spec.y, spec.z);
+      group.position.set(spec.x, spec.top, spec.z);
 
-      const gem = new THREE.Mesh(this.starGeometry, this.starMaterial);
-      gem.castShadow = true;
-      gem.rotation.set(0.18, 0.4, 0.1);
-      group.add(gem);
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.62, 0.12, 24), baseMaterial);
+      base.position.y = 0.06;
+      base.receiveShadow = true;
+      group.add(base);
 
-      const ring = new THREE.Mesh(this.starRingGeometry, this.starRingMaterial);
-      ring.name = 'star-ring';
-      ring.rotation.x = Math.PI / 2;
-      group.add(ring);
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.07, 2.35, 12), poleMaterial);
+      pole.position.y = 1.2;
+      pole.castShadow = true;
+      group.add(pole);
 
-      const ringTwo = new THREE.Mesh(this.starRingGeometry, this.starRingMaterial);
-      ringTwo.rotation.set(Math.PI / 2.4, 0.6, 0);
-      ringTwo.scale.setScalar(0.72);
-      group.add(ringTwo);
+      const knob = new THREE.Mesh(new THREE.SphereGeometry(0.09, 12, 10), poleMaterial);
+      knob.position.y = 2.4;
+      knob.castShadow = true;
+      group.add(knob);
 
-      const glow = new THREE.Sprite(this.starGlowMaterial);
-      glow.scale.setScalar(1.72);
-      glow.position.z = 0;
+      const flagGeometry = new THREE.PlaneGeometry(FLAG_WIDTH, FLAG_HEIGHT, 14, 6);
+      flagGeometry.translate(FLAG_WIDTH / 2, 0, 0);
+      const material = new THREE.MeshStandardMaterial({
+        color: 0x9fb8c4,
+        emissive: 0x000000,
+        emissiveIntensity: 0,
+        roughness: 0.62,
+        metalness: 0.08,
+        side: THREE.DoubleSide,
+      });
+      const flag = new THREE.Mesh(flagGeometry, material);
+      flag.position.set(0.07, 2.06, 0);
+      flag.castShadow = true;
+      group.add(flag);
+
+      const glowMaterial = new THREE.SpriteMaterial({
+        map: this.glowTexture,
+        color: 0xffc861,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false,
+      });
+      const glow = new THREE.Sprite(glowMaterial);
+      glow.position.set(0.4, 2.15, 0);
+      glow.scale.setScalar(2.8);
       group.add(glow);
 
       this.group.add(group);
-      this.stars.push({
+
+      const restPositions = Float32Array.from(flagGeometry.attributes.position.array);
+      this.checkpoints.push({
+        position: new THREE.Vector3(spec.x, spec.top, spec.z),
+        respawn: new THREE.Vector3(spec.x, spec.top + 0.02, spec.z + 1.5),
         group,
-        baseY: spec.y,
-        phase: index * 1.17,
-        collected: false,
-        position: new THREE.Vector3(spec.x, spec.y, spec.z),
+        flag,
+        restPositions,
+        glow,
+        material,
+        activated: false,
+        phase: order * 1.7,
       });
     });
+  }
+
+  private animateFlag(checkpoint: Checkpoint, elapsed: number): void {
+    const attribute = checkpoint.flag.geometry.attributes.position as THREE.BufferAttribute;
+    const array = attribute.array as Float32Array;
+    const rest = checkpoint.restPositions;
+    const speed = checkpoint.activated ? 1 : 0.62;
+    const amplitude = checkpoint.activated ? 0.17 : 0.08;
+
+    for (let i = 0; i < array.length; i += 3) {
+      const restX = rest[i];
+      const restY = rest[i + 1];
+      const u = THREE.MathUtils.clamp(restX / FLAG_WIDTH, 0, 1);
+      array[i + 1] = restY + Math.sin(u * 3.4 - elapsed * 3 * speed + checkpoint.phase) * 0.03 * u;
+      array[i + 2] =
+        Math.sin(u * 5.2 - elapsed * 4.2 * speed + checkpoint.phase + restY * 1.6) *
+        amplitude *
+        u *
+        u;
+    }
+    attribute.needsUpdate = true;
   }
 
   private createGoal(): void {

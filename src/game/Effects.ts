@@ -198,25 +198,23 @@ export class Effects {
     }
   }
 
-  starBurst(position: THREE.Vector3): void {
-    const count = 22;
-    for (let i = 0; i < count; i += 1) {
-      const direction = new THREE.Vector3(
-        Math.random() * 2 - 1,
-        Math.random() * 2 - 0.2,
-        Math.random() * 2 - 1,
-      ).normalize();
+  checkpointBurst(position: THREE.Vector3): void {
+    const colors = [...GOLD_COLORS, ...TEAL_COLORS];
+    const origin = position.clone().add(new THREE.Vector3(0, 2.1, 0));
+    for (let i = 0; i < 26; i += 1) {
+      const angle = Math.random() * Math.PI * 2;
+      const speed = 1.2 + Math.random() * 2.4;
       this.spawn({
-        position,
-        velocity: direction.multiplyScalar(1.8 + Math.random() * 2.5),
-        life: 0.42 + Math.random() * 0.52,
-        size: 0.65 + Math.random() * 0.7,
-        gravity: -2.6,
-        color: GOLD_COLORS[i % GOLD_COLORS.length],
+        position: origin,
+        velocity: new THREE.Vector3(Math.cos(angle) * speed, 1.4 + Math.random() * 2.6, Math.sin(angle) * speed),
+        life: 0.5 + Math.random() * 0.6,
+        size: 0.6 + Math.random() * 0.6,
+        gravity: -3.4,
+        color: colors[i % colors.length],
       });
     }
-    this.spawnRing(position, 0xffd96b, 0.35, 2.1, 0.45);
-    this.spawnRing(position, 0xffffff, 0.25, 1.5, 0.3);
+    this.spawnRing(position.clone().add(new THREE.Vector3(0, 0.06, 0)), 0xffd96b, 0.6, 3.2, 0.55);
+    this.spawnRing(position.clone().add(new THREE.Vector3(0, 0.06, 0)), 0x8dffe9, 0.4, 2.3, 0.45);
   }
 
   victoryBurst(position: THREE.Vector3): void {

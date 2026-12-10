@@ -18,12 +18,11 @@ interface UiElements {
   restartButton: HTMLButtonElement;
   replayButton: HTMLButtonElement;
   rotateButton: HTMLButtonElement;
-  starCount: HTMLElement;
-  starTotal: HTMLElement;
-  resultTotal: HTMLElement;
+  checkpointCount: HTMLElement;
+  checkpointTotal: HTMLElement;
   timer: HTMLElement;
   resultTime: HTMLElement;
-  resultStars: HTMLElement;
+  resultFalls: HTMLElement;
   dragHint: HTMLElement;
   toast: HTMLElement;
   screenFlash: HTMLElement;
@@ -66,7 +65,8 @@ export class Game {
   private phase: Phase = 'menu';
   private elapsed = 0;
   private playTime = 0;
-  private starTotal = 0;
+  private lastCheckpoint = -1;
+  private fallCount = 0;
   private lastTimerSecond = -1;
   private isPortrait = false;
   private goalReached = false;
@@ -89,12 +89,11 @@ export class Game {
       restartButton: getElement('restart-button'),
       replayButton: getElement('replay-button'),
       rotateButton: getElement('rotate-button'),
-      starCount: getElement('star-count'),
+      checkpointCount: getElement('checkpoint-count'),
+      checkpointTotal: getElement('checkpoint-total'),
       timer: getElement('timer'),
       resultTime: getElement('result-time'),
-      resultStars: getElement('result-stars'),
-      starTotal: getElement('star-total'),
-      resultTotal: getElement('result-total'),
+      resultFalls: getElement('result-falls'),
       dragHint: getElement('drag-hint'),
       toast: getElement('toast'),
       screenFlash: getElement('screen-flash'),
@@ -128,9 +127,8 @@ export class Game {
     this.resize();
 
     document.body.dataset.phase = 'menu';
-    this.ui.starCount.textContent = '0';
-    this.ui.starTotal.textContent = `/ ${this.world.totalStars}`;
-    this.ui.resultTotal.textContent = `/ ${this.world.totalStars}`;
+    this.ui.checkpointCount.textContent = '0';
+    this.ui.checkpointTotal.textContent = `/ ${this.world.totalCheckpoints}`;
     this.ui.timer.textContent = '00:00';
 
     this.bindEvents();
@@ -153,7 +151,8 @@ export class Game {
           position: this.player.position.toArray(),
           velocity: this.player.velocity.toArray(),
           grounded: this.player.isGrounded,
-          stars: this.starTotal,
+          checkpoint: this.lastCheckpoint,
+          falls: this.fallCount,
           playTime: this.playTime,
         }),
         teleport: (x: number, y: number, z: number) => {
@@ -298,17 +297,19 @@ export class Game {
       this.effects.runDust(this.player.position);
     }
 
-    const collected = this.world.collectStars(this.player.position);
-    if (collected.length > 0) {
-      this.starTotal += collected.length;
-      this.ui.starCount.textContent = String(this.starTotal);
-      for (const position of collected) {
-        this.effects.starBurst(position);
-      }
-      if (this.starTotal >= this.world.totalStars) {
-        this.showToast('星屑集齐！云门就在前方');
+    const checkpoint = this.world.tryActivateCheckpoint(
+      this.player.position,
+      this.player.isGrounded,
+    );
+    if (checkpoint >= 0) {
+      this.lastCheckpoint = checkpoint;
+      this.ui.checkpointCount.textContent = String(checkpoint + 1);
+      const flag = this.world.checkpoints[checkpoint];
+      this.effects.checkpointBurst(flag.position);
+      if (checkpoint + 1 === this.world.totalCheckpoints) {
+        this.showToast('检查点已点亮 · 云门就在前面');
       } else {
-        this.showToast(`星屑 +${collected.length}　${this.starTotal} / ${this.world.totalStars}`);
+        this.showToast(`检查点 ${checkpoint + 1} / ${this.world.totalCheckpoints} 已点亮`);
       }
     }
 
@@ -338,17 +339,16 @@ export class Game {
     this.goalReached = false;
     this.playTime = 0;
     this.lastTimerSecond = -1;
-    this.starTotal = 0;
-    this.ui.starCount.textContent = '0';
-    this.ui.starTotal.textContent = `/ ${this.world.totalStars}`;
-    this.ui.resultTotal.textContent = `/ ${this.world.totalStars}`;
+    this.lastCheckpoint = -1;
+    this.fallCount = 0;
+    this.ui.checkpointCount.textContent = '0';
     this.ui.timer.textContent = '00:00';
     this.ui.resultTime.textContent = '00:00';
-    this.ui.resultStars.textContent = '0';
+    this.ui.resultFalls.textContent = '0';
     this.ui.toast.classList.remove('is-visible');
     window.clearTimeout(this.hintTimer);
 
-    this.world.resetStars();
+    this.world.resetCheckpoints();
     this.effects.clear();
     this.input.clear();
     this.player.teleport(this.world.spawnPoint, Math.PI);
@@ -375,7 +375,7 @@ export class Game {
     this.goalReached = true;
     this.effects.victoryBurst(this.world.goalPosition);
     this.ui.resultTime.textContent = formatTime(this.playTime);
-    this.ui.resultStars.textContent = String(this.starTotal);
+    this.ui.resultFalls.textContent = String(this.fallCount);
     this.setPhase('victory');
   }
 
@@ -383,10 +383,18 @@ export class Game {
     this.input.clear();
     this.effects.clear();
     this.flashScreen();
-    this.player.teleport(this.world.spawnPoint, Math.PI);
+    this.fallCount += 1;
+
+    const checkpoint =
+      this.lastCheckpoint >= 0 ? this.world.checkpoints[this.lastCheckpoint] : null;
+    this.player.teleport(checkpoint ? checkpoint.respawn : this.world.spawnPoint, Math.PI);
     this.scene.updateMatrixWorld(true);
     this.cameraRig.reset(this.player.position, this.world.cameraBlockers, 0.08);
-    this.showToast('掉出云海 · 已回到起点');
+    this.showToast(
+      checkpoint
+        ? `掉出云海 · 回到检查点 ${this.lastCheckpoint + 1} / ${this.world.totalCheckpoints}`
+        : '掉出云海 · 已回到起点',
+    );
   }
 
   private setPhase(phase: Phase): void {

@@ -31,12 +31,13 @@
           <span class="brand-mark"></span>
           <span>PLATFORMER</span>
         </div>
-        <div class="hud-chip star-chip" aria-label="收集的星屑">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M12 2.6l2.8 6.1 6.7 0.8-5 4.5 1.4 6.6L12 17.3l-5.9 3.3 1.4-6.6-5-4.5 6.7-0.8z" />
+        <div class="hud-chip checkpoint-chip" aria-label="已点亮的检查点">
+          <svg viewBox="0 0 24 24" aria-hidden="true" class="icon-stroke">
+            <path d="M6.5 21V3.2" />
+            <path d="M6.5 4h10.4l-2.7 3.8 2.7 3.8H6.5" />
           </svg>
-          <strong id="star-count">0</strong>
-          <span class="star-total" id="star-total">/ 6</span>
+          <strong id="checkpoint-count">0</strong>
+          <span class="checkpoint-total" id="checkpoint-total">/ 2</span>
         </div>
       </div>
       <div class="hud-group hud-right">
@@ -101,7 +102,7 @@
       <div class="start-content">
         <div class="eyebrow"><span class="status-dot"></span> CLOUDTOP ADVENTURE · LEVEL 01</div>
         <h1>platform<span>er</span></h1>
-        <p class="tagline">跃上漂浮的方块，拾起散落的星屑，<br class="desktop-break" />穿过云端尽头的光门。</p>
+        <p class="tagline">跃上漂浮的方块，踩亮沿路的旗帜，<br class="desktop-break" />穿过云端尽头的光门。</p>
 
         <div class="guide-row" aria-label="操作说明">
           <div class="guide-item">
@@ -140,7 +141,7 @@
             <span>全屏</span>
           </button>
         </div>
-        <p class="start-footnote">建议横屏游玩 · 支持双段跳</p>
+        <p class="start-footnote">建议横屏游玩 · 双段跳 · 旗子即检查点</p>
       </div>
       <div class="start-side" aria-hidden="true">
         <div class="level-stamp">
@@ -148,7 +149,7 @@
           <strong>∞</strong>
           <span class="stamp-bottom">云海之上</span>
         </div>
-        <div class="side-note">奔跑 / 跳跃 / 收集 / 抵达</div>
+        <div class="side-note">奔跑 / 跳跃 / 点亮 / 抵达</div>
       </div>
     </section>
 
@@ -179,7 +180,7 @@
         </div>
         <div class="eyebrow">GATE CLEARED</div>
         <div class="victory-star" aria-hidden="true">
-          <svg viewBox="0 0 24 24"><path d="M12 2.6l2.8 6.1 6.7 0.8-5 4.5 1.4 6.6L12 17.3l-5.9 3.3 1.4-6.6-5-4.5 6.7-0.8z" /></svg>
+          <svg viewBox="0 0 24 24"><path d="M7 2h2v20H7zm2 1.2h11.6l-2.9 3.9 2.9 3.9H9z" /></svg>
         </div>
         <h2>云门已开启</h2>
         <p class="modal-copy">漂亮的一跃！你已经抵达云端群岛的尽头。</p>
@@ -189,8 +190,8 @@
             <strong id="result-time">00:00</strong>
           </div>
           <div class="result-stat">
-            <span>星屑</span>
-            <strong><span id="result-stars">0</span><small id="result-total">/ 6</small></strong>
+            <span>跌落</span>
+            <strong><span id="result-falls">0</span><small>次</small></strong>
           </div>
         </div>
         <div class="modal-actions">
