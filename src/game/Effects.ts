@@ -151,6 +151,26 @@ export class Effects {
     }
   }
 
+  runDust(position: THREE.Vector3): void {
+    const origin = position.clone().add(new THREE.Vector3(0, 0.07, 0));
+    for (let i = 0; i < 5; i += 1) {
+      const angle = (i / 5) * Math.PI * 2 + Math.random() * 0.5;
+      const speed = 0.7 + Math.random() * 1.0;
+      this.spawn({
+        position: origin,
+        velocity: new THREE.Vector3(
+          Math.cos(angle) * speed,
+          0.3 + Math.random() * 0.4,
+          Math.sin(angle) * speed,
+        ),
+        life: 0.26 + Math.random() * 0.22,
+        size: 0.42 + Math.random() * 0.3,
+        gravity: -1.1,
+        color: DUST_COLORS[i % DUST_COLORS.length],
+      });
+    }
+  }
+
   landingDust(position: THREE.Vector3, landingSpeed: number): void {
     const strength = THREE.MathUtils.clamp(landingSpeed / 13, 0.35, 1);
     const count = Math.round(7 + strength * 9);

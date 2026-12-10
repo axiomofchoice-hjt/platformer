@@ -294,6 +294,9 @@ export class Game {
     if (result.landed && result.landingSpeed > 3) {
       this.effects.landingDust(this.player.position, result.landingSpeed);
     }
+    if (result.footstep) {
+      this.effects.runDust(this.player.position);
+    }
 
     const collected = this.world.collectStars(this.player.position);
     if (collected.length > 0) {

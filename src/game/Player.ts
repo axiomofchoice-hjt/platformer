@@ -30,6 +30,7 @@ export interface PlayerStepResult {
   landed: boolean;
   landingSpeed: number;
   fell: boolean;
+  footstep: boolean;
 }
 
 export class Player {
@@ -42,6 +43,10 @@ export class Player {
   private readonly legRight = new THREE.Group();
   private readonly armLeft = new THREE.Group();
   private readonly armRight = new THREE.Group();
+  private readonly forearmLeft = new THREE.Group();
+  private readonly forearmRight = new THREE.Group();
+  private readonly kneeLeft = new THREE.Group();
+  private readonly kneeRight = new THREE.Group();
   private readonly headGroup = new THREE.Group();
   private readonly scarfTails: THREE.Group[] = [];
 
@@ -50,6 +55,7 @@ export class Player {
   private jumpBufferTimer = 0;
   private airJumps = 1;
   private runPhase = 0;
+  private lastStepIndex = 0;
   private idleTime = 0;
   private facing = Math.PI;
   private squashX = 1;
@@ -81,6 +87,7 @@ export class Player {
       landed: false,
       landingSpeed: 0,
       fell: false,
+      footstep: false,
     };
 
     const wasGrounded = this.grounded;
@@ -171,8 +178,20 @@ export class Player {
     this.airJumps = 1;
     this.facing = facing;
     this.root.rotation.y = facing;
-    this.visual.position.y = 0;
+    this.visual.position.set(0, 0, 0);
+    this.visual.rotation.set(0, 0, 0);
     this.visual.scale.set(0.95, 0.95, 0.95);
+    this.legLeft.rotation.x = 0;
+    this.legRight.rotation.x = 0;
+    this.kneeLeft.rotation.x = 0.04;
+    this.kneeRight.rotation.x = 0.04;
+    this.armLeft.rotation.set(0, 0, -0.06);
+    this.armRight.rotation.set(0, 0, 0.06);
+    this.forearmLeft.rotation.x = -0.1;
+    this.forearmRight.rotation.x = -0.1;
+    this.headGroup.rotation.set(0, 0, 0);
+    this.runPhase = 0;
+    this.lastStepIndex = 0;
     this.squashX = 1;
     this.squashY = 1;
     this.squashZ = 1;
@@ -182,6 +201,7 @@ export class Player {
       landed: false,
       landingSpeed: 0,
       fell: false,
+      footstep: false,
     }, new THREE.Vector3());
   }
 
@@ -342,7 +362,7 @@ export class Player {
     const isMoving = runAmount > 0.045;
 
     if (this.grounded && isMoving) {
-      this.runPhase += delta * (5.2 + horizontalSpeed * 1.75);
+      this.runPhase += delta * (5.4 + horizontalSpeed * 1.45);
     } else if (this.grounded) {
       this.runPhase += delta * 1.2;
     }
@@ -351,44 +371,98 @@ export class Player {
       this.runPhase = 0;
     }
 
+    const stepIndex = Math.floor(this.runPhase / Math.PI);
+    if (
+      this.grounded &&
+      isMoving &&
+      runAmount > 0.35 &&
+      stepIndex !== this.lastStepIndex
+    ) {
+      result.footstep = true;
+    }
+    this.lastStepIndex = stepIndex;
+
     const blend = 1 - Math.exp(-15 * delta);
+    const stride = Math.sin(this.runPhase);
     let legLeftX: number;
     let legRightX: number;
+    let kneeLeftX: number;
+    let kneeRightX: number;
     let armLeftX: number;
     let armRightX: number;
+    let forearmLeftX: number;
+    let forearmRightX: number;
     let armLeftZ = 0;
     let armRightZ = 0;
     let bob = 0;
+    let sway = 0;
+    let tilt = 0;
+    let lean = 0.025;
+    let headPitch = 0;
+    let headRoll = 0;
 
     if (this.grounded) {
-      const stride = isMoving ? Math.sin(this.runPhase) : 0;
-      const secondary = isMoving ? Math.sin(this.runPhase + Math.PI / 2) : 0;
-      legLeftX = stride * 0.67 * runAmount;
-      legRightX = -stride * 0.67 * runAmount;
-      armLeftX = -stride * 0.62 * runAmount;
-      armRightX = stride * 0.62 * runAmount;
-      armLeftZ = -0.055 - Math.abs(stride) * 0.035 * runAmount;
-      armRightZ = 0.055 + Math.abs(stride) * 0.035 * runAmount;
+      const liftLeft = Math.max(0, Math.sin(this.runPhase + 0.3));
+      const liftRight = Math.max(0, Math.sin(this.runPhase + Math.PI + 0.3));
+
+      // 奔跑循环：大腿前后摆，膝盖在后摆时收起，手臂反相摆动。
+      legLeftX = stride * 0.9 * runAmount;
+      legRightX = -stride * 0.9 * runAmount;
+      kneeLeftX = 0.04 + (0.08 + liftLeft * 1.0) * runAmount;
+      kneeRightX = 0.04 + (0.08 + liftRight * 1.0) * runAmount;
+      armLeftX = -stride * 1.0 * runAmount;
+      armRightX = stride * 1.0 * runAmount;
+      forearmLeftX = -0.1 - 0.95 * runAmount;
+      forearmRightX = -0.1 - 0.95 * runAmount;
+      armLeftZ = -0.06 - 0.05 * runAmount;
+      armRightZ = 0.06 + 0.05 * runAmount;
       bob = isMoving
-        ? Math.abs(Math.sin(this.runPhase)) * 0.045 * runAmount
+        ? Math.abs(stride) * 0.085 * runAmount
         : Math.sin(this.idleTime * 2.1) * 0.009;
-      this.headGroup.rotation.z = secondary * 0.035 * runAmount;
+      sway = stride * 0.035 * runAmount;
+      tilt = -stride * 0.025 * runAmount;
+      lean = 0.025 + 0.18 * runAmount;
+      headPitch = -lean * 0.7;
+      headRoll = isMoving
+        ? Math.sin(this.runPhase + Math.PI / 2) * 0.045 * runAmount
+        : 0;
     } else {
       const rising = this.velocity.y > 0;
       legLeftX = rising ? -0.52 : -0.18;
       legRightX = rising ? 0.26 : 0.34;
+      kneeLeftX = rising ? 0.55 : 0.38;
+      kneeRightX = rising ? 0.95 : 0.62;
       armLeftX = rising ? -0.28 : -0.12;
       armRightX = rising ? -0.28 : -0.12;
+      forearmLeftX = -0.4;
+      forearmRightX = -0.4;
       armLeftZ = rising ? -0.58 : -0.42;
       armRightZ = rising ? 0.58 : 0.42;
       bob = 0.015;
-      this.headGroup.rotation.z = THREE.MathUtils.lerp(this.headGroup.rotation.z, 0, blend);
+      lean = 0.03 + runAmount * 0.04;
+      headPitch = -lean * 0.5;
     }
 
     this.legLeft.rotation.x = THREE.MathUtils.lerp(this.legLeft.rotation.x, legLeftX, blend);
     this.legRight.rotation.x = THREE.MathUtils.lerp(this.legRight.rotation.x, legRightX, blend);
+    this.kneeLeft.rotation.x = THREE.MathUtils.lerp(this.kneeLeft.rotation.x, kneeLeftX, blend);
+    this.kneeRight.rotation.x = THREE.MathUtils.lerp(
+      this.kneeRight.rotation.x,
+      kneeRightX,
+      blend,
+    );
     this.armLeft.rotation.x = THREE.MathUtils.lerp(this.armLeft.rotation.x, armLeftX, blend);
     this.armRight.rotation.x = THREE.MathUtils.lerp(this.armRight.rotation.x, armRightX, blend);
+    this.forearmLeft.rotation.x = THREE.MathUtils.lerp(
+      this.forearmLeft.rotation.x,
+      forearmLeftX,
+      blend,
+    );
+    this.forearmRight.rotation.x = THREE.MathUtils.lerp(
+      this.forearmRight.rotation.x,
+      forearmRightX,
+      blend,
+    );
     this.armLeft.rotation.z = THREE.MathUtils.lerp(this.armLeft.rotation.z, armLeftZ, blend);
     this.armRight.rotation.z = THREE.MathUtils.lerp(this.armRight.rotation.z, armRightZ, blend);
 
@@ -398,9 +472,22 @@ export class Player {
       0.05,
     );
     this.headGroup.rotation.y = Math.sin(this.idleTime * 1.25) * 0.022 + turnLean;
+    this.headGroup.rotation.x = THREE.MathUtils.lerp(
+      this.headGroup.rotation.x,
+      headPitch,
+      blend,
+    );
+    this.headGroup.rotation.z = THREE.MathUtils.lerp(
+      this.headGroup.rotation.z,
+      headRoll,
+      blend,
+    );
 
-    const targetBob = bob;
-    this.visual.position.y = THREE.MathUtils.lerp(this.visual.position.y, targetBob, blend);
+    this.visual.rotation.x = THREE.MathUtils.lerp(this.visual.rotation.x, lean, blend);
+    this.visual.rotation.z = THREE.MathUtils.lerp(this.visual.rotation.z, tilt, blend);
+    this.visual.position.x = THREE.MathUtils.lerp(this.visual.position.x, sway, blend);
+    this.visual.position.y = THREE.MathUtils.lerp(this.visual.position.y, bob, blend);
+
     this.squashX = THREE.MathUtils.lerp(this.squashX, 1, 1 - Math.exp(-9 * delta));
     this.squashY = THREE.MathUtils.lerp(this.squashY, 1, 1 - Math.exp(-10 * delta));
     this.squashZ = THREE.MathUtils.lerp(this.squashZ, 1, 1 - Math.exp(-9 * delta));
@@ -410,12 +497,13 @@ export class Player {
       this.squashZ * 0.95,
     );
 
-    const flutter = Math.sin(this.idleTime * 7.2) * 0.035;
-    const trailStrength = THREE.MathUtils.clamp(horizontalSpeed / MAX_SPEED, 0, 1);
+    const flutter = Math.sin(this.idleTime * (7.2 + runAmount * 4.5)) * 0.04;
     for (let i = 0; i < this.scarfTails.length; i += 1) {
       const tail = this.scarfTails[i];
-      const lift = this.grounded ? 0.2 + trailStrength * 0.42 : 0.65;
-      const wave = flutter * (i + 1) + Math.sin(this.idleTime * 5.6 + i * 0.7) * 0.04;
+      const lift = this.grounded ? 0.18 + runAmount * 0.68 : 0.72;
+      const wave =
+        flutter * (i + 1) +
+        Math.sin(this.idleTime * (5.6 + runAmount * 3) + i * 0.7) * 0.045;
       tail.rotation.x = THREE.MathUtils.lerp(tail.rotation.x, lift + wave, blend);
       tail.rotation.z = THREE.MathUtils.lerp(
         tail.rotation.z,
@@ -613,47 +701,62 @@ export class Player {
     cream: THREE.MeshStandardMaterial,
     teal: THREE.MeshStandardMaterial,
   ): void {
-    const armGeometry = new RoundedBoxGeometry(0.145, 0.4, 0.17, 3, 0.065);
-    const handGeometry = new THREE.SphereGeometry(0.088, 14, 10);
+    const upperArmGeometry = new RoundedBoxGeometry(0.145, 0.26, 0.17, 3, 0.062);
+    const forearmGeometry = new RoundedBoxGeometry(0.125, 0.18, 0.15, 3, 0.055);
+    const handGeometry = new THREE.SphereGeometry(0.084, 14, 10);
+    const shoulderGeometry = new THREE.SphereGeometry(0.12, 14, 10);
+    const elbowGeometry = new THREE.SphereGeometry(0.068, 12, 9);
+    const cuffGeometry = new THREE.CylinderGeometry(0.066, 0.066, 0.065, 12);
 
     this.armLeft.position.set(-0.345, 1.14, 0);
     this.armRight.position.set(0.345, 1.14, 0);
     this.visual.add(this.armLeft);
     this.visual.add(this.armRight);
 
-    const armLeftMesh = new THREE.Mesh(armGeometry, orange);
-    armLeftMesh.position.y = -0.19;
-    this.armLeft.add(armLeftMesh);
-    const armRightMesh = new THREE.Mesh(armGeometry, orange);
-    armRightMesh.position.y = -0.19;
-    this.armRight.add(armRightMesh);
+    this.forearmLeft.position.y = -0.25;
+    this.forearmRight.position.y = -0.25;
+    this.armLeft.add(this.forearmLeft);
+    this.armRight.add(this.forearmRight);
 
-    const shoulderLeft = new THREE.Mesh(new THREE.SphereGeometry(0.12, 14, 10), cream);
-    shoulderLeft.position.y = -0.01;
+    const upperLeft = new THREE.Mesh(upperArmGeometry, orange);
+    upperLeft.position.y = -0.13;
+    this.armLeft.add(upperLeft);
+    const upperRight = new THREE.Mesh(upperArmGeometry, orange);
+    upperRight.position.y = -0.13;
+    this.armRight.add(upperRight);
+
+    const shoulderLeft = new THREE.Mesh(shoulderGeometry, cream);
+    shoulderLeft.position.y = -0.005;
     this.armLeft.add(shoulderLeft);
-    const shoulderRight = new THREE.Mesh(new THREE.SphereGeometry(0.12, 14, 10), cream);
-    shoulderRight.position.y = -0.01;
+    const shoulderRight = new THREE.Mesh(shoulderGeometry, cream);
+    shoulderRight.position.y = -0.005;
     this.armRight.add(shoulderRight);
 
-    const cuffLeft = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.069, 0.069, 0.07, 12),
-      teal,
-    );
-    cuffLeft.position.y = -0.393;
-    this.armLeft.add(cuffLeft);
-    const cuffRight = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.069, 0.069, 0.07, 12),
-      teal,
-    );
-    cuffRight.position.y = -0.393;
-    this.armRight.add(cuffRight);
+    const elbowLeft = new THREE.Mesh(elbowGeometry, orange);
+    this.armLeft.add(elbowLeft);
+    const elbowRight = new THREE.Mesh(elbowGeometry, orange);
+    this.armRight.add(elbowRight);
+
+    const forearmLeftMesh = new THREE.Mesh(forearmGeometry, orange);
+    forearmLeftMesh.position.y = -0.09;
+    this.forearmLeft.add(forearmLeftMesh);
+    const forearmRightMesh = new THREE.Mesh(forearmGeometry, orange);
+    forearmRightMesh.position.y = -0.09;
+    this.forearmRight.add(forearmRightMesh);
+
+    const cuffLeft = new THREE.Mesh(cuffGeometry, teal);
+    cuffLeft.position.y = -0.17;
+    this.forearmLeft.add(cuffLeft);
+    const cuffRight = new THREE.Mesh(cuffGeometry, teal);
+    cuffRight.position.y = -0.17;
+    this.forearmRight.add(cuffRight);
 
     const handLeft = new THREE.Mesh(handGeometry, cream);
-    handLeft.position.y = -0.45;
-    this.armLeft.add(handLeft);
+    handLeft.position.y = -0.215;
+    this.forearmLeft.add(handLeft);
     const handRight = new THREE.Mesh(handGeometry, cream);
-    handRight.position.y = -0.45;
-    this.armRight.add(handRight);
+    handRight.position.y = -0.215;
+    this.forearmRight.add(handRight);
   }
 
   private buildLegs(
@@ -661,43 +764,62 @@ export class Player {
     cream: THREE.MeshStandardMaterial,
     soleMaterial: THREE.MeshStandardMaterial,
   ): void {
-    const legGeometry = new RoundedBoxGeometry(0.17, 0.46, 0.2, 3, 0.075);
+    const thighGeometry = new RoundedBoxGeometry(0.17, 0.38, 0.2, 3, 0.072);
+    const shinGeometry = new RoundedBoxGeometry(0.155, 0.22, 0.18, 3, 0.06);
     const bootGeometry = new RoundedBoxGeometry(0.23, 0.16, 0.33, 3, 0.07);
     const soleGeometry = new RoundedBoxGeometry(0.235, 0.05, 0.335, 2, 0.022);
+    const kneeGeometry = new THREE.SphereGeometry(0.082, 12, 9);
 
     this.legLeft.position.set(-0.16, 0.75, 0);
     this.legRight.position.set(0.16, 0.75, 0);
     this.visual.add(this.legLeft);
     this.visual.add(this.legRight);
 
-    const legLeftMesh = new THREE.Mesh(legGeometry, deepBlue);
-    legLeftMesh.position.y = -0.23;
-    this.legLeft.add(legLeftMesh);
-    const legRightMesh = new THREE.Mesh(legGeometry, deepBlue);
-    legRightMesh.position.y = -0.23;
-    this.legRight.add(legRightMesh);
+    this.kneeLeft.position.y = -0.37;
+    this.kneeRight.position.y = -0.37;
+    this.legLeft.add(this.kneeLeft);
+    this.legRight.add(this.kneeRight);
+
+    const thighLeft = new THREE.Mesh(thighGeometry, deepBlue);
+    thighLeft.position.y = -0.19;
+    this.legLeft.add(thighLeft);
+    const thighRight = new THREE.Mesh(thighGeometry, deepBlue);
+    thighRight.position.y = -0.19;
+    this.legRight.add(thighRight);
+
+    const kneeLeftJoint = new THREE.Mesh(kneeGeometry, deepBlue);
+    this.legLeft.add(kneeLeftJoint);
+    const kneeRightJoint = new THREE.Mesh(kneeGeometry, deepBlue);
+    this.legRight.add(kneeRightJoint);
+
+    const shinLeft = new THREE.Mesh(shinGeometry, deepBlue);
+    shinLeft.position.y = -0.11;
+    this.kneeLeft.add(shinLeft);
+    const shinRight = new THREE.Mesh(shinGeometry, deepBlue);
+    shinRight.position.y = -0.11;
+    this.kneeRight.add(shinRight);
 
     const bootLeft = new THREE.Mesh(bootGeometry, cream);
-    bootLeft.position.set(0, -0.63, 0.05);
-    this.legLeft.add(bootLeft);
+    bootLeft.position.set(0, -0.26, 0.05);
+    this.kneeLeft.add(bootLeft);
     const bootRight = new THREE.Mesh(bootGeometry, cream);
-    bootRight.position.set(0, -0.63, 0.05);
-    this.legRight.add(bootRight);
+    bootRight.position.set(0, -0.26, 0.05);
+    this.kneeRight.add(bootRight);
 
     const soleLeft = new THREE.Mesh(soleGeometry, soleMaterial);
-    soleLeft.position.set(0, -0.715, 0.05);
-    this.legLeft.add(soleLeft);
+    soleLeft.position.set(0, -0.345, 0.05);
+    this.kneeLeft.add(soleLeft);
     const soleRight = new THREE.Mesh(soleGeometry, soleMaterial);
-    soleRight.position.set(0, -0.715, 0.05);
-    this.legRight.add(soleRight);
+    soleRight.position.set(0, -0.345, 0.05);
+    this.kneeRight.add(soleRight);
 
     const ankleGeometry = new THREE.CylinderGeometry(0.075, 0.075, 0.065, 10);
     const ankleLeft = new THREE.Mesh(ankleGeometry, cream);
-    ankleLeft.position.y = -0.48;
-    this.legLeft.add(ankleLeft);
+    ankleLeft.position.y = -0.19;
+    this.kneeLeft.add(ankleLeft);
     const ankleRight = new THREE.Mesh(ankleGeometry, cream);
-    ankleRight.position.y = -0.48;
-    this.legRight.add(ankleRight);
+    ankleRight.position.y = -0.19;
+    this.kneeRight.add(ankleRight);
   }
 
   private buildScarf(teal: THREE.MeshStandardMaterial): void {
