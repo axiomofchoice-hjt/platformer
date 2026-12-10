@@ -10,16 +10,16 @@ const MAX_SPEED = 8.6;
 const GROUND_ACCELERATION = 70;
 const AIR_ACCELERATION = 28;
 
-// 跳跃高度以角色身高为单位：一段跳 1.8 个身高，二段跳再增加 1.5 个身高。
+// 跳跃高度以角色身高为单位：一段跳 1.5 个身高，二段跳再增加 1.2 个身高。
 const GRAVITY_HOLDING = 23;
 const GRAVITY_FALLING = 30;
 const GRAVITY_RELEASED = 36;
-const JUMP_HEIGHT = PLAYER_HEIGHT * 1.8;
-const DOUBLE_JUMP_HEIGHT = PLAYER_HEIGHT * 1.5;
+const JUMP_HEIGHT = PLAYER_HEIGHT * 1.5;
+const DOUBLE_JUMP_HEIGHT = PLAYER_HEIGHT * 1.2;
 const JUMP_SPEED = Math.sqrt(2 * GRAVITY_HOLDING * JUMP_HEIGHT);
 const DOUBLE_JUMP_SPEED = Math.sqrt(2 * GRAVITY_HOLDING * DOUBLE_JUMP_HEIGHT);
 
-const COYOTE_TIME = 0.5;
+const COYOTE_TIME = 0.3;
 const JUMP_BUFFER_TIME = 0.15;
 const FALL_LIMIT = -24;
 const HARD_LANDING_SPEED = 9;
