@@ -62,9 +62,9 @@ const PLATFORM_SPECS: PlatformSpec[] = [
   { x: 3.8, z: -67.0, top: 6.3, width: 7.0, depth: 7.0, thickness: 1.6, final: true },
 ];
 
-// 起点岛左边 16 m 的试跳平台：岛边缘 (-8.8) 到平台边缘 (-24.8)，和岛同高。
+// 起点岛左边 13.5 m 的试跳平台：岛边缘 (-8.8) 到平台边缘 (-22.3)，和岛同高。
 const TEST_PLATFORM: PlatformSpec = {
-  x: -27.3,
+  x: -24.8,
   z: 0,
   top: 0,
   width: 5.0,
