@@ -1,0 +1,453 @@
+import * as THREE from 'three';
+import { CameraRig } from './CameraRig';
+import { Effects } from './Effects';
+import { Input } from './Input';
+import { Player } from './Player';
+import { World } from './World';
+
+type Phase = 'menu' | 'playing' | 'paused' | 'victory';
+
+interface UiElements {
+  joystick: HTMLElement;
+  joystickKnob: HTMLElement;
+  jumpButton: HTMLButtonElement;
+  pauseButton: HTMLButtonElement;
+  startButton: HTMLButtonElement;
+  resumeButton: HTMLButtonElement;
+  restartButton: HTMLButtonElement;
+  replayButton: HTMLButtonElement;
+  rotateButton: HTMLButtonElement;
+  starCount: HTMLElement;
+  starTotal: HTMLElement;
+  resultTotal: HTMLElement;
+  timer: HTMLElement;
+  resultTime: HTMLElement;
+  resultStars: HTMLElement;
+  dragHint: HTMLElement;
+  toast: HTMLElement;
+  screenFlash: HTMLElement;
+}
+
+function getElement<T extends HTMLElement>(id: string): T {
+  const element = document.getElementById(id);
+  if (!element) {
+    throw new Error(`Missing required element #${id}`);
+  }
+  return element as T;
+}
+
+function formatTime(seconds: number): string {
+  const total = Math.max(0, Math.floor(seconds));
+  const minutes = Math.floor(total / 60);
+  const remainder = total % 60;
+  return `${String(minutes).padStart(2, '0')}:${String(remainder).padStart(2, '0')}`;
+}
+
+export class Game {
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly scene = new THREE.Scene();
+  private readonly camera: THREE.PerspectiveCamera;
+  private readonly world: World;
+  private readonly player: Player;
+  private readonly input: Input;
+  private readonly effects: Effects;
+  private readonly cameraRig: CameraRig;
+  private readonly ui: UiElements;
+  private lastFrameTime = 0;
+
+  private readonly axis = new THREE.Vector2();
+  private readonly cameraDelta = new THREE.Vector2();
+  private readonly moveDirection = new THREE.Vector3();
+  private readonly forward = new THREE.Vector3();
+  private readonly right = new THREE.Vector3();
+  private readonly zeroDirection = new THREE.Vector3();
+
+  private phase: Phase = 'menu';
+  private elapsed = 0;
+  private playTime = 0;
+  private starTotal = 0;
+  private lastTimerSecond = -1;
+  private isPortrait = false;
+  private goalReached = false;
+  private toastTimer = 0;
+  private hintTimer = 0;
+  private resizeTimer = 0;
+
+  private readonly isMobile =
+    window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.ui = {
+      joystick: getElement('joystick'),
+      joystickKnob: getElement('joystick-knob'),
+      jumpButton: getElement('jump-button'),
+      pauseButton: getElement('pause-button'),
+      startButton: getElement('start-button'),
+      resumeButton: getElement('resume-button'),
+      restartButton: getElement('restart-button'),
+      replayButton: getElement('replay-button'),
+      rotateButton: getElement('rotate-button'),
+      starCount: getElement('star-count'),
+      timer: getElement('timer'),
+      resultTime: getElement('result-time'),
+      resultStars: getElement('result-stars'),
+      starTotal: getElement('star-total'),
+      resultTotal: getElement('result-total'),
+      dragHint: getElement('drag-hint'),
+      toast: getElement('toast'),
+      screenFlash: getElement('screen-flash'),
+    };
+
+    this.renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: true,
+      alpha: false,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.08;
+    const lowQuality = new URLSearchParams(window.location.search).has('low');
+    this.renderer.shadowMap.enabled = !lowQuality;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+
+    this.camera = new THREE.PerspectiveCamera(58, 1, 0.1, 420);
+    this.world = new World(this.scene);
+    this.player = new Player();
+    this.player.teleport(this.world.spawnPoint, Math.PI);
+    this.scene.add(this.player.root);
+    this.effects = new Effects(this.scene);
+    this.input = new Input(canvas, this.ui.joystick, this.ui.joystickKnob, this.ui.jumpButton);
+    this.cameraRig = new CameraRig(this.camera);
+
+    this.scene.updateMatrixWorld(true);
+    this.cameraRig.reset(this.player.position, this.world.cameraBlockers, 0.1);
+    this.resize();
+
+    document.body.dataset.phase = 'menu';
+    this.ui.starCount.textContent = '0';
+    this.ui.starTotal.textContent = `/ ${this.world.totalStars}`;
+    this.ui.resultTotal.textContent = `/ ${this.world.totalStars}`;
+    this.ui.timer.textContent = '00:00';
+
+    this.bindEvents();
+    this.handleViewportChange();
+    this.setupDesktopNote();
+
+    this.lastFrameTime = performance.now();
+    if (import.meta.env.DEV) {
+      const debugWindow = window as Window & {
+        __platformer?: {
+          state: () => Record<string, unknown>;
+          teleport: (x: number, y: number, z: number) => void;
+        };
+      };
+      debugWindow.__platformer = {
+        state: () => ({
+          phase: this.phase,
+          portrait: this.isPortrait,
+          position: this.player.position.toArray(),
+          velocity: this.player.velocity.toArray(),
+          grounded: this.player.isGrounded,
+          stars: this.starTotal,
+          playTime: this.playTime,
+        }),
+        teleport: (x: number, y: number, z: number) => {
+          this.player.teleport(new THREE.Vector3(x, y, z), Math.PI);
+          this.scene.updateMatrixWorld(true);
+          this.cameraRig.reset(this.player.position, this.world.cameraBlockers, 0.08);
+        },
+      };
+    }
+    requestAnimationFrame(this.animate);
+  }
+
+  private bindEvents(): void {
+    this.ui.startButton.addEventListener('click', () => {
+      void this.enterImmersive();
+      this.startRun();
+    });
+    this.ui.pauseButton.addEventListener('click', () => this.pauseGame());
+    this.ui.resumeButton.addEventListener('click', () => this.resumeGame());
+    this.ui.restartButton.addEventListener('click', () => {
+      this.startRun();
+    });
+    this.ui.replayButton.addEventListener('click', () => {
+      void this.enterImmersive();
+      this.startRun();
+    });
+    this.ui.rotateButton.addEventListener('click', () => {
+      void this.enterImmersive();
+    });
+
+    window.addEventListener('resize', () => {
+      window.clearTimeout(this.resizeTimer);
+      this.resizeTimer = window.setTimeout(() => {
+        this.resize();
+        this.handleViewportChange();
+      }, 120);
+    });
+
+    window.addEventListener('orientationchange', () => {
+      window.clearTimeout(this.resizeTimer);
+      this.resizeTimer = window.setTimeout(() => {
+        this.resize();
+        this.handleViewportChange();
+      }, 220);
+    });
+
+    if (screen.orientation) {
+      screen.orientation.addEventListener('change', () => {
+        window.setTimeout(() => this.handleViewportChange(), 120);
+      });
+    }
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && this.phase === 'playing') {
+        this.pauseGame();
+      }
+    });
+  }
+
+  private setupDesktopNote(): void {
+    if (this.isMobile) return;
+    const note = document.querySelector<HTMLElement>('.start-footnote');
+    if (note) {
+      note.textContent = 'WASD 移动 · 空格跳跃 · 拖动鼠标旋转视角';
+    }
+  }
+
+  private animate = (): void => {
+    requestAnimationFrame(this.animate);
+    const now = performance.now();
+    const rawDelta = Math.min((now - this.lastFrameTime) / 1000, 1);
+    this.lastFrameTime = now;
+    const delta = Math.min(rawDelta, 0.05);
+    this.elapsed += delta;
+
+    this.world.update(delta, this.elapsed);
+    this.effects.update(delta);
+
+    if (this.phase === 'playing' && !this.isPortrait) {
+      this.updatePlaying(delta, rawDelta);
+    } else if (this.phase === 'menu' || this.phase === 'victory') {
+      this.player.update(
+        delta,
+        this.zeroDirection,
+        false,
+        false,
+        this.world.solids,
+        this.world.island,
+      );
+    }
+
+    const cameraDelta = this.input.takeCameraDelta(this.cameraDelta);
+    this.cameraRig.update(delta, this.player.position, cameraDelta, this.world.cameraBlockers);
+    this.renderer.render(this.scene, this.camera);
+  };
+
+  private updatePlaying(delta: number, rawDelta: number): void {
+    this.input.getAxis(this.axis);
+    const yaw = this.cameraRig.yawAngle;
+    this.forward.set(-Math.sin(yaw), 0, -Math.cos(yaw));
+    this.right.set(Math.cos(yaw), 0, -Math.sin(yaw));
+
+    this.moveDirection
+      .set(0, 0, 0)
+      .addScaledVector(this.forward, this.axis.y)
+      .addScaledVector(this.right, this.axis.x);
+
+    if (this.moveDirection.lengthSq() > 1) {
+      this.moveDirection.normalize();
+    }
+
+    const result = this.player.update(
+      delta,
+      this.moveDirection,
+      this.input.takeJump(),
+      this.input.isJumpHeld,
+      this.world.solids,
+      this.world.island,
+    );
+
+    if (result.jumped) {
+      this.effects.jumpDust(this.player.position);
+    }
+    if (result.doubleJumped) {
+      this.effects.jumpDust(this.player.position, true);
+    }
+    if (result.landed && result.landingSpeed > 3) {
+      this.effects.landingDust(this.player.position, result.landingSpeed);
+    }
+
+    const collected = this.world.collectStars(this.player.position);
+    if (collected.length > 0) {
+      this.starTotal += collected.length;
+      this.ui.starCount.textContent = String(this.starTotal);
+      for (const position of collected) {
+        this.effects.starBurst(position);
+      }
+      if (this.starTotal >= this.world.totalStars) {
+        this.showToast('星屑集齐！云门就在前方');
+      } else {
+        this.showToast(`星屑 +${collected.length}　${this.starTotal} / ${this.world.totalStars}`);
+      }
+    }
+
+    if (result.fell) {
+      this.handleFall();
+      return;
+    }
+
+    this.playTime += rawDelta;
+    const currentSecond = Math.floor(this.playTime);
+    if (currentSecond !== this.lastTimerSecond) {
+      this.lastTimerSecond = currentSecond;
+      this.ui.timer.textContent = formatTime(this.playTime);
+    }
+
+    if (!this.goalReached) {
+      const dx = this.player.position.x - this.world.goalPosition.x;
+      const dz = this.player.position.z - this.world.goalPosition.z;
+      if (dx * dx + dz * dz < 1.4 * 1.4 && this.player.position.y > 3.0) {
+        this.winGame();
+      }
+    }
+  }
+
+  private startRun(): void {
+    this.goalReached = false;
+    this.playTime = 0;
+    this.lastTimerSecond = -1;
+    this.starTotal = 0;
+    this.ui.starCount.textContent = '0';
+    this.ui.starTotal.textContent = `/ ${this.world.totalStars}`;
+    this.ui.resultTotal.textContent = `/ ${this.world.totalStars}`;
+    this.ui.timer.textContent = '00:00';
+    this.ui.resultTime.textContent = '00:00';
+    this.ui.resultStars.textContent = '0';
+    this.ui.toast.classList.remove('is-visible');
+    window.clearTimeout(this.hintTimer);
+
+    this.world.resetStars();
+    this.effects.clear();
+    this.input.clear();
+    this.player.teleport(this.world.spawnPoint, Math.PI);
+    this.scene.updateMatrixWorld(true);
+    this.cameraRig.reset(this.player.position, this.world.cameraBlockers, 0.08);
+    this.setPhase('playing');
+    this.showDragHint();
+  }
+
+  private pauseGame(): void {
+    if (this.phase !== 'playing') return;
+    this.setPhase('paused');
+    this.input.clear();
+  }
+
+  private resumeGame(): void {
+    if (this.phase !== 'paused') return;
+    this.setPhase('playing');
+    this.showDragHint();
+  }
+
+  private winGame(): void {
+    if (this.goalReached) return;
+    this.goalReached = true;
+    this.effects.victoryBurst(this.world.goalPosition);
+    this.ui.resultTime.textContent = formatTime(this.playTime);
+    this.ui.resultStars.textContent = String(this.starTotal);
+    this.setPhase('victory');
+  }
+
+  private handleFall(): void {
+    this.input.clear();
+    this.effects.clear();
+    this.flashScreen();
+    this.player.teleport(this.world.spawnPoint, Math.PI);
+    this.scene.updateMatrixWorld(true);
+    this.cameraRig.reset(this.player.position, this.world.cameraBlockers, 0.08);
+    this.showToast('掉出云海 · 已回到起点');
+  }
+
+  private setPhase(phase: Phase): void {
+    this.phase = phase;
+    document.body.dataset.phase = phase;
+    this.input.setEnabled(phase === 'playing' && !this.isPortrait);
+    if (phase !== 'playing') {
+      this.ui.dragHint.classList.remove('is-visible');
+      this.input.clear();
+    }
+  }
+
+  private showDragHint(): void {
+    window.clearTimeout(this.hintTimer);
+    this.ui.dragHint.classList.remove('is-visible');
+    // Restart the one-shot CSS animation.
+    void this.ui.dragHint.offsetWidth;
+    this.ui.dragHint.classList.add('is-visible');
+    this.hintTimer = window.setTimeout(() => {
+      this.ui.dragHint.classList.remove('is-visible');
+    }, 5000);
+  }
+
+  private showToast(message: string): void {
+    window.clearTimeout(this.toastTimer);
+    this.ui.toast.textContent = message;
+    this.ui.toast.classList.add('is-visible');
+    this.toastTimer = window.setTimeout(() => {
+      this.ui.toast.classList.remove('is-visible');
+    }, 1600);
+  }
+
+  private flashScreen(): void {
+    this.ui.screenFlash.classList.remove('is-flashing');
+    void this.ui.screenFlash.offsetWidth;
+    this.ui.screenFlash.classList.add('is-flashing');
+  }
+
+  private resize(): void {
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setSize(width, height, false);
+    this.camera.aspect = width / Math.max(1, height);
+    this.camera.updateProjectionMatrix();
+  }
+
+  private handleViewportChange(): void {
+    const portrait = window.innerHeight > window.innerWidth;
+    this.isPortrait = portrait;
+    document.body.classList.toggle('portrait', portrait);
+    this.input.setEnabled(this.phase === 'playing' && !portrait);
+    if (portrait) {
+      this.input.clear();
+    }
+  }
+
+  private async enterImmersive(): Promise<void> {
+    if (!this.isMobile) return;
+    try {
+      if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+        await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+      }
+    } catch {
+      // Fullscreen can be unavailable in embedded browsers; the game still works.
+    }
+    try {
+      const orientation = screen.orientation as ScreenOrientation & {
+        lock?: (orientation: 'landscape') => Promise<void>;
+      };
+      if (orientation?.lock) {
+        await orientation.lock('landscape');
+      }
+    } catch {
+      // iOS and some embedded browsers only support manual rotation.
+    }
+    window.setTimeout(() => {
+      this.resize();
+      this.handleViewportChange();
+    }, 180);
+  }
+}
