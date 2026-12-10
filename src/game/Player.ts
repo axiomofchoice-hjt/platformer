@@ -19,6 +19,9 @@ const DOUBLE_JUMP_HEIGHT = PLAYER_HEIGHT * 1.2;
 const JUMP_SPEED = Math.sqrt(2 * GRAVITY_HOLDING * JUMP_HEIGHT);
 const DOUBLE_JUMP_SPEED = Math.sqrt(2 * GRAVITY_HOLDING * DOUBLE_JUMP_HEIGHT);
 
+// 松开跳跃键时把剩余上升速度砍掉一截，轻点=小跳，按住=跳满。
+const JUMP_CUT = 0.45;
+
 const COYOTE_TIME = 0.15;
 const JUMP_BUFFER_TIME = 0.15;
 const FALL_LIMIT = -24;
@@ -54,6 +57,7 @@ export class Player {
   private coyoteTimer = 0;
   private jumpBufferTimer = 0;
   private airJumps = 1;
+  private jumpCutAvailable = false;
   private runPhase = 0;
   private lastStepIndex = 0;
   private idleTime = 0;
@@ -119,6 +123,11 @@ export class Player {
       }
     }
 
+    if (!jumpHeld && this.jumpCutAvailable && this.velocity.y > 0) {
+      this.velocity.y *= JUMP_CUT;
+      this.jumpCutAvailable = false;
+    }
+
     this.moveHorizontally(delta, solids);
 
     let gravity = -GRAVITY_FALLING;
@@ -176,6 +185,7 @@ export class Player {
     this.coyoteTimer = COYOTE_TIME;
     this.jumpBufferTimer = 0;
     this.airJumps = 1;
+    this.jumpCutAvailable = false;
     this.facing = facing;
     this.root.rotation.y = facing;
     this.visual.position.set(0, 0, 0);
@@ -212,6 +222,7 @@ export class Player {
     this.grounded = false;
     this.coyoteTimer = 0;
     this.jumpBufferTimer = 0;
+    this.jumpCutAvailable = true;
     this.squashX = 0.88;
     this.squashY = 1.14;
     this.squashZ = 0.88;
