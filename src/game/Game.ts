@@ -3,8 +3,9 @@ import { Audio } from './Audio';
 import { CameraRig } from './CameraRig';
 import { Effects } from './Effects';
 import { Input } from './Input';
-import { Player } from './Player';
+import { PLAYER_HEIGHT, PLAYER_RADIUS, Player } from './Player';
 import { World } from './World';
+import type { WindmillHit } from './Windmill';
 
 type Phase = 'menu' | 'playing' | 'paused' | 'victory';
 
@@ -80,6 +81,7 @@ export class Game {
   private readonly forward = new THREE.Vector3();
   private readonly right = new THREE.Vector3();
   private readonly zeroDirection = new THREE.Vector3();
+  private readonly previousPlayerPosition = new THREE.Vector3();
 
   private phase: Phase = 'menu';
   private elapsed = 0;
@@ -92,6 +94,7 @@ export class Game {
   private toastTimer = 0;
   private hintTimer = 0;
   private resizeTimer = 0;
+  private bladeCooldown = 0;
 
   private readonly isMobile =
     window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
@@ -358,6 +361,9 @@ export class Game {
   };
 
   private updatePlaying(delta: number, rawDelta: number): void {
+    this.previousPlayerPosition.copy(this.player.position);
+    this.bladeCooldown = Math.max(0, this.bladeCooldown - delta);
+
     this.input.getAxis(this.axis);
     const yaw = this.cameraRig.yawAngle;
     this.forward.set(-Math.sin(yaw), 0, -Math.cos(yaw));
@@ -380,6 +386,10 @@ export class Game {
       this.world.solids,
       this.world.island,
     );
+
+    if (this.bladeCooldown <= 0) {
+      this.checkWindmillHit();
+    }
 
     if (result.jumped) {
       this.effects.jumpDust(this.player.position);
@@ -443,6 +453,7 @@ export class Game {
   private startRun(): void {
     this.audio.unlock();
     this.goalReached = false;
+    this.bladeCooldown = 0;
     this.playTime = 0;
     this.lastTimerSecond = -1;
     this.lastCheckpoint = -1;
@@ -455,6 +466,7 @@ export class Game {
     window.clearTimeout(this.hintTimer);
 
     this.world.resetCheckpoints();
+    this.world.resetWindmills();
     this.effects.clear();
     this.input.clear();
     this.player.teleport(this.world.spawnPoint, Math.PI);
@@ -463,6 +475,38 @@ export class Game {
     this.setPhase('playing');
     this.schedulePointerLock();
     this.showDragHint();
+  }
+
+  private checkWindmillHit(): void {
+    for (const windmill of this.world.windmills) {
+      const hit = windmill.hitTest(
+        this.player.position,
+        this.previousPlayerPosition,
+        PLAYER_RADIUS,
+        PLAYER_HEIGHT,
+      );
+      if (!hit) continue;
+      this.handleWindmillHit(hit);
+      return;
+    }
+  }
+
+  private handleWindmillHit(hit: WindmillHit): void {
+    const airborne = !this.player.isGrounded;
+    // 空中挨一下会被扇得更远，跳着硬闯多半会掉下去；地面上会被推回近侧重新找时机。
+    this.player.knockback(
+      hit.push,
+      airborne ? 6.6 : 3.4,
+      airborne ? 3.4 : 1.9,
+      airborne ? 0.32 : 0.45,
+    );
+    this.effects.bladeImpact(hit.point);
+    this.audio.bladeHit();
+    this.cameraRig.kick(airborne ? 0.62 : 0.4);
+    this.bladeCooldown = 0.7;
+    this.showToast(
+      airborne ? '被扇叶扇回来了 · 等叶片让开空档再跳' : '扇叶扫过来了 · 看准空档再穿过去',
+    );
   }
 
   private pauseGame(): void {

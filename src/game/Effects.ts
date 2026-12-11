@@ -198,6 +198,28 @@ export class Effects {
     }
   }
 
+  /** 风车叶片打中玩家：木屑/碎光往外飞一圈。 */
+  bladeImpact(position: THREE.Vector3): void {
+    const colors = [0xfff3d0, 0xffcf5b, 0x9dffe9, 0xffffff];
+    for (let i = 0; i < 20; i += 1) {
+      const angle = Math.random() * Math.PI * 2;
+      const speed = 1.5 + Math.random() * 3.4;
+      this.spawn({
+        position,
+        velocity: new THREE.Vector3(
+          Math.cos(angle) * speed,
+          0.6 + Math.random() * 2.6,
+          Math.sin(angle) * speed,
+        ),
+        life: 0.24 + Math.random() * 0.3,
+        size: 0.35 + Math.random() * 0.5,
+        gravity: -3.8,
+        color: colors[i % colors.length],
+      });
+    }
+    this.spawnRing(position.clone().add(new THREE.Vector3(0, -0.05, 0)), 0xffe3a0, 0.35, 1.9, 0.32);
+  }
+
   checkpointBurst(position: THREE.Vector3): void {
     const colors = [...GOLD_COLORS, ...TEAL_COLORS];
     const origin = position.clone().add(new THREE.Vector3(0, 2.1, 0));

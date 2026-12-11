@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { Island, Solid } from './World';
 
-const PLAYER_RADIUS = 0.38;
+export const PLAYER_RADIUS = 0.38;
 export const PLAYER_HEIGHT = 1.78;
 
 // 奔跑手感：约 4.8 个身高/秒，平台间距按这个速度来设计。
@@ -26,6 +26,8 @@ const COYOTE_TIME = 0.15;
 const JUMP_BUFFER_TIME = 0.15;
 const FALL_LIMIT = -24;
 const HARD_LANDING_SPEED = 9;
+// 被叶片扇中后短暂失去操控，让击退真的推得动。
+const KNOCKBACK_STUN_TIME = 0.32;
 
 export interface PlayerStepResult {
   jumped: boolean;
@@ -65,6 +67,7 @@ export class Player {
   private squashX = 1;
   private squashY = 1;
   private squashZ = 1;
+  private stunTimer = 0;
 
   constructor() {
     this.position = this.root.position;
@@ -95,6 +98,7 @@ export class Player {
     };
 
     const wasGrounded = this.grounded;
+    this.stunTimer = Math.max(0, this.stunTimer - delta);
     this.coyoteTimer = wasGrounded
       ? COYOTE_TIME
       : Math.max(0, this.coyoteTimer - delta);
@@ -106,7 +110,9 @@ export class Player {
     }
 
     this.updateHorizontalVelocity(delta, moveDirection);
-    this.updateFacing(delta, moveDirection);
+    if (this.stunTimer <= 0) {
+      this.updateFacing(delta, moveDirection);
+    }
 
     if (this.jumpBufferTimer > 0) {
       if (this.grounded || this.coyoteTimer > 0) {
@@ -178,6 +184,27 @@ export class Player {
     return result;
   }
 
+  /** 被扇叶等外物击中：打断操控，给一个水平击退和上抛；空中不补跳。 */
+  knockback(
+    direction: THREE.Vector3,
+    speed: number,
+    lift: number,
+    stunTime = KNOCKBACK_STUN_TIME,
+  ): void {
+    this.velocity.x = direction.x * speed;
+    this.velocity.z = direction.z * speed;
+    this.velocity.y = lift;
+    this.grounded = false;
+    this.coyoteTimer = 0;
+    this.jumpBufferTimer = 0;
+    this.airJumps = 0;
+    this.jumpCutAvailable = false;
+    this.stunTimer = stunTime;
+    this.squashX = 1.12;
+    this.squashY = 0.88;
+    this.squashZ = 1.12;
+  }
+
   teleport(position: THREE.Vector3, facing = Math.PI): void {
     this.position.copy(position);
     this.velocity.set(0, 0, 0);
@@ -186,6 +213,7 @@ export class Player {
     this.jumpBufferTimer = 0;
     this.airJumps = 1;
     this.jumpCutAvailable = false;
+    this.stunTimer = 0;
     this.facing = facing;
     this.root.rotation.y = facing;
     this.visual.position.set(0, 0, 0);
@@ -229,6 +257,9 @@ export class Player {
   }
 
   private updateHorizontalVelocity(delta: number, moveDirection: THREE.Vector3): void {
+    // 击退的硬直期间不减速，让玩家真正被叶片推回去。
+    if (this.stunTimer > 0) return;
+
     const inputAmount = Math.min(1, moveDirection.length());
     let targetX = 0;
     let targetZ = 0;

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { Windmill, type WindmillSpec } from './Windmill';
 
 export interface Solid {
   minX: number;
@@ -75,6 +76,24 @@ const CHECKPOINT_PLATFORM_INDEXES = [2, 4];
 const FLAG_WIDTH = 1.15;
 const FLAG_HEIGHT = 0.62;
 
+// 风车立在两块检查点中间那块平台上（第 4 块）。
+// 叶片平面横跨整条来路，能挡住平台上方、下方的所有跳跃高度：
+// 想跳过平台只能等两片叶子之间的空档钻过去，否则会被扇回来。
+const WINDMILL_SPECS: WindmillSpec[] = [
+  {
+    x: PLATFORM_SPECS[3].x,
+    z: PLATFORM_SPECS[3].z,
+    baseY: PLATFORM_SPECS[3].top,
+    // 叶片平面法线指向下一块平台，玩家从上一块过来时必须穿过这个平面。
+    yaw: 3.1,
+    hubHeight: 5.2,
+    radius: 4.5,
+    bladeCount: 4,
+    angularSpeed: 1.45,
+    phase: 0.35,
+  },
+];
+
 const GOAL_SPEC = PLATFORM_SPECS[PLATFORM_SPECS.length - 1];
 
 function mulberry32(seed: number): () => number {
@@ -145,6 +164,7 @@ export class World {
   readonly goalPosition = new THREE.Vector3(GOAL_SPEC.x, GOAL_SPEC.top, GOAL_SPEC.z);
   readonly totalCheckpoints = CHECKPOINT_PLATFORM_INDEXES.length;
   readonly checkpoints: Checkpoint[] = [];
+  readonly windmills: Windmill[] = [];
   readonly cameraBlockers: THREE.Mesh[] = [];
 
   readonly sunDirection = new THREE.Vector3(-24, 34, -26).normalize();
@@ -163,6 +183,7 @@ export class World {
     this.createLights(scene);
     this.createIsland();
     this.createCourse();
+    this.createWindmills();
     this.createCheckpoints();
     this.createGoal();
     this.createClouds(scene);
@@ -175,6 +196,10 @@ export class World {
   }
 
   update(delta: number, elapsed: number): void {
+    for (const windmill of this.windmills) {
+      windmill.update(delta);
+    }
+
     for (const checkpoint of this.checkpoints) {
       this.animateFlag(checkpoint, elapsed);
       const glowOpacity = checkpoint.activated
@@ -215,6 +240,12 @@ export class World {
       }
     }
     return -1;
+  }
+
+  resetWindmills(): void {
+    for (const windmill of this.windmills) {
+      windmill.reset();
+    }
   }
 
   resetCheckpoints(): void {
@@ -461,6 +492,27 @@ export class World {
       this.group.add(platform);
     });
     this.group.add(this.createPlatform(TEST_PLATFORM, 0));
+  }
+
+  private createWindmills(): void {
+    for (const spec of WINDMILL_SPECS) {
+      const windmill = new Windmill(spec);
+      this.windmills.push(windmill);
+      this.group.add(windmill.group);
+
+      // 塔身本身也挡住玩家，逼着玩家从叶子之间的空档穿过去。
+      const tower = windmill.towerCenter;
+      this.solids.push({
+        minX: tower.x - windmill.footprint,
+        maxX: tower.x + windmill.footprint,
+        minZ: tower.z - windmill.footprint,
+        maxZ: tower.z + windmill.footprint,
+        top: spec.baseY + spec.hubHeight,
+        bottom: spec.baseY,
+        mesh: windmill.bodyMesh,
+      });
+      this.cameraBlockers.push(windmill.bodyMesh);
+    }
   }
 
   private createPlatform(spec: PlatformSpec, index: number): THREE.Group {

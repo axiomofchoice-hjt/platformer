@@ -97,6 +97,13 @@ export class Audio {
     this.noiseBurst(0, 0.09 + strength * 0.05, 0.1 + strength * 0.13, 900, 220);
   }
 
+  /** 风车叶片扫中玩家：一记风声加一记闷响。 */
+  bladeHit(): void {
+    this.noiseBurst(0, 0.24, 0.2, 5200, 380);
+    this.tone({ type: 'triangle', from: 210, to: 72, duration: 0.2, peak: 0.22, lowpass: 1100 });
+    this.tone({ type: 'sine', from: 1180, to: 520, at: 0.012, duration: 0.14, peak: 0.07 });
+  }
+
   checkpoint(): void {
     const notes = [880, 1108.73, 1318.51];
     notes.forEach((frequency, index) => {

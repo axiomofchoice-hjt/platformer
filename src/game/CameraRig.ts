@@ -20,6 +20,8 @@ export class CameraRig {
   private renderYaw = 0.1;
   private renderPitch = DEFAULT_PITCH;
   private distance = BASE_DISTANCE;
+  private shake = 0;
+  private shakeTime = 0;
 
   private readonly smoothTarget = new THREE.Vector3();
   private readonly desiredTarget = new THREE.Vector3();
@@ -34,6 +36,11 @@ export class CameraRig {
 
   get yawAngle(): number {
     return this.yaw.value;
+  }
+
+  /** 被扇叶扫中时给镜头一点冲击，强度 0–1。 */
+  kick(strength: number): void {
+    this.shake = Math.min(1, Math.max(this.shake, strength));
   }
 
   update(
@@ -80,6 +87,14 @@ export class CameraRig {
 
     this.camera.position.copy(this.currentPosition);
     this.camera.lookAt(this.smoothTarget);
+
+    this.shakeTime += delta;
+    if (this.shake > 0.001) {
+      this.shake = Math.max(0, this.shake - delta * 2.6);
+      const amplitude = this.shake * 0.4;
+      this.camera.position.x += Math.sin(this.shakeTime * 63) * amplitude;
+      this.camera.position.y += Math.cos(this.shakeTime * 87 + 0.6) * amplitude * 0.7;
+    }
   }
 
   private setDirection(): void {
@@ -104,6 +119,7 @@ export class CameraRig {
   reset(playerPosition: THREE.Vector3, blockers: THREE.Mesh[], yaw = this.yaw.value): void {
     this.yaw.value = yaw;
     this.pitch = DEFAULT_PITCH;
+    this.shake = 0;
     this.update(0, playerPosition, new THREE.Vector2(), blockers, true);
   }
 }

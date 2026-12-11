@@ -1,0 +1,352 @@
+import * as THREE from 'three';
+
+export interface WindmillSpec {
+  x: number;
+  z: number;
+  /** 塔基所在的平台面高度 */
+  baseY: number;
+  /** 风车转向：0 表示叶片平面朝 +Z，正值绕 Y 逆时针 */
+  yaw: number;
+  /** 轮毂中心相对塔基的高度 */
+  hubHeight: number;
+  /** 叶片长度（轮毂中心到叶尖） */
+  radius: number;
+  bladeCount: number;
+  /** 每秒转过的弧度 */
+  angularSpeed: number;
+  phase?: number;
+}
+
+export interface WindmillHit {
+  /** 命中位置（世界坐标），给粒子和音效用 */
+  point: THREE.Vector3;
+  /** 把玩家推开的水平方向（单位向量） */
+  push: THREE.Vector3;
+}
+
+/** 叶片从轮毂外这段距离才开始，避免根部和塔身打架 */
+const BLADE_ROOT = 0.36;
+/** 叶片的碰撞半宽（和叶片最宽处一致） */
+const BLADE_HALF_WIDTH = 0.27;
+/** 塔身在叶片平面后方多远，给风车转子留出转轴 */
+const WINDMILL_ROTOR_OFFSET = 0.76;
+
+const HIT_SAMPLE_STEP = 0.32;
+
+/**
+ * 平台上的风车：叶片在竖直平面里旋转，扫过整个平台上方。
+ * 玩家想从叶片平面穿过去，只能等两片叶子之间的空档。
+ */
+export class Windmill {
+  readonly group = new THREE.Group();
+  /** 轮毂中心（世界坐标） */
+  readonly hub = new THREE.Vector3();
+  /** 叶片平面的法线（水平，指向叶片正面） */
+  readonly normal = new THREE.Vector3();
+  /** 叶片平面内的水平轴 */
+  readonly side = new THREE.Vector3();
+  readonly radius: number;
+  /** 塔身碰撞半径（方形碰撞体的半宽） */
+  readonly footprint = 0.74;
+  /** 塔基中心（世界坐标），碰撞体和镜头遮挡用它 */
+  readonly towerCenter = new THREE.Vector3();
+  /** 塔身网格，用来做镜头遮挡 */
+  bodyMesh!: THREE.Mesh;
+
+  private readonly bladeCount: number;
+  private readonly angularSpeed: number;
+  private readonly rotor = new THREE.Group();
+  private readonly initialPhase: number;
+  private readonly closestPoint = new THREE.Vector3();
+  private phase: number;
+
+  constructor(spec: WindmillSpec) {
+    this.radius = spec.radius;
+    this.bladeCount = Math.max(2, Math.round(spec.bladeCount));
+    this.angularSpeed = spec.angularSpeed;
+    this.initialPhase = spec.phase ?? 0;
+    this.phase = this.initialPhase;
+
+    this.group.position.set(spec.x, spec.baseY, spec.z);
+    this.group.rotation.y = spec.yaw;
+
+    this.normal.set(Math.sin(spec.yaw), 0, Math.cos(spec.yaw));
+    this.side.set(Math.cos(spec.yaw), 0, -Math.sin(spec.yaw));
+    // 叶片平面正好落在 spec 的位置，塔身退到它后面
+    this.hub.set(spec.x, spec.baseY + spec.hubHeight, spec.z);
+    this.towerCenter.set(
+      spec.x - this.normal.x * WINDMILL_ROTOR_OFFSET,
+      spec.baseY,
+      spec.z - this.normal.z * WINDMILL_ROTOR_OFFSET,
+    );
+
+    this.buildTower(spec);
+    this.buildRotor(spec);
+    this.group.add(this.rotor);
+
+    this.group.traverse((object) => {
+      if (object instanceof THREE.Mesh) {
+        object.castShadow = true;
+        object.receiveShadow = true;
+      }
+    });
+
+    this.applyPhase();
+  }
+
+  update(delta: number): void {
+    this.phase = (this.phase + this.angularSpeed * delta) % (Math.PI * 2);
+    this.applyPhase();
+  }
+
+  reset(): void {
+    this.phase = this.initialPhase;
+    this.applyPhase();
+  }
+
+  /**
+   * 检测玩家（竖直胶囊）有没有碰到任意一片叶子。
+   * previous 是上一帧的位置，用来判断玩家原本站在叶片平面的哪一侧，
+   * 保证被扇到时会往后退、而不是被叶片推着穿过去。
+   */
+  hitTest(
+    position: THREE.Vector3,
+    previous: THREE.Vector3,
+    playerRadius: number,
+    playerHeight: number,
+  ): WindmillHit | null {
+    const offsetX = position.x - this.hub.x;
+    const offsetZ = position.z - this.hub.z;
+    const planeDistance = offsetX * this.normal.x + offsetZ * this.normal.z;
+    const reach = playerRadius + BLADE_HALF_WIDTH;
+    if (Math.abs(planeDistance) > reach) return null;
+
+    const step = (Math.PI * 2) / this.bladeCount;
+    const sampleCount = Math.max(2, Math.ceil(playerHeight / HIT_SAMPLE_STEP));
+    const thresholdSq = reach * reach;
+
+    for (let index = 0; index < this.bladeCount; index += 1) {
+      const angle = this.phase + index * step;
+      const sin = Math.sin(angle);
+      const cos = Math.cos(angle);
+      // 叶片方向：本地 +Y 绕 Z 轴转 angle 之后的朝向
+      const dirX = -this.side.x * sin;
+      const dirY = cos;
+      const dirZ = -this.side.z * sin;
+
+      const startX = this.hub.x + dirX * BLADE_ROOT;
+      const startY = this.hub.y + dirY * BLADE_ROOT;
+      const startZ = this.hub.z + dirZ * BLADE_ROOT;
+      const endX = this.hub.x + dirX * this.radius;
+      const endY = this.hub.y + dirY * this.radius;
+      const endZ = this.hub.z + dirZ * this.radius;
+
+      for (let sample = 0; sample < sampleCount; sample += 1) {
+        const sampleY = position.y + (playerHeight * (sample + 0.5)) / sampleCount;
+        const distanceSq = this.closestPointOnBlade(
+          position.x,
+          sampleY,
+          position.z,
+          startX,
+          startY,
+          startZ,
+          endX,
+          endY,
+          endZ,
+        );
+        if (distanceSq > thresholdSq) continue;
+
+        const previousSide =
+          (previous.x - this.hub.x) * this.normal.x +
+          (previous.z - this.hub.z) * this.normal.z;
+        let side = Math.sign(previousSide);
+        if (side === 0) side = Math.sign(planeDistance) || 1;
+
+        return {
+          point: this.closestPoint.clone(),
+          push: this.normal.clone().multiplyScalar(side),
+        };
+      }
+    }
+
+    return null;
+  }
+
+  private applyPhase(): void {
+    this.rotor.rotation.z = this.phase;
+  }
+
+  private closestPointOnBlade(
+    px: number,
+    py: number,
+    pz: number,
+    ax: number,
+    ay: number,
+    az: number,
+    bx: number,
+    by: number,
+    bz: number,
+  ): number {
+    const abx = bx - ax;
+    const aby = by - ay;
+    const abz = bz - az;
+    const lengthSq = abx * abx + aby * aby + abz * abz;
+    let t = 0;
+    if (lengthSq > 0.000001) {
+      t = ((px - ax) * abx + (py - ay) * aby + (pz - az) * abz) / lengthSq;
+      t = THREE.MathUtils.clamp(t, 0, 1);
+    }
+    const cx = ax + abx * t;
+    const cy = ay + aby * t;
+    const cz = az + abz * t;
+    this.closestPoint.set(cx, cy, cz);
+    const dx = px - cx;
+    const dy = py - cy;
+    const dz = pz - cz;
+    return dx * dx + dy * dy + dz * dz;
+  }
+
+  private buildTower(spec: WindmillSpec): void {
+    const stone = new THREE.MeshStandardMaterial({ color: 0xb7a58a, roughness: 0.95 });
+    const wood = new THREE.MeshStandardMaterial({ color: 0xa06f44, roughness: 0.82 });
+    const woodDark = new THREE.MeshStandardMaterial({ color: 0x6c4a2e, roughness: 0.88 });
+    const gold = new THREE.MeshStandardMaterial({
+      color: 0xffc95f,
+      roughness: 0.35,
+      metalness: 0.35,
+      emissive: 0x6b3a08,
+      emissiveIntensity: 0.22,
+    });
+
+    const tower = new THREE.Group();
+    tower.position.z = -WINDMILL_ROTOR_OFFSET;
+    this.group.add(tower);
+
+    const plinth = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.72, 0.26, 12), stone);
+    plinth.position.y = 0.13;
+    tower.add(plinth);
+
+    const bodyHeight = spec.hubHeight - 0.4;
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.46, bodyHeight, 12), wood);
+    body.position.y = 0.26 + bodyHeight / 2;
+    tower.add(body);
+    this.bodyMesh = body;
+
+    const bands: Array<[number, number]> = [
+      [0.3, 0.43],
+      [0.66, 0.37],
+    ];
+    for (const [t, radius] of bands) {
+      const band = new THREE.Mesh(new THREE.TorusGeometry(radius, 0.035, 6, 18), woodDark);
+      band.rotation.x = Math.PI / 2;
+      band.position.y = 0.26 + bodyHeight * t;
+      tower.add(band);
+    }
+
+    const door = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.56, 0.06), woodDark);
+    door.position.set(0, 0.56, -0.45);
+    tower.add(door);
+
+    const knob = new THREE.Mesh(new THREE.SphereGeometry(0.028, 8, 6), gold);
+    knob.position.set(0.09, 0.58, -0.49);
+    tower.add(knob);
+
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(0.52, 0.5, 12), woodDark);
+    roof.position.set(0, spec.hubHeight + 0.12, -0.08);
+    tower.add(roof);
+
+    const finial = new THREE.Mesh(new THREE.SphereGeometry(0.058, 10, 8), gold);
+    finial.position.set(0, spec.hubHeight + 0.4, -0.08);
+    tower.add(finial);
+
+    // 伸到叶片背后的转轴
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.5, 8), woodDark);
+    shaft.rotation.x = Math.PI / 2;
+    shaft.position.set(0, spec.hubHeight, -0.26);
+    this.group.add(shaft);
+  }
+
+  private buildRotor(spec: WindmillSpec): void {
+    this.rotor.position.set(0, spec.hubHeight, 0);
+
+    const sailMaterial = new THREE.MeshStandardMaterial({
+      color: 0xfff2d6,
+      roughness: 0.88,
+      side: THREE.DoubleSide,
+    });
+    const frameMaterial = new THREE.MeshStandardMaterial({ color: 0x8a5c37, roughness: 0.85 });
+    const tipMaterial = new THREE.MeshStandardMaterial({
+      color: 0x35d7c2,
+      roughness: 0.6,
+      emissive: 0x0f6f66,
+      emissiveIntensity: 0.28,
+    });
+    const goldMaterial = new THREE.MeshStandardMaterial({
+      color: 0xffc95f,
+      roughness: 0.3,
+      metalness: 0.4,
+    });
+
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.31, 0.42, 14), frameMaterial);
+    hub.rotation.x = Math.PI / 2;
+    hub.position.z = 0.19;
+    this.rotor.add(hub);
+
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.15, 12, 10), goldMaterial);
+    cap.position.z = 0.42;
+    this.rotor.add(cap);
+
+    const sailLength = spec.radius - BLADE_ROOT;
+    for (let index = 0; index < this.bladeCount; index += 1) {
+      const blade = new THREE.Group();
+      blade.rotation.z = (index / this.bladeCount) * Math.PI * 2;
+      this.buildSail(blade, sailLength, sailMaterial, frameMaterial, tipMaterial);
+      this.rotor.add(blade);
+    }
+  }
+
+  private buildSail(
+    blade: THREE.Group,
+    length: number,
+    sailMaterial: THREE.MeshStandardMaterial,
+    frameMaterial: THREE.MeshStandardMaterial,
+    tipMaterial: THREE.MeshStandardMaterial,
+  ): void {
+    const shape = new THREE.Shape();
+    shape.moveTo(-0.1, 0);
+    shape.lineTo(0.1, 0);
+    shape.lineTo(0.27, length);
+    shape.lineTo(-0.27, length);
+    shape.closePath();
+
+    const sailGeometry = new THREE.ExtrudeGeometry(shape, {
+      depth: 0.06,
+      bevelEnabled: true,
+      bevelThickness: 0.015,
+      bevelSize: 0.02,
+      bevelSegments: 1,
+      curveSegments: 1,
+    });
+    sailGeometry.translate(0, BLADE_ROOT, -0.03);
+    const sail = new THREE.Mesh(sailGeometry, sailMaterial);
+    blade.add(sail);
+
+    const spar = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.036, length, 8), frameMaterial);
+    spar.position.set(-0.17, BLADE_ROOT + length / 2, 0.01);
+    blade.add(spar);
+
+    for (const t of [0.32, 0.64, 1]) {
+      const halfWidth = 0.1 + 0.17 * t;
+      const bar = new THREE.Mesh(
+        new THREE.BoxGeometry(halfWidth * 1.9, 0.055, 0.075),
+        frameMaterial,
+      );
+      bar.position.set(0, BLADE_ROOT + length * t, 0.005);
+      blade.add(bar);
+    }
+
+    const tipBand = new THREE.Mesh(new THREE.BoxGeometry(0.53, 0.2, 0.08), tipMaterial);
+    tipBand.position.set(0, BLADE_ROOT + length - 0.24, 0.005);
+    blade.add(tipBand);
+  }
+}
