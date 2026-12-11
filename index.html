@@ -49,6 +49,9 @@
           <span class="brand-mark"></span>
           <span>PLATFORMER</span>
         </div>
+        <div class="hud-chip level-chip">
+          <span id="level-label">第 1 关</span>
+        </div>
         <div class="hud-chip checkpoint-chip" aria-label="已点亮的检查点">
           <svg viewBox="0 0 24 24" aria-hidden="true" class="icon-stroke">
             <path d="M6.5 21V3.2" />
@@ -159,7 +162,7 @@
         </svg>
       </button>
       <div class="start-content">
-        <div class="eyebrow"><span class="status-dot"></span> CLOUDTOP ADVENTURE · LEVEL 01</div>
+        <div class="eyebrow"><span class="status-dot"></span> CLOUDTOP ADVENTURE · 2 LEVELS</div>
         <h1>platform<span>er</span></h1>
         <p class="tagline">跃上漂浮的方块，踩亮沿路的旗帜，<br class="desktop-break" />穿过云端尽头的光门。</p>
 
@@ -225,7 +228,7 @@
             <span>全屏</span>
           </button>
         </div>
-        <p class="start-footnote">建议横屏游玩 · 双段跳 · 旗子即检查点</p>
+        <p class="start-footnote">建议横屏游玩 · 两座浮岛 · 旗子即检查点</p>
       </div>
       <div class="start-side" aria-hidden="true">
         <div class="level-stamp">
@@ -242,6 +245,7 @@
       <div class="modal-card pause-card">
         <div class="eyebrow">GAME PAUSED</div>
         <h2>暂停</h2>
+        <p class="modal-level" id="pause-level">风车岛 · 第 1 / 2 关</p>
         <p class="modal-copy touch-only">云海不会跑掉，准备好再继续。</p>
         <p class="modal-copy desktop-only">游戏已暂停，准备好后再点击继续。</p>
         <div class="pause-stats">
@@ -284,25 +288,31 @@
           <span class="ray ray-1"></span><span class="ray ray-2"></span><span class="ray ray-3"></span>
           <span class="ray ray-4"></span><span class="ray ray-5"></span><span class="ray ray-6"></span>
         </div>
-        <div class="eyebrow">GATE CLEARED</div>
+        <div class="eyebrow" id="victory-eyebrow">GATE CLEARED</div>
         <div class="victory-star" aria-hidden="true">
           <svg viewBox="0 0 24 24"><path d="M7 2h2v20H7zm2 1.2h11.6l-2.9 3.9 2.9 3.9H9z" /></svg>
         </div>
-        <h2>云门已开启</h2>
-        <p class="modal-copy">漂亮的一跃！你已经抵达云端群岛的尽头。</p>
+        <h2 id="victory-title">云门已开启</h2>
+        <p class="modal-copy" id="victory-copy">漂亮的一跃！你已经抵达云端群岛的尽头。</p>
         <div class="result-stats">
           <div class="result-stat">
-            <span>用时</span>
+            <span id="result-time-label">用时</span>
             <strong id="result-time">00:00</strong>
           </div>
           <div class="result-stat">
-            <span>跌落</span>
+            <span id="result-falls-label">跌落</span>
             <strong><span id="result-falls">0</span><small>次</small></strong>
           </div>
         </div>
         <div class="modal-actions">
-          <button class="primary-button" id="replay-button" type="button">
-            <span>再跳一次</span>
+          <button class="primary-button" id="next-level-button" type="button">
+            <span id="next-level-label">进入第 2 关 · 脆岛</span>
+            <span class="button-arrow" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M5 12h13M13 6l6 6-6 6" /></svg>
+            </span>
+          </button>
+          <button class="ghost-button" id="replay-button" type="button">
+            <span id="replay-label">重玩本关</span>
             <span class="button-arrow" aria-hidden="true">
               <svg viewBox="0 0 24 24"><path d="M5 12h13M13 6l6 6-6 6" /></svg>
             </span>

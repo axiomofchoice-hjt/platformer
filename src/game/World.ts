@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { Windmill, type WindmillSpec } from './Windmill';
 import { Updraft, type UpdraftSpec } from './Updraft';
+import { CrumblePlatform, type CrumbleEvent, type CrumbleSpec } from './Crumble';
+import { LEVELS, type CheckpointSpec, type LevelSpec, type PlatformSpec } from './levels';
 
 export interface Solid {
   minX: number;
@@ -11,6 +13,8 @@ export interface Solid {
   top: number;
   bottom: number;
   mesh: THREE.Mesh;
+  /** 碎平台塌落后关掉碰撞；省略表示一直有效。 */
+  enabled?: boolean;
 }
 
 export interface Island {
@@ -39,81 +43,9 @@ interface Cloud {
   maxX: number;
 }
 
-interface PlatformSpec {
-  x: number;
-  z: number;
-  top: number;
-  width: number;
-  depth: number;
-  thickness: number;
-  final?: boolean;
-}
-
-const ISLAND_RADIUS = 8.8;
-
-// 平台整体放大，跳跃间距按「奔跑 + 3 身高一段跳」重新排布。
-const PLATFORM_SPECS: PlatformSpec[] = [
-  { x: 0, z: -15.8, top: 1.3, width: 5.6, depth: 5.6, thickness: 1.3 },
-  { x: -10.2, z: -25.8, top: 2.6, width: 5.0, depth: 5.0, thickness: 1.3 },
-  { x: 1.4, z: -35.0, top: 3.9, width: 5.2, depth: 5.2, thickness: 1.3 },
-  { x: -9.4, z: -45.0, top: 5.0, width: 4.8, depth: 4.8, thickness: 1.3 },
-  { x: 2.2, z: -54.0, top: 5.9, width: 5.8, depth: 5.8, thickness: 1.4 },
-  { x: 13.6, z: -55.6, top: 5.2, width: 4.6, depth: 4.6, thickness: 1.3 },
-  { x: 3.8, z: -67.0, top: 6.3, width: 7.0, depth: 7.0, thickness: 1.6, final: true },
-];
-
-// 起点岛左边 13.5 m 的试跳平台：岛边缘 (-8.8) 到平台边缘 (-22.3)，和岛同高。
-const TEST_PLATFORM: PlatformSpec = {
-  x: -24.8,
-  z: 0,
-  top: 0,
-  width: 5.0,
-  depth: 5.0,
-  thickness: 1.4,
-};
-
-// 检查点插在第 3、5 块平台上，把整条路线切成三段。
-const CHECKPOINT_PLATFORM_INDEXES = [2, 4];
 const FLAG_WIDTH = 1.15;
 const FLAG_HEIGHT = 0.62;
 
-// 风车浮在第 4、5 块平台之间的空中，叶片平面横在跳向下一块平台的必经之路上。
-// 玩家站在第 4 块平台边上等空档，再起跳穿过叶片。
-const WINDMILL_SPECS: WindmillSpec[] = [
-  {
-    x: -5.87,
-    z: -52.69,
-    baseY: -4.0,
-    // 叶片平面法线对准两块平台之间的跳跃方向，玩家会正面穿过这个平面。
-    yaw: 2.101,
-    hubHeight: 11.0,
-    radius: 7.4,
-    bladeCount: 4,
-    angularSpeed: 1.4,
-    phase: 0.35,
-    floating: true,
-  },
-];
-
-// 起始岛上朝上吹的风扇：站进风柱会被托着往上飘，风柱到 13.2 米为止。
-const UPDRAFT_SPEC: UpdraftSpec = {
-  x: 3.6,
-  z: -3.6,
-  baseY: 0,
-  radius: 2.0,
-  height: 13.2,
-  liftSpeed: 5.0,
-  spinSpeed: 7,
-};
-
-// 风扇上方的高台，从下往上三级；风柱顶端比最高的高台再高一点。
-const SKY_PLATFORM_SPECS: PlatformSpec[] = [
-  { x: 7.4, z: -3.0, top: 4.4, width: 3.2, depth: 3.2, thickness: 1.0 },
-  { x: 0.2, z: -6.6, top: 8.4, width: 3.4, depth: 3.4, thickness: 1.0 },
-  { x: 2.0, z: 0.8, top: 12.4, width: 3.6, depth: 3.6, thickness: 1.0 },
-];
-
-const GOAL_SPEC = PLATFORM_SPECS[PLATFORM_SPECS.length - 1];
 
 function mulberry32(seed: number): () => number {
   let value = seed >>> 0;
@@ -178,14 +110,17 @@ function createSignTexture(): THREE.CanvasTexture {
 export class World {
   readonly group = new THREE.Group();
   readonly solids: Solid[] = [];
-  readonly island: Island;
-  readonly spawnPoint = new THREE.Vector3(0, 0.02, 3.2);
-  readonly goalPosition = new THREE.Vector3(GOAL_SPEC.x, GOAL_SPEC.top, GOAL_SPEC.z);
-  readonly totalCheckpoints = CHECKPOINT_PLATFORM_INDEXES.length;
+  island: Island = { x: 0, z: 0, radius: 0, top: -10000 };
+  readonly spawnPoint = new THREE.Vector3();
+  readonly goalPosition = new THREE.Vector3();
   readonly checkpoints: Checkpoint[] = [];
   readonly windmills: Windmill[] = [];
   readonly updrafts: Updraft[] = [];
+  readonly crumblePlatforms: CrumblePlatform[] = [];
   readonly cameraBlockers: THREE.Mesh[] = [];
+
+  private readonly backdrop = new THREE.Group();
+  private readonly crumbleEvents: CrumbleEvent[] = [];
 
   readonly sunDirection = new THREE.Vector3(-24, 34, -26).normalize();
 
@@ -198,25 +133,50 @@ export class World {
 
   constructor(scene: THREE.Scene) {
     scene.add(this.group);
-    this.island = { x: 0, z: 0, radius: ISLAND_RADIUS, top: 0 };
+    scene.add(this.backdrop);
     this.createSky(scene);
     this.createLights(scene);
-    this.createIsland();
-    this.createCourse();
-    this.createWindmills();
-    this.createCheckpoints();
-    this.createGoal();
-    this.createClouds(scene);
+    this.createClouds();
     this.createDistantIslands();
-    this.createIslandDecor();
-    this.createUpdrafts();
+    this.loadLevel(LEVELS[0]);
   }
 
   get spawnYaw(): number {
     return 0;
   }
 
-  update(delta: number, elapsed: number): void {
+  get totalCheckpoints(): number {
+    return this.checkpoints.length;
+  }
+
+  /** 拆除当前关卡的所有物件，重建为指定关卡；天空、云和远岛不重建。 */
+  loadLevel(spec: LevelSpec): void {
+    this.disposeLevel();
+    this.island = spec.island
+      ? { x: spec.island.x, z: spec.island.z, radius: spec.island.radius, top: spec.island.top }
+      : { x: 0, z: -10000, radius: 0, top: -10000 };
+    this.spawnPoint.set(spec.spawn.x, spec.spawn.y, spec.spawn.z);
+    this.goalPosition.set(spec.goal.x, spec.goal.top, spec.goal.z);
+
+    if (spec.island) {
+      this.createIsland();
+      this.createIslandDecor(spec.updrafts[0] ?? null);
+    }
+    this.createCourse(spec);
+    this.createUpdrafts(spec.updrafts);
+    this.createWindmills(spec.windmills);
+    this.createCrumble(spec.crumble);
+    this.createCheckpoints(spec.checkpoints);
+    this.createGoal(spec.goal);
+  }
+
+  update(
+    delta: number,
+    elapsed: number,
+    playerPosition: THREE.Vector3,
+    playerGrounded: boolean,
+    tickCrumble = true,
+  ): CrumbleEvent[] {
     for (const windmill of this.windmills) {
       windmill.update(delta);
     }
@@ -245,6 +205,42 @@ export class World {
         cloud.group.position.x = cloud.minX;
       }
     }
+
+    this.crumbleEvents.length = 0;
+    if (tickCrumble) {
+      for (const platform of this.crumblePlatforms) {
+        const event = platform.update(delta, playerPosition, playerGrounded);
+        if (event) this.crumbleEvents.push(event);
+      }
+    }
+    return this.crumbleEvents;
+  }
+
+  resetCrumble(): void {
+    for (const platform of this.crumblePlatforms) {
+      platform.reset();
+    }
+  }
+
+  private disposeLevel(): void {
+    this.group.traverse((object) => {
+      const mesh = object as THREE.Mesh;
+      if (mesh.geometry) mesh.geometry.dispose();
+      const material = mesh.material as THREE.Material | THREE.Material[] | undefined;
+      if (Array.isArray(material)) {
+        for (const entry of material) entry.dispose();
+      } else if (material) {
+        material.dispose();
+      }
+    });
+    this.group.clear();
+    this.solids.length = 0;
+    this.checkpoints.length = 0;
+    this.windmills.length = 0;
+    this.updrafts.length = 0;
+    this.crumblePlatforms.length = 0;
+    this.cameraBlockers.length = 0;
+    this.crumbleEvents.length = 0;
   }
 
   /** 站在检查点附近时点亮它，返回新点亮的检查点序号（从 0 开始），没有则返回 -1。 */
@@ -379,6 +375,7 @@ export class World {
   }
 
   private createIsland(): void {
+    const radius = this.island.radius;
     const grassSideMaterial = new THREE.MeshStandardMaterial({
       color: 0x72b64b,
       roughness: 0.96,
@@ -400,7 +397,7 @@ export class World {
     });
 
     const top = new THREE.Mesh(
-      new THREE.CylinderGeometry(ISLAND_RADIUS, ISLAND_RADIUS - 0.12, 0.52, 64),
+      new THREE.CylinderGeometry(radius, radius - 0.12, 0.52, 64),
       new THREE.MeshStandardMaterial({
         color: 0x8bcc58,
         roughness: 0.94,
@@ -413,7 +410,7 @@ export class World {
     this.cameraBlockers.push(top);
 
     const side = new THREE.Mesh(
-      new THREE.CylinderGeometry(ISLAND_RADIUS - 0.12, ISLAND_RADIUS - 0.65, 0.9, 64),
+      new THREE.CylinderGeometry(radius - 0.12, radius - 0.65, 0.9, 64),
       grassSideMaterial,
     );
     side.position.y = -0.95;
@@ -422,7 +419,7 @@ export class World {
     this.group.add(side);
 
     const soil = new THREE.Mesh(
-      new THREE.CylinderGeometry(ISLAND_RADIUS - 0.62, ISLAND_RADIUS - 1.3, 0.85, 32),
+      new THREE.CylinderGeometry(radius - 0.62, radius - 1.3, 0.85, 32),
       soilMaterial,
     );
     soil.position.y = -1.78;
@@ -431,7 +428,7 @@ export class World {
     this.group.add(soil);
 
     const baseGeometry = new THREE.CylinderGeometry(
-      ISLAND_RADIUS - 1.15,
+      radius - 1.15,
       0.75,
       5.7,
       14,
@@ -483,7 +480,7 @@ export class World {
     }
 
     const rim = new THREE.Mesh(
-      new THREE.TorusGeometry(ISLAND_RADIUS - 0.12, 0.16, 7, 64),
+      new THREE.TorusGeometry(radius - 0.12, 0.16, 7, 64),
       new THREE.MeshStandardMaterial({ color: 0x5e9b3e, roughness: 1 }),
     );
     rim.rotation.x = Math.PI / 2;
@@ -517,27 +514,32 @@ export class World {
     }
   }
 
-  private createCourse(): void {
-    PLATFORM_SPECS.forEach((spec, index) => {
-      const platform = this.createPlatform(spec, index);
-      this.group.add(platform);
-    });
-    this.group.add(this.createPlatform(TEST_PLATFORM, 0));
-  }
-
-  private createUpdrafts(): void {
-    const updraft = new Updraft(UPDRAFT_SPEC);
-    this.updrafts.push(updraft);
-    this.group.add(updraft.group);
-
-    SKY_PLATFORM_SPECS.forEach((spec, index) => {
-      const group = this.createPlatform(spec, PLATFORM_SPECS.length + index);
-      this.group.add(group);
+  private createCourse(spec: LevelSpec): void {
+    spec.platforms.forEach((platformSpec, index) => {
+      this.group.add(this.createPlatform(platformSpec, index));
     });
   }
 
-  private createWindmills(): void {
-    for (const spec of WINDMILL_SPECS) {
+  private createUpdrafts(specs: UpdraftSpec[]): void {
+    for (const spec of specs) {
+      const updraft = new Updraft(spec);
+      this.updrafts.push(updraft);
+      this.group.add(updraft.group);
+    }
+  }
+
+  private createCrumble(specs: CrumbleSpec[]): void {
+    for (const spec of specs) {
+      const platform = new CrumblePlatform(spec);
+      this.crumblePlatforms.push(platform);
+      this.solids.push(platform.solid);
+      this.cameraBlockers.push(platform.solid.mesh);
+      this.group.add(platform.group);
+    }
+  }
+
+  private createWindmills(specs: WindmillSpec[]): void {
+    for (const spec of specs) {
       const windmill = new Windmill(spec);
       this.windmills.push(windmill);
       this.group.add(windmill.group);
@@ -626,7 +628,7 @@ export class World {
     return group;
   }
 
-  private createCheckpoints(): void {
+  private createCheckpoints(specs: CheckpointSpec[]): void {
     const poleMaterial = new THREE.MeshStandardMaterial({
       color: 0x2f5a6d,
       roughness: 0.42,
@@ -638,10 +640,9 @@ export class World {
       metalness: 0.24,
     });
 
-    CHECKPOINT_PLATFORM_INDEXES.forEach((platformIndex, order) => {
-      const spec = PLATFORM_SPECS[platformIndex];
+    specs.forEach((spec, order) => {
       const group = new THREE.Group();
-      group.position.set(spec.x, spec.top, spec.z);
+      group.position.set(spec.x, spec.y, spec.z);
 
       const base = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.62, 0.12, 24), baseMaterial);
       base.position.y = 0.06;
@@ -691,8 +692,8 @@ export class World {
 
       const restPositions = Float32Array.from(flagGeometry.attributes.position.array);
       this.checkpoints.push({
-        position: new THREE.Vector3(spec.x, spec.top, spec.z),
-        respawn: new THREE.Vector3(spec.x, spec.top + 0.02, spec.z + 1.5),
+        position: new THREE.Vector3(spec.x, spec.y, spec.z),
+        respawn: new THREE.Vector3(spec.x, spec.y + 0.02, spec.z + 1.5),
         group,
         flag,
         restPositions,
@@ -725,9 +726,9 @@ export class World {
     attribute.needsUpdate = true;
   }
 
-  private createGoal(): void {
+  private createGoal(spec: PlatformSpec): void {
     const goal = new THREE.Group();
-    goal.position.set(GOAL_SPEC.x, GOAL_SPEC.top, GOAL_SPEC.z);
+    goal.position.set(spec.x, spec.top, spec.z);
 
     const ringMaterial = new THREE.MeshStandardMaterial({
       color: 0xffe39b,
@@ -804,10 +805,9 @@ export class World {
     goal.add(goalLight);
 
     this.group.add(goal);
-    this.goalPosition.set(GOAL_SPEC.x, GOAL_SPEC.top, GOAL_SPEC.z);
   }
 
-  private createClouds(scene: THREE.Scene): void {
+  private createClouds(): void {
     const cloudMaterial = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       emissive: 0xdff3ff,
@@ -849,7 +849,7 @@ export class World {
         group.add(puff);
       }
       group.rotation.y = this.random() * Math.PI;
-      scene.add(group);
+      this.backdrop.add(group);
       this.clouds.push({
         group,
         speed: spec.speed,
@@ -905,11 +905,11 @@ export class World {
       tinyTree.position.set(0.8, 1.3, 0.2);
       group.add(tinyTree);
 
-      this.group.add(group);
+      this.backdrop.add(group);
     });
   }
 
-  private createIslandDecor(): void {
+  private createIslandDecor(updraft: UpdraftSpec | null): void {
     const bladeGeometry = new THREE.ConeGeometry(0.055, 0.42, 4);
     const bladeMaterial = new THREE.MeshStandardMaterial({ color: 0x69ae42, roughness: 0.95 });
     const blades = new THREE.InstancedMesh(bladeGeometry, bladeMaterial, 34);
@@ -921,7 +921,7 @@ export class World {
       const radius = 2.8 + this.random() * 3.8;
       const x = Math.cos(angle) * radius;
       const z = Math.sin(angle) * radius;
-      if ((x - UPDRAFT_SPEC.x) ** 2 + (z - UPDRAFT_SPEC.z) ** 2 < 2.5 ** 2) {
+      if (updraft && (x - updraft.x) ** 2 + (z - updraft.z) ** 2 < 2.5 ** 2) {
         i -= 1;
         continue;
       }
@@ -952,7 +952,7 @@ export class World {
       const radius = 3.1 + this.random() * 3.4;
       const x = Math.cos(angle) * radius;
       const z = Math.sin(angle) * radius;
-      if ((x - UPDRAFT_SPEC.x) ** 2 + (z - UPDRAFT_SPEC.z) ** 2 < 2.5 ** 2) {
+      if (updraft && (x - updraft.x) ** 2 + (z - updraft.z) ** 2 < 2.5 ** 2) {
         i -= 1;
         continue;
       }
@@ -1040,7 +1040,7 @@ export class World {
       [-5.3, 0.2],
     ];
     flowerSpots.forEach(([x, z], index) => {
-      if ((x - UPDRAFT_SPEC.x) ** 2 + (z - UPDRAFT_SPEC.z) ** 2 < 2.5 ** 2) return;
+      if (updraft && (x - updraft.x) ** 2 + (z - updraft.z) ** 2 < 2.5 ** 2) return;
       const flower = new THREE.Group();
       flower.position.set(x, 0, z);
       const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.022, 0.3, 4), flowerStemMaterial);

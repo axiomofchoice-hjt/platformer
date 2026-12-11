@@ -104,6 +104,20 @@ export class Audio {
     this.tone({ type: 'sine', from: 1180, to: 520, at: 0.012, duration: 0.14, peak: 0.07 });
   }
 
+  /** 碎平台开始抖动：石头内部裂开的低哑声。 */
+  crumbleCrack(): void {
+    this.noiseBurst(0, 0.18, 0.075, 1800, 520);
+    this.tone({ type: 'triangle', from: 138, to: 74, duration: 0.2, peak: 0.11, lowpass: 780 });
+    this.tone({ type: 'square', from: 92, to: 61, at: 0.05, duration: 0.16, peak: 0.035, lowpass: 420 });
+  }
+
+  /** 碎平台整块塌下去：一记闷响加碎石摩擦。 */
+  crumbleFall(): void {
+    this.noiseBurst(0, 0.5, 0.16, 900, 140);
+    this.tone({ type: 'sine', from: 152, to: 42, duration: 0.42, peak: 0.24, lowpass: 520 });
+    this.tone({ type: 'triangle', from: 240, to: 96, at: 0.09, duration: 0.2, peak: 0.06, lowpass: 900 });
+  }
+
   checkpoint(): void {
     const notes = [880, 1108.73, 1318.51];
     notes.forEach((frequency, index) => {

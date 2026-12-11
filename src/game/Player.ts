@@ -306,6 +306,7 @@ export class Player {
       const previousX = this.position.x;
       this.position.x += this.velocity.x * delta;
       for (const solid of solids) {
+        if (solid.enabled === false) continue;
         if (
           this.overlapsSolidVertically(solid) &&
           this.circleOverlapsSolid(this.position.x, this.position.z, solid)
@@ -321,6 +322,7 @@ export class Player {
       const previousZ = this.position.z;
       this.position.z += this.velocity.z * delta;
       for (const solid of solids) {
+        if (solid.enabled === false) continue;
         if (
           this.overlapsSolidVertically(solid) &&
           this.circleOverlapsSolid(this.position.x, this.position.z, solid)
@@ -357,6 +359,7 @@ export class Player {
     let bestTop: number | null = null;
 
     for (const solid of solids) {
+      if (solid.enabled === false) continue;
       const withinX =
         this.position.x > solid.minX - 0.18 && this.position.x < solid.maxX + 0.18;
       const withinZ =
@@ -391,6 +394,7 @@ export class Player {
     let bumpBottom: number | null = null;
 
     for (const solid of solids) {
+      if (solid.enabled === false) continue;
       if (!this.circleOverlapsSolid(this.position.x, this.position.z, solid)) continue;
       if (previousHead <= solid.bottom + 0.03 && nextHead >= solid.bottom - 0.01) {
         if (bumpBottom === null || solid.bottom < bumpBottom) {

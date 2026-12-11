@@ -198,6 +198,29 @@ export class Effects {
     }
   }
 
+  /** 碎平台塌落：石板边缘扬起一圈灰白尘土。 */
+  crumbleDust(position: THREE.Vector3): void {
+    const colors = [0xd9cdb6, 0xbeb29b, 0xa79b84, 0xf2e8d5];
+    const origin = position.clone().add(new THREE.Vector3(0, 0.05, 0));
+    for (let i = 0; i < 22; i += 1) {
+      const angle = (i / 22) * Math.PI * 2 + Math.random() * 0.4;
+      const speed = 1.2 + Math.random() * 2.2;
+      this.spawn({
+        position: origin.clone(),
+        velocity: new THREE.Vector3(
+          Math.cos(angle) * speed,
+          0.3 + Math.random() * 1.6,
+          Math.sin(angle) * speed,
+        ),
+        life: 0.45 + Math.random() * 0.5,
+        size: 0.55 + Math.random() * 0.7,
+        gravity: -2.6,
+        color: colors[i % colors.length],
+      });
+    }
+    this.spawnRing(origin, 0xe4d8c1, 0.5, 3.4, 0.5);
+  }
+
   /** 风车叶片打中玩家：木屑/碎光往外飞一圈。 */
   bladeImpact(position: THREE.Vector3): void {
     const colors = [0xfff3d0, 0xffcf5b, 0x9dffe9, 0xffffff];

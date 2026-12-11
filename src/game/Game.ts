@@ -6,6 +6,8 @@ import { Input } from './Input';
 import { PLAYER_HEIGHT, PLAYER_RADIUS, Player } from './Player';
 import { World } from './World';
 import type { WindmillHit } from './Windmill';
+import type { CrumbleEvent } from './Crumble';
+import { LEVELS } from './levels';
 
 type Phase = 'menu' | 'playing' | 'paused' | 'victory';
 
@@ -22,11 +24,21 @@ interface UiElements {
   restartButton: HTMLButtonElement;
   replayButton: HTMLButtonElement;
   rotateButton: HTMLButtonElement;
+  levelLabel: HTMLElement;
+  pauseLevel: HTMLElement;
   checkpointCount: HTMLElement;
   checkpointTotal: HTMLElement;
   timer: HTMLElement;
   resultTime: HTMLElement;
   resultFalls: HTMLElement;
+  resultTimeLabel: HTMLElement;
+  resultFallsLabel: HTMLElement;
+  victoryEyebrow: HTMLElement;
+  victoryTitle: HTMLElement;
+  victoryCopy: HTMLElement;
+  nextLevelButton: HTMLButtonElement;
+  nextLevelLabel: HTMLElement;
+  replayLabel: HTMLElement;
   pauseTime: HTMLElement;
   pauseCheckpoint: HTMLElement;
   pauseCheckpointTotal: HTMLElement;
@@ -85,7 +97,11 @@ export class Game {
 
   private phase: Phase = 'menu';
   private elapsed = 0;
+  private levelIndex = 0;
   private playTime = 0;
+  private totalTime = 0;
+  private totalFalls = 0;
+  private crumbleHintShown = false;
   private lastCheckpoint = -1;
   private fallCount = 0;
   private lastTimerSecond = -1;
@@ -128,11 +144,21 @@ export class Game {
       restartButton: getElement('restart-button'),
       replayButton: getElement('replay-button'),
       rotateButton: getElement('rotate-button'),
+      levelLabel: getElement('level-label'),
+      pauseLevel: getElement('pause-level'),
       checkpointCount: getElement('checkpoint-count'),
       checkpointTotal: getElement('checkpoint-total'),
       timer: getElement('timer'),
       resultTime: getElement('result-time'),
       resultFalls: getElement('result-falls'),
+      resultTimeLabel: getElement('result-time-label'),
+      resultFallsLabel: getElement('result-falls-label'),
+      victoryEyebrow: getElement('victory-eyebrow'),
+      victoryTitle: getElement('victory-title'),
+      victoryCopy: getElement('victory-copy'),
+      nextLevelButton: getElement('next-level-button'),
+      nextLevelLabel: getElement('next-level-label'),
+      replayLabel: getElement('replay-label'),
       pauseTime: getElement('pause-time'),
       pauseCheckpoint: getElement('pause-checkpoint'),
       pauseCheckpointTotal: getElement('pause-checkpoint-total'),
@@ -173,9 +199,8 @@ export class Game {
 
     document.body.dataset.phase = 'menu';
     this.ui.checkpointCount.textContent = '0';
-    this.ui.checkpointTotal.textContent = `/ ${this.world.totalCheckpoints}`;
-    this.ui.pauseCheckpointTotal.textContent = `/ ${this.world.totalCheckpoints}`;
     this.ui.timer.textContent = '00:00';
+    this.applyLevelUi();
     this.updateSoundButton();
 
     this.bindEvents();
@@ -189,11 +214,20 @@ export class Game {
         __platformer?: {
           state: () => Record<string, unknown>;
           teleport: (x: number, y: number, z: number) => void;
+          gotoLevel: (index: number) => void;
         };
       };
       debugWindow.__platformer = {
         state: () => ({
           phase: this.phase,
+          level: this.levelIndex,
+          levelName: LEVELS[this.levelIndex].name,
+          brokenPlatforms: this.world.crumblePlatforms.filter((platform) => platform.isBroken)
+            .length,
+          solids: this.world.solids.length,
+          levelObjects: this.world.group.children.length,
+          drawCalls: this.renderer.info.render.calls,
+          camera: this.camera.position.toArray().map((value) => Math.round(value * 10) / 10),
           portrait: this.isPortrait,
           desktop: this.isDesktop,
           pointerLocked: document.pointerLockElement === this.canvas,
@@ -209,6 +243,9 @@ export class Game {
           this.player.teleport(new THREE.Vector3(x, y, z), Math.PI);
           this.scene.updateMatrixWorld(true);
           this.cameraRig.reset(this.player.position, this.world.cameraBlockers, 0.08);
+        },
+        gotoLevel: (index: number) => {
+          this.startLevel(index);
         },
       };
     }
@@ -233,11 +270,14 @@ export class Game {
     this.ui.menuSoundButton.addEventListener('click', toggleSound);
     this.ui.resumeButton.addEventListener('click', () => this.resumeGame());
     this.ui.restartButton.addEventListener('click', () => {
-      this.startRun();
+      this.startLevel(this.levelIndex);
     });
     this.ui.replayButton.addEventListener('click', () => {
       void this.enterImmersive();
       this.startRun();
+    });
+    this.ui.nextLevelButton.addEventListener('click', () => {
+      this.startLevel(this.levelIndex + 1);
     });
     this.ui.rotateButton.addEventListener('click', () => {
       void this.enterImmersive();
@@ -340,7 +380,14 @@ export class Game {
     const delta = Math.min(rawDelta, 0.05);
     this.elapsed += delta;
 
-    this.world.update(delta, this.elapsed);
+    const crumbleEvents = this.world.update(
+      delta,
+      this.elapsed,
+      this.player.position,
+      this.player.isGrounded,
+      this.phase === 'playing' && !this.isPortrait,
+    );
+    this.handleCrumbleEvents(crumbleEvents);
     this.effects.update(delta);
 
     if (this.phase === 'playing' && !this.isPortrait) {
@@ -454,13 +501,25 @@ export class Game {
   }
 
   private startRun(): void {
+    this.totalTime = 0;
+    this.totalFalls = 0;
+    this.startLevel(0);
+  }
+
+  /** 载入指定关卡并开始跑；计时和跌落按关重置，累计值只在整轮开始时清零。 */
+  private startLevel(index: number): void {
     this.audio.unlock();
+    this.levelIndex = Math.max(0, Math.min(index, LEVELS.length - 1));
+    const level = LEVELS[this.levelIndex];
+    this.world.loadLevel(level);
     this.goalReached = false;
     this.bladeCooldown = 0;
     this.playTime = 0;
     this.lastTimerSecond = -1;
     this.lastCheckpoint = -1;
     this.fallCount = 0;
+    this.updraftHintShown = false;
+    this.crumbleHintShown = false;
     this.ui.checkpointCount.textContent = '0';
     this.ui.timer.textContent = '00:00';
     this.ui.resultTime.textContent = '00:00';
@@ -468,18 +527,44 @@ export class Game {
     this.ui.toast.classList.remove('is-visible');
     window.clearTimeout(this.hintTimer);
 
-    this.updraftHintShown = false;
-    this.world.resetCheckpoints();
-    this.world.resetWindmills();
-    this.world.resetUpdrafts();
     this.effects.clear();
     this.input.clear();
     this.player.teleport(this.world.spawnPoint, Math.PI);
     this.scene.updateMatrixWorld(true);
     this.cameraRig.reset(this.player.position, this.world.cameraBlockers, 0.08);
+    this.applyLevelUi();
     this.setPhase('playing');
     this.schedulePointerLock();
     this.showDragHint();
+    const hint = level.hint;
+    if (hint) {
+      window.setTimeout(() => {
+        if (this.phase === 'playing') this.showToast(hint);
+      }, 700);
+    }
+  }
+
+  private applyLevelUi(): void {
+    const level = LEVELS[this.levelIndex];
+    this.ui.levelLabel.textContent = `第 ${this.levelIndex + 1} 关`;
+    this.ui.pauseLevel.textContent = `${level.name} · 第 ${this.levelIndex + 1} / ${LEVELS.length} 关`;
+    this.ui.checkpointTotal.textContent = `/ ${this.world.totalCheckpoints}`;
+    this.ui.pauseCheckpointTotal.textContent = `/ ${this.world.totalCheckpoints}`;
+  }
+
+  private handleCrumbleEvents(events: readonly CrumbleEvent[]): void {
+    for (const event of events) {
+      if (event.type === 'warning') {
+        this.audio.crumbleCrack();
+        if (!this.crumbleHintShown) {
+          this.crumbleHintShown = true;
+          this.showToast('石块松了 · 别停，快跳走');
+        }
+      } else if (event.type === 'fell') {
+        this.audio.crumbleFall();
+        this.effects.crumbleDust(event.platform.center);
+      }
+    }
   }
 
   private applyUpdrafts(): void {
@@ -543,12 +628,34 @@ export class Game {
   private winGame(): void {
     if (this.goalReached) return;
     this.goalReached = true;
+    this.totalTime += this.playTime;
+    this.totalFalls += this.fallCount;
     this.effects.victoryBurst(this.world.goalPosition);
     this.audio.unlock();
     this.audio.victory();
-    this.ui.resultTime.textContent = formatTime(this.playTime);
-    this.ui.resultFalls.textContent = String(this.fallCount);
+    this.updateVictoryUi();
     this.setPhase('victory');
+  }
+
+  private updateVictoryUi(): void {
+    const final = this.levelIndex >= LEVELS.length - 1;
+    const level = LEVELS[this.levelIndex];
+    this.ui.resultTimeLabel.textContent = final ? '总用时' : '本关用时';
+    this.ui.resultFallsLabel.textContent = final ? '总跌落' : '本关跌落';
+    this.ui.resultTime.textContent = formatTime(final ? this.totalTime : this.playTime);
+    this.ui.resultFalls.textContent = String(final ? this.totalFalls : this.fallCount);
+    this.ui.victoryEyebrow.textContent = final ? 'ALL GATES CLEARED' : 'GATE CLEARED';
+    this.ui.victoryTitle.textContent = final ? '群岛的尽头' : '云门已开启';
+    this.ui.victoryCopy.textContent = final
+      ? `${LEVELS.length} 座岛都走完了，合计用时 ${formatTime(this.totalTime)}、跌落 ${this.totalFalls} 次。`
+      : `第 ${this.levelIndex + 1} 关「${level.name}」通过，下一关：${LEVELS[this.levelIndex + 1].name}。`;
+    this.ui.nextLevelButton.hidden = final;
+    if (!final) {
+      this.ui.nextLevelLabel.textContent = `进入第 ${this.levelIndex + 2} 关 · ${LEVELS[this.levelIndex + 1].name}`;
+    }
+    this.ui.replayLabel.textContent = final ? '再玩一次' : '重玩本关';
+    this.ui.replayButton.classList.toggle('primary-button', final);
+    this.ui.replayButton.classList.toggle('ghost-button', !final);
   }
 
   private handleFall(): void {
