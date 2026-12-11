@@ -15,6 +15,8 @@ export interface WindmillSpec {
   /** 每秒转过的弧度 */
   angularSpeed: number;
   phase?: number;
+  /** 浮在空中的风车：底座是一块浮岩，塔身不参与碰撞 */
+  floating?: boolean;
 }
 
 export interface WindmillHit {
@@ -36,7 +38,7 @@ const WINDMILL_ROTOR_OFFSET = 0.76;
 const HIT_SAMPLE_STEP = 0.32;
 
 /**
- * 平台上的风车：叶片在竖直平面里旋转，扫过整个平台上方。
+ * 风车：叶片在竖直平面里旋转，扫过平台上方或平台之间的空中。
  * 玩家想从叶片平面穿过去，只能等两片叶子之间的空档。
  */
 export class Windmill {
@@ -57,6 +59,7 @@ export class Windmill {
 
   private readonly bladeCount: number;
   private readonly angularSpeed: number;
+  private readonly floating: boolean;
   private readonly rotor = new THREE.Group();
   private readonly initialPhase: number;
   private readonly closestPoint = new THREE.Vector3();
@@ -66,6 +69,7 @@ export class Windmill {
     this.radius = spec.radius;
     this.bladeCount = Math.max(2, Math.round(spec.bladeCount));
     this.angularSpeed = spec.angularSpeed;
+    this.floating = spec.floating ?? false;
     this.initialPhase = spec.phase ?? 0;
     this.phase = this.initialPhase;
 
@@ -224,11 +228,29 @@ export class Windmill {
     tower.position.z = -WINDMILL_ROTOR_OFFSET;
     this.group.add(tower);
 
+    if (this.floating) {
+      const rockMaterial = new THREE.MeshStandardMaterial({
+        color: 0x8c7864,
+        roughness: 1,
+        flatShading: true,
+      });
+      const grassMaterial = new THREE.MeshStandardMaterial({ color: 0x7fbd56, roughness: 1 });
+      const crown = new THREE.Mesh(new THREE.CylinderGeometry(1.7, 1.55, 0.32, 8), grassMaterial);
+      crown.position.y = -0.06;
+      const rock = new THREE.Mesh(new THREE.CylinderGeometry(1.55, 0.5, 3.4, 8), rockMaterial);
+      rock.position.y = -1.9;
+      const tip = new THREE.Mesh(new THREE.ConeGeometry(0.5, 1.8, 7), rockMaterial);
+      tip.rotation.x = Math.PI;
+      tip.position.y = -4.5;
+      tower.add(crown, rock, tip);
+    }
+
     const plinth = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.72, 0.3, 12), stone);
     plinth.position.y = 0.15;
     tower.add(plinth);
 
-    const bodyHeight = spec.hubHeight - 0.4;
+    const towerTop = this.floating ? spec.hubHeight - 1.5 : spec.hubHeight;
+    const bodyHeight = towerTop - 0.4;
     const body = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.5, bodyHeight, 12), wood);
     body.position.y = 0.26 + bodyHeight / 2;
     tower.add(body);
@@ -254,18 +276,30 @@ export class Windmill {
     tower.add(knob);
 
     const roof = new THREE.Mesh(new THREE.ConeGeometry(0.58, 0.56, 12), woodDark);
-    roof.position.set(0, spec.hubHeight + 0.12, -0.08);
+    roof.position.set(0, towerTop + 0.12, -0.08);
     tower.add(roof);
 
     const finial = new THREE.Mesh(new THREE.SphereGeometry(0.062, 10, 8), gold);
-    finial.position.set(0, spec.hubHeight + 0.44, -0.08);
+    finial.position.set(0, towerTop + 0.44, -0.08);
     tower.add(finial);
 
-    // 伸到叶片背后的转轴
-    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.55, 8), woodDark);
-    shaft.rotation.x = Math.PI / 2;
-    shaft.position.set(0, spec.hubHeight, -0.28);
-    this.group.add(shaft);
+    // 伸到叶片背后的转轴；浮空风车的塔顶比轮毂低，用一段斜轴接上去
+    if (this.floating) {
+      const rise = spec.hubHeight - towerTop;
+      const shaftLength = Math.hypot(rise, WINDMILL_ROTOR_OFFSET);
+      const shaft = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.09, 0.09, shaftLength, 8),
+        woodDark,
+      );
+      shaft.rotation.x = Math.atan2(WINDMILL_ROTOR_OFFSET, rise);
+      shaft.position.set(0, towerTop + rise / 2, -WINDMILL_ROTOR_OFFSET / 2);
+      this.group.add(shaft);
+    } else {
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.55, 8), woodDark);
+      shaft.rotation.x = Math.PI / 2;
+      shaft.position.set(0, spec.hubHeight, -0.28);
+      this.group.add(shaft);
+    }
   }
 
   private buildRotor(spec: WindmillSpec): void {

@@ -76,21 +76,21 @@ const CHECKPOINT_PLATFORM_INDEXES = [2, 4];
 const FLAG_WIDTH = 1.15;
 const FLAG_HEIGHT = 0.62;
 
-// 风车立在两块检查点中间那块平台上（第 4 块）。
-// 叶片平面横跨整条来路，能挡住平台上方、下方的所有跳跃高度：
-// 想跳过平台只能等两片叶子之间的空档钻过去，否则会被扇回来。
+// 风车浮在第 4、5 块平台之间的空中，叶片平面横在跳向下一块平台的必经之路上。
+// 玩家站在第 4 块平台边上等空档，再起跳穿过叶片。
 const WINDMILL_SPECS: WindmillSpec[] = [
   {
-    x: PLATFORM_SPECS[3].x,
-    z: PLATFORM_SPECS[3].z,
-    baseY: PLATFORM_SPECS[3].top,
-    // 叶片平面法线指向下一块平台，玩家从上一块过来时必须穿过这个平面。
-    yaw: 3.1,
-    hubHeight: 8.2,
+    x: -5.87,
+    z: -52.69,
+    baseY: -4.0,
+    // 叶片平面法线对准两块平台之间的跳跃方向，玩家会正面穿过这个平面。
+    yaw: 2.101,
+    hubHeight: 11.0,
     radius: 7.4,
     bladeCount: 4,
     angularSpeed: 1.4,
     phase: 0.35,
+    floating: true,
   },
 ];
 
@@ -499,6 +499,9 @@ export class World {
       const windmill = new Windmill(spec);
       this.windmills.push(windmill);
       this.group.add(windmill.group);
+
+      // 浮空风车只让叶片参与碰撞，塔身和浮岩都不挡路。
+      if (spec.floating) continue;
 
       // 塔身本身也挡住玩家，逼着玩家从叶子之间的空档穿过去。
       const tower = windmill.towerCenter;
