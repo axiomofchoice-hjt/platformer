@@ -25,9 +25,11 @@ export interface WindmillHit {
 }
 
 /** 叶片从轮毂外这段距离才开始，避免根部和塔身打架 */
-const BLADE_ROOT = 0.36;
-/** 叶片的碰撞半宽（和叶片最宽处一致） */
-const BLADE_HALF_WIDTH = 0.27;
+const BLADE_ROOT = 0.5;
+/** 叶根处的叶片半宽 */
+const BLADE_ROOT_HALF_WIDTH = 0.24;
+/** 叶尖处的叶片半宽，也是碰撞用的半宽 */
+const BLADE_HALF_WIDTH = 0.78;
 /** 塔身在叶片平面后方多远，给风车转子留出转轴 */
 const WINDMILL_ROTOR_OFFSET = 0.76;
 
@@ -222,19 +224,19 @@ export class Windmill {
     tower.position.z = -WINDMILL_ROTOR_OFFSET;
     this.group.add(tower);
 
-    const plinth = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.72, 0.26, 12), stone);
-    plinth.position.y = 0.13;
+    const plinth = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.72, 0.3, 12), stone);
+    plinth.position.y = 0.15;
     tower.add(plinth);
 
     const bodyHeight = spec.hubHeight - 0.4;
-    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.46, bodyHeight, 12), wood);
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.5, bodyHeight, 12), wood);
     body.position.y = 0.26 + bodyHeight / 2;
     tower.add(body);
     this.bodyMesh = body;
 
     const bands: Array<[number, number]> = [
-      [0.3, 0.43],
-      [0.66, 0.37],
+      [0.3, 0.464],
+      [0.66, 0.421],
     ];
     for (const [t, radius] of bands) {
       const band = new THREE.Mesh(new THREE.TorusGeometry(radius, 0.035, 6, 18), woodDark);
@@ -243,26 +245,26 @@ export class Windmill {
       tower.add(band);
     }
 
-    const door = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.56, 0.06), woodDark);
-    door.position.set(0, 0.56, -0.45);
+    const door = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.62, 0.06), woodDark);
+    door.position.set(0, 0.61, -0.44);
     tower.add(door);
 
-    const knob = new THREE.Mesh(new THREE.SphereGeometry(0.028, 8, 6), gold);
-    knob.position.set(0.09, 0.58, -0.49);
+    const knob = new THREE.Mesh(new THREE.SphereGeometry(0.03, 8, 6), gold);
+    knob.position.set(0.1, 0.63, -0.48);
     tower.add(knob);
 
-    const roof = new THREE.Mesh(new THREE.ConeGeometry(0.52, 0.5, 12), woodDark);
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(0.58, 0.56, 12), woodDark);
     roof.position.set(0, spec.hubHeight + 0.12, -0.08);
     tower.add(roof);
 
-    const finial = new THREE.Mesh(new THREE.SphereGeometry(0.058, 10, 8), gold);
-    finial.position.set(0, spec.hubHeight + 0.4, -0.08);
+    const finial = new THREE.Mesh(new THREE.SphereGeometry(0.062, 10, 8), gold);
+    finial.position.set(0, spec.hubHeight + 0.44, -0.08);
     tower.add(finial);
 
     // 伸到叶片背后的转轴
-    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.5, 8), woodDark);
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.55, 8), woodDark);
     shaft.rotation.x = Math.PI / 2;
-    shaft.position.set(0, spec.hubHeight, -0.26);
+    shaft.position.set(0, spec.hubHeight, -0.28);
     this.group.add(shaft);
   }
 
@@ -287,13 +289,13 @@ export class Windmill {
       metalness: 0.4,
     });
 
-    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.31, 0.42, 14), frameMaterial);
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.46, 0.62, 14), frameMaterial);
     hub.rotation.x = Math.PI / 2;
-    hub.position.z = 0.19;
+    hub.position.z = 0.25;
     this.rotor.add(hub);
 
-    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.15, 12, 10), goldMaterial);
-    cap.position.z = 0.42;
+    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.21, 12, 10), goldMaterial);
+    cap.position.z = 0.56;
     this.rotor.add(cap);
 
     const sailLength = spec.radius - BLADE_ROOT;
@@ -313,10 +315,10 @@ export class Windmill {
     tipMaterial: THREE.MeshStandardMaterial,
   ): void {
     const shape = new THREE.Shape();
-    shape.moveTo(-0.1, 0);
-    shape.lineTo(0.1, 0);
-    shape.lineTo(0.27, length);
-    shape.lineTo(-0.27, length);
+    shape.moveTo(-BLADE_ROOT_HALF_WIDTH, 0);
+    shape.lineTo(BLADE_ROOT_HALF_WIDTH, 0);
+    shape.lineTo(BLADE_HALF_WIDTH, length);
+    shape.lineTo(-BLADE_HALF_WIDTH, length);
     shape.closePath();
 
     const sailGeometry = new THREE.ExtrudeGeometry(shape, {
@@ -331,22 +333,35 @@ export class Windmill {
     const sail = new THREE.Mesh(sailGeometry, sailMaterial);
     blade.add(sail);
 
-    const spar = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.036, length, 8), frameMaterial);
-    spar.position.set(-0.17, BLADE_ROOT + length / 2, 0.01);
+    const leadingInset = BLADE_HALF_WIDTH - BLADE_ROOT_HALF_WIDTH;
+    const sparLength = Math.hypot(length, leadingInset);
+    const spar = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.055, 0.045, sparLength, 8),
+      frameMaterial,
+    );
+    spar.rotation.z = Math.atan2(leadingInset, length);
+    spar.position.set(
+      -(BLADE_ROOT_HALF_WIDTH + BLADE_HALF_WIDTH) / 2,
+      BLADE_ROOT + length / 2,
+      0.01,
+    );
     blade.add(spar);
 
     for (const t of [0.32, 0.64, 1]) {
-      const halfWidth = 0.1 + 0.17 * t;
+      const halfWidth = BLADE_ROOT_HALF_WIDTH + leadingInset * t;
       const bar = new THREE.Mesh(
-        new THREE.BoxGeometry(halfWidth * 1.9, 0.055, 0.075),
+        new THREE.BoxGeometry(halfWidth * 2 * 0.96, 0.07, 0.09),
         frameMaterial,
       );
       bar.position.set(0, BLADE_ROOT + length * t, 0.005);
       blade.add(bar);
     }
 
-    const tipBand = new THREE.Mesh(new THREE.BoxGeometry(0.53, 0.2, 0.08), tipMaterial);
-    tipBand.position.set(0, BLADE_ROOT + length - 0.24, 0.005);
+    const tipBand = new THREE.Mesh(
+      new THREE.BoxGeometry(BLADE_HALF_WIDTH * 1.94, 0.26, 0.09),
+      tipMaterial,
+    );
+    tipBand.position.set(0, BLADE_ROOT + length - 0.34, 0.005);
     blade.add(tipBand);
   }
 }

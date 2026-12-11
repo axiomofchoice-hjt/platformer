@@ -86,10 +86,10 @@ const WINDMILL_SPECS: WindmillSpec[] = [
     baseY: PLATFORM_SPECS[3].top,
     // 叶片平面法线指向下一块平台，玩家从上一块过来时必须穿过这个平面。
     yaw: 3.1,
-    hubHeight: 5.2,
-    radius: 4.5,
+    hubHeight: 8.2,
+    radius: 7.4,
     bladeCount: 4,
-    angularSpeed: 1.45,
+    angularSpeed: 1.4,
     phase: 0.35,
   },
 ];
