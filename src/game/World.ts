@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { Windmill, type WindmillSpec } from './Windmill';
+import { Updraft, type UpdraftSpec } from './Updraft';
 
 export interface Solid {
   minX: number;
@@ -94,6 +95,24 @@ const WINDMILL_SPECS: WindmillSpec[] = [
   },
 ];
 
+// 起始岛上朝上吹的风扇：站进风柱会被托着往上飘，风柱到 13.2 米为止。
+const UPDRAFT_SPEC: UpdraftSpec = {
+  x: 3.6,
+  z: -3.6,
+  baseY: 0,
+  radius: 2.0,
+  height: 13.2,
+  liftSpeed: 5.0,
+  spinSpeed: 7,
+};
+
+// 风扇上方的高台，从下往上三级；风柱顶端比最高的高台再高一点。
+const SKY_PLATFORM_SPECS: PlatformSpec[] = [
+  { x: 7.4, z: -3.0, top: 4.4, width: 3.2, depth: 3.2, thickness: 1.0 },
+  { x: 0.2, z: -6.6, top: 8.4, width: 3.4, depth: 3.4, thickness: 1.0 },
+  { x: 2.0, z: 0.8, top: 12.4, width: 3.6, depth: 3.6, thickness: 1.0 },
+];
+
 const GOAL_SPEC = PLATFORM_SPECS[PLATFORM_SPECS.length - 1];
 
 function mulberry32(seed: number): () => number {
@@ -165,6 +184,7 @@ export class World {
   readonly totalCheckpoints = CHECKPOINT_PLATFORM_INDEXES.length;
   readonly checkpoints: Checkpoint[] = [];
   readonly windmills: Windmill[] = [];
+  readonly updrafts: Updraft[] = [];
   readonly cameraBlockers: THREE.Mesh[] = [];
 
   readonly sunDirection = new THREE.Vector3(-24, 34, -26).normalize();
@@ -189,6 +209,7 @@ export class World {
     this.createClouds(scene);
     this.createDistantIslands();
     this.createIslandDecor();
+    this.createUpdrafts();
   }
 
   get spawnYaw(): number {
@@ -198,6 +219,10 @@ export class World {
   update(delta: number, elapsed: number): void {
     for (const windmill of this.windmills) {
       windmill.update(delta);
+    }
+
+    for (const updraft of this.updrafts) {
+      updraft.update(delta);
     }
 
     for (const checkpoint of this.checkpoints) {
@@ -245,6 +270,12 @@ export class World {
   resetWindmills(): void {
     for (const windmill of this.windmills) {
       windmill.reset();
+    }
+  }
+
+  resetUpdrafts(): void {
+    for (const updraft of this.updrafts) {
+      updraft.reset();
     }
   }
 
@@ -492,6 +523,17 @@ export class World {
       this.group.add(platform);
     });
     this.group.add(this.createPlatform(TEST_PLATFORM, 0));
+  }
+
+  private createUpdrafts(): void {
+    const updraft = new Updraft(UPDRAFT_SPEC);
+    this.updrafts.push(updraft);
+    this.group.add(updraft.group);
+
+    SKY_PLATFORM_SPECS.forEach((spec, index) => {
+      const group = this.createPlatform(spec, PLATFORM_SPECS.length + index);
+      this.group.add(group);
+    });
   }
 
   private createWindmills(): void {
@@ -877,10 +919,16 @@ export class World {
     for (let i = 0; i < 34; i += 1) {
       const angle = this.random() * Math.PI * 2;
       const radius = 2.8 + this.random() * 3.8;
+      const x = Math.cos(angle) * radius;
+      const z = Math.sin(angle) * radius;
+      if ((x - UPDRAFT_SPEC.x) ** 2 + (z - UPDRAFT_SPEC.z) ** 2 < 2.5 ** 2) {
+        i -= 1;
+        continue;
+      }
       dummy.position.set(
-        Math.cos(angle) * radius,
+        x,
         0.18 + this.random() * 0.06,
-        Math.sin(angle) * radius,
+        z,
       );
       dummy.rotation.set((this.random() - 0.5) * 0.25, this.random() * Math.PI, (this.random() - 0.5) * 0.25);
       const scale = 0.7 + this.random() * 0.8;
@@ -902,10 +950,16 @@ export class World {
     for (let i = 0; i < 20; i += 1) {
       const angle = this.random() * Math.PI * 2;
       const radius = 3.1 + this.random() * 3.4;
+      const x = Math.cos(angle) * radius;
+      const z = Math.sin(angle) * radius;
+      if ((x - UPDRAFT_SPEC.x) ** 2 + (z - UPDRAFT_SPEC.z) ** 2 < 2.5 ** 2) {
+        i -= 1;
+        continue;
+      }
       dummy.position.set(
-        Math.cos(angle) * radius,
+        x,
         0.08 + this.random() * 0.05,
-        Math.sin(angle) * radius,
+        z,
       );
       dummy.rotation.set(this.random() * 3, this.random() * 3, this.random() * 3);
       const scale = 0.55 + this.random() * 0.9;
@@ -986,6 +1040,7 @@ export class World {
       [-5.3, 0.2],
     ];
     flowerSpots.forEach(([x, z], index) => {
+      if ((x - UPDRAFT_SPEC.x) ** 2 + (z - UPDRAFT_SPEC.z) ** 2 < 2.5 ** 2) return;
       const flower = new THREE.Group();
       flower.position.set(x, 0, z);
       const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.022, 0.3, 4), flowerStemMaterial);

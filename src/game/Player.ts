@@ -205,6 +205,16 @@ export class Player {
     this.squashZ = 1.12;
   }
 
+  /** 上升气流：每帧把垂直速度托到至少这个值，但不会压掉跳得更高的速度。 */
+  applyUpdraft(liftSpeed: number): void {
+    if (this.velocity.y < liftSpeed) {
+      this.velocity.y = liftSpeed;
+    }
+    this.grounded = false;
+    this.coyoteTimer = 0;
+    this.jumpCutAvailable = false;
+  }
+
   teleport(position: THREE.Vector3, facing = Math.PI): void {
     this.position.copy(position);
     this.velocity.set(0, 0, 0);

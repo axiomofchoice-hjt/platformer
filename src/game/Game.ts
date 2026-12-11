@@ -95,6 +95,7 @@ export class Game {
   private hintTimer = 0;
   private resizeTimer = 0;
   private bladeCooldown = 0;
+  private updraftHintShown = false;
 
   private readonly isMobile =
     window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
@@ -387,6 +388,8 @@ export class Game {
       this.world.island,
     );
 
+    this.applyUpdrafts();
+
     if (this.bladeCooldown <= 0) {
       this.checkWindmillHit();
     }
@@ -465,8 +468,10 @@ export class Game {
     this.ui.toast.classList.remove('is-visible');
     window.clearTimeout(this.hintTimer);
 
+    this.updraftHintShown = false;
     this.world.resetCheckpoints();
     this.world.resetWindmills();
+    this.world.resetUpdrafts();
     this.effects.clear();
     this.input.clear();
     this.player.teleport(this.world.spawnPoint, Math.PI);
@@ -475,6 +480,18 @@ export class Game {
     this.setPhase('playing');
     this.schedulePointerLock();
     this.showDragHint();
+  }
+
+  private applyUpdrafts(): void {
+    for (const updraft of this.world.updrafts) {
+      if (!updraft.contains(this.player.position)) continue;
+      this.player.applyUpdraft(updraft.liftSpeed);
+      if (!this.updraftHintShown) {
+        this.updraftHintShown = true;
+        this.showToast('上升气流 · 人会被往上托');
+      }
+      return;
+    }
   }
 
   private checkWindmillHit(): void {
