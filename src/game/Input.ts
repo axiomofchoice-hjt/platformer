@@ -15,6 +15,24 @@ const CAMERA_SENSITIVITY = 0.0048;
 const POINTER_LOCK_SENSITIVITY = 0.0024;
 const MAX_LOOK_DELTA = 90;
 
+// Xbox 手柄走浏览器标准的 gamepad mapping：A 是 0，Start/Menu 是 9，
+// 左摇杆是 axes[0..1]，右摇杆是 axes[2..3]；摇杆向上、向左都是负数。
+const GAMEPAD_BUTTON_A = 0;
+const GAMEPAD_BUTTON_START = 9;
+const GAMEPAD_MOVE_DEADZONE = 0.16;
+const GAMEPAD_LOOK_DEADZONE = 0.18;
+// 摇杆中心附近压低响应，方便微调方向；推到底仍是满速。
+const GAMEPAD_MOVE_CURVE = 1.25;
+const GAMEPAD_LOOK_CURVE = 1.7;
+// 右摇杆推到底时的转视角速度（弧度/秒），按帧时长换算，和帧率无关。
+const GAMEPAD_LOOK_SPEED_X = 2.6;
+const GAMEPAD_LOOK_SPEED_Y = 1.9;
+
+function isGamepadButtonPressed(gamepad: Gamepad, index: number): boolean {
+  const button = gamepad.buttons[index];
+  return button ? button.pressed || button.value > 0.5 : false;
+}
+
 export class Input {
   private readonly keys = new Set<string>();
   private readonly touchAxis = new THREE.Vector2();
@@ -25,6 +43,16 @@ export class Input {
   private jumpQueued = false;
   private keyboardJumpHeld = false;
   private touchJumpHeld = false;
+
+  private gamepadIndex: number | null = null;
+  private gamepadConnectedFlag = false;
+  private readonly gamepadAxis = new THREE.Vector2();
+  private readonly gamepadLook = new THREE.Vector2();
+  private gamepadJumpHeld = false;
+  private gamepadJumpPrev = false;
+  private gamepadStartPrev = false;
+  private gamepadConfirmQueued = false;
+  private gamepadStartQueued = false;
 
   private joystickPointerId: number | null = null;
   private joystickTravel = 48;
@@ -219,9 +247,164 @@ export class Input {
     }
   }
 
+  /**
+   * 每帧轮询手柄。浏览器的 Gamepad API 没有摇杆事件，只能主动读取；
+   * 菜单里也不停轮询，这样刚连上的手柄（浏览器要求先按一个键）能立刻被认出来。
+   */
+  update(delta: number): void {
+    const gamepad = this.findGamepad();
+    const connected = gamepad !== null;
+
+    if (connected !== this.gamepadConnectedFlag) {
+      this.gamepadConnectedFlag = connected;
+      if (connected) {
+        this.resetTouchControls();
+      } else {
+        this.resetGamepadState();
+      }
+    }
+
+    if (!gamepad) {
+      this.gamepadAxis.set(0, 0);
+      return;
+    }
+
+    const jumpPressed = isGamepadButtonPressed(gamepad, GAMEPAD_BUTTON_A);
+    const startPressed = isGamepadButtonPressed(gamepad, GAMEPAD_BUTTON_START);
+
+    if (jumpPressed && !this.gamepadJumpPrev) {
+      // 游戏中 A 是跳跃；菜单、暂停和结算界面上的同一次按键当作「确认」。
+      if (this.enabled) {
+        this.jumpQueued = true;
+      } else {
+        this.gamepadConfirmQueued = true;
+      }
+    }
+    if (startPressed && !this.gamepadStartPrev) {
+      this.gamepadStartQueued = true;
+    }
+
+    this.gamepadJumpPrev = jumpPressed;
+    this.gamepadStartPrev = startPressed;
+    this.gamepadJumpHeld = this.enabled && jumpPressed;
+
+    if (!this.enabled) {
+      this.gamepadAxis.set(0, 0);
+      return;
+    }
+
+    const axes = gamepad.axes;
+    this.readStick(
+      axes[0] ?? 0,
+      axes[1] ?? 0,
+      GAMEPAD_MOVE_DEADZONE,
+      GAMEPAD_MOVE_CURVE,
+      this.gamepadAxis,
+    );
+    // 标准 mapping 里左摇杆向上是负值，而游戏里的前进方向是 +y。
+    this.gamepadAxis.y = -this.gamepadAxis.y;
+
+    this.readStick(
+      axes[2] ?? 0,
+      axes[3] ?? 0,
+      GAMEPAD_LOOK_DEADZONE,
+      GAMEPAD_LOOK_CURVE,
+      this.gamepadLook,
+    );
+    this.cameraDelta.x += this.gamepadLook.x * GAMEPAD_LOOK_SPEED_X * delta;
+    this.cameraDelta.y += this.gamepadLook.y * GAMEPAD_LOOK_SPEED_Y * delta;
+  }
+
+  get isGamepadConnected(): boolean {
+    return this.gamepadConnectedFlag;
+  }
+
+  takeGamepadConfirm(): boolean {
+    const queued = this.gamepadConfirmQueued;
+    this.gamepadConfirmQueued = false;
+    return queued;
+  }
+
+  takeGamepadStart(): boolean {
+    const queued = this.gamepadStartQueued;
+    this.gamepadStartQueued = false;
+    return queued;
+  }
+
+  private findGamepad(): Gamepad | null {
+    if (typeof navigator.getGamepads !== 'function') return null;
+    const gamepads = navigator.getGamepads();
+
+    const current = this.gamepadIndex !== null ? gamepads[this.gamepadIndex] : null;
+    if (current?.connected) return current;
+
+    this.gamepadIndex = null;
+    for (let i = 0; i < gamepads.length; i += 1) {
+      const gamepad = gamepads[i];
+      if (gamepad?.connected) {
+        this.gamepadIndex = i;
+        return gamepad;
+      }
+    }
+    return null;
+  }
+
+  private readStick(
+    x: number,
+    y: number,
+    deadzone: number,
+    curve: number,
+    out: THREE.Vector2,
+  ): void {
+    const magnitude = Math.hypot(x, y);
+    if (magnitude <= deadzone) {
+      out.set(0, 0);
+      return;
+    }
+
+    // 先把死区外的行程重新映射到 0..1，再按曲线压低中心响应。
+    const normalized = Math.min(1, magnitude);
+    const strength = Math.pow((normalized - deadzone) / (1 - deadzone), curve);
+    const scale = strength / magnitude;
+    out.set(x * scale, y * scale);
+  }
+
+  private resetGamepadState(): void {
+    this.gamepadAxis.set(0, 0);
+    this.gamepadLook.set(0, 0);
+    this.gamepadJumpHeld = false;
+    this.gamepadJumpPrev = false;
+    this.gamepadStartPrev = false;
+    this.gamepadConfirmQueued = false;
+    this.gamepadStartQueued = false;
+  }
+
+  /** 手柄接管时清掉触屏摇杆和跳跃键的残留状态（界面上会同时隐藏它们）。 */
+  private resetTouchControls(): void {
+    if (this.joystickPointerId !== null) {
+      if (this.joystickElement.hasPointerCapture(this.joystickPointerId)) {
+        this.joystickElement.releasePointerCapture(this.joystickPointerId);
+      }
+      this.joystickPointerId = null;
+    }
+    if (this.jumpPointerId !== null) {
+      if (this.jumpButton.hasPointerCapture(this.jumpPointerId)) {
+        this.jumpButton.releasePointerCapture(this.jumpPointerId);
+      }
+      this.jumpPointerId = null;
+    }
+
+    this.touchAxis.set(0, 0);
+    this.touchJumpHeld = false;
+    this.joystickElement.classList.remove('active');
+    this.jumpButton.classList.remove('is-pressed');
+    this.joystickKnob.style.setProperty('--knob-x', '0px');
+    this.joystickKnob.style.setProperty('--knob-y', '0px');
+  }
+
   getAxis(out: THREE.Vector2): THREE.Vector2 {
-    let x = this.touchAxis.x;
-    let y = this.touchAxis.y;
+    let x = this.touchAxis.x + this.gamepadAxis.x;
+    let y = this.touchAxis.y + this.gamepadAxis.y;
 
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) x += 1;
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) x -= 1;
@@ -242,7 +425,7 @@ export class Input {
   }
 
   get isJumpHeld(): boolean {
-    return this.keyboardJumpHeld || this.touchJumpHeld;
+    return this.keyboardJumpHeld || this.touchJumpHeld || this.gamepadJumpHeld;
   }
 
   takeCameraDelta(out: THREE.Vector2): THREE.Vector2 {
@@ -254,10 +437,14 @@ export class Input {
   clear(): void {
     this.keys.clear();
     this.touchAxis.set(0, 0);
+    this.gamepadAxis.set(0, 0);
     this.cameraDelta.set(0, 0);
     this.jumpQueued = false;
     this.keyboardJumpHeld = false;
     this.touchJumpHeld = false;
+    this.gamepadJumpHeld = false;
+    this.gamepadConfirmQueued = false;
+    this.gamepadStartQueued = false;
     this.joystickPointerId = null;
     this.cameraPointerId = null;
     this.jumpPointerId = null;

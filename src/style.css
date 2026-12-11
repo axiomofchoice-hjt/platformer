@@ -410,6 +410,11 @@ body.is-desktop .controls {
   display: none;
 }
 
+/* 手柄接管后也收起触屏摇杆和跳跃键，把画面让出来。 */
+body.is-gamepad .controls {
+  display: none;
+}
+
 body[data-phase='playing'] .controls {
   opacity: 1;
 }

@@ -56,6 +56,10 @@ export class Windmill {
   readonly towerCenter = new THREE.Vector3();
   /** 塔身网格，用来做镜头遮挡 */
   bodyMesh!: THREE.Mesh;
+  /** 三片叶片，挡住镜头时按片淡出，不影响另外两片。 */
+  readonly blades: THREE.Group[] = [];
+  /** 每片叶片的遮光布，作为镜头遮挡的射线检测目标。 */
+  readonly sails: THREE.Mesh[] = [];
 
   private readonly bladeCount: number;
   private readonly angularSpeed: number;
@@ -336,8 +340,17 @@ export class Windmill {
     for (let index = 0; index < this.bladeCount; index += 1) {
       const blade = new THREE.Group();
       blade.rotation.z = (index / this.bladeCount) * Math.PI * 2;
-      this.buildSail(blade, sailLength, sailMaterial, frameMaterial, tipMaterial);
+      // 每片叶片单独一份材质，镜头被某片挡住时只淡这一片。
+      const sail = this.buildSail(
+        blade,
+        sailLength,
+        sailMaterial.clone(),
+        frameMaterial.clone(),
+        tipMaterial.clone(),
+      );
       this.rotor.add(blade);
+      this.blades.push(blade);
+      this.sails.push(sail);
     }
   }
 
@@ -347,7 +360,7 @@ export class Windmill {
     sailMaterial: THREE.MeshStandardMaterial,
     frameMaterial: THREE.MeshStandardMaterial,
     tipMaterial: THREE.MeshStandardMaterial,
-  ): void {
+  ): THREE.Mesh {
     const shape = new THREE.Shape();
     shape.moveTo(-BLADE_ROOT_HALF_WIDTH, 0);
     shape.lineTo(BLADE_ROOT_HALF_WIDTH, 0);
@@ -397,5 +410,7 @@ export class Windmill {
     );
     tipBand.position.set(0, BLADE_ROOT + length - 0.34, 0.005);
     blade.add(tipBand);
+
+    return sail;
   }
 }

@@ -72,6 +72,8 @@ const POINTER_LOCK_SETTLE_MS = 140;
 const POINTER_LOCK_COOLDOWN_MARGIN_MS = 80;
 const POINTER_LOCK_STATUS_DELAY_MS = 180;
 const ESCAPE_DUPLICATE_GUARD_MS = 50;
+// 刚通关的瞬间还在连按 A 的话，别让同一次连按直接跳过结算面板。
+const GAMEPAD_VICTORY_GUARD_MS = 600;
 
 export class Game {
   private readonly canvas: HTMLCanvasElement;
@@ -107,6 +109,8 @@ export class Game {
   private lastTimerSecond = -1;
   private isPortrait = false;
   private goalReached = false;
+  private gamepadMode = false;
+  private victoryShownAt = 0;
   private toastTimer = 0;
   private hintTimer = 0;
   private resizeTimer = 0;
@@ -194,7 +198,7 @@ export class Game {
     this.cameraRig = new CameraRig(this.camera);
 
     this.scene.updateMatrixWorld(true);
-    this.cameraRig.reset(this.player.position, this.world.cameraBlockers, 0.1);
+    this.cameraRig.reset(this.player.position, this.world.cameraOcclusion, 0.1);
     this.resize();
 
     document.body.dataset.phase = 'menu';
@@ -228,6 +232,8 @@ export class Game {
           levelObjects: this.world.group.children.length,
           drawCalls: this.renderer.info.render.calls,
           camera: this.camera.position.toArray().map((value) => Math.round(value * 10) / 10),
+          cameraDistance: this.camera.position.distanceTo(this.player.position),
+          fadedOccluders: this.world.cameraOcclusion.fadedCount,
           portrait: this.isPortrait,
           desktop: this.isDesktop,
           pointerLocked: document.pointerLockElement === this.canvas,
@@ -242,7 +248,7 @@ export class Game {
         teleport: (x: number, y: number, z: number) => {
           this.player.teleport(new THREE.Vector3(x, y, z), Math.PI);
           this.scene.updateMatrixWorld(true);
-          this.cameraRig.reset(this.player.position, this.world.cameraBlockers, 0.08);
+          this.cameraRig.reset(this.player.position, this.world.cameraOcclusion, 0.08);
         },
         gotoLevel: (index: number) => {
           this.startLevel(index);
@@ -293,6 +299,10 @@ export class Game {
         this.schedulePointerLock();
       }
     });
+
+    // 手柄按键不算浏览器的「用户手势」：用手柄开始游戏时音频可能仍被挂起，
+    // 第一次点屏幕时补一次解锁。
+    document.addEventListener('pointerdown', () => this.audio.unlock(), { once: true });
 
     window.addEventListener('resize', () => {
       window.clearTimeout(this.resizeTimer);
@@ -362,14 +372,80 @@ export class Game {
   }
 
   private setupDesktopNote(): void {
-    if (!this.isDesktop) return;
-    const note = document.querySelector<HTMLElement>('.start-footnote');
-    if (note) {
-      note.textContent = this.supportsPointerLock
-        ? 'WASD 移动 · 空格跳跃 · 移动鼠标转视角 · M 静音 · Esc 暂停 / 继续'
-        : 'WASD 移动 · 空格跳跃 · 按住鼠标拖动转视角 · M 静音 · Esc 暂停 / 继续';
-    }
+    this.updateStartFootnote();
     this.updateDragHintText();
+  }
+
+  private updateStartFootnote(): void {
+    const note = document.querySelector<HTMLElement>('.start-footnote');
+    if (!note) return;
+
+    if (this.input.isGamepadConnected) {
+      note.textContent = '手柄已连接 · 左摇杆移动 · A 跳跃 · 右摇杆转视角 · Start 暂停';
+      return;
+    }
+    if (!this.isDesktop) {
+      note.textContent = '建议横屏游玩 · 两座浮岛 · 旗子即检查点';
+      return;
+    }
+    note.textContent = this.supportsPointerLock
+      ? 'WASD 移动 · 空格跳跃 · 移动鼠标转视角 · M 静音 · Esc 暂停 / 继续'
+      : 'WASD 移动 · 空格跳跃 · 按住鼠标拖动转视角 · M 静音 · Esc 暂停 / 继续';
+  }
+
+  /** 手柄现身/断开时切换界面：收起触屏控件，提示改成手柄操作。 */
+  private syncGamepadMode(): void {
+    const connected = this.input.isGamepadConnected;
+    if (connected === this.gamepadMode) return;
+    this.gamepadMode = connected;
+
+    document.body.classList.toggle('is-gamepad', connected);
+    this.updateStartFootnote();
+    this.updateDragHintText();
+
+    if (connected) {
+      if (this.isDesktop) {
+        // 手柄玩家不需要锁定鼠标，也别再弹「等待鼠标锁定」。
+        window.clearTimeout(this.pointerLockTimer);
+        this.pointerLockTimer = 0;
+        this.pointerLockPending = false;
+        this.pointerLockAttempting = false;
+      }
+      if (this.phase === 'playing') {
+        this.showToast('手柄已连接 · 左摇杆移动 · A 跳跃 · 右摇杆转视角');
+      }
+    }
+
+    this.updateLockStatus();
+  }
+
+  /** A 在游戏里跳跃；在菜单、暂停和结算界面里当确认键，Start 负责暂停/继续。 */
+  private handleGamepadMenuInput(): void {
+    const confirm = this.input.takeGamepadConfirm();
+    const start = this.input.takeGamepadStart();
+    if (this.isPortrait) return;
+
+    if (this.phase === 'playing') {
+      if (start) this.pauseGame();
+      return;
+    }
+
+    if (!confirm && !start) return;
+
+    if (this.phase === 'menu') {
+      void this.enterImmersive();
+      this.startRun();
+    } else if (this.phase === 'paused') {
+      this.resumeGame();
+    } else if (this.phase === 'victory') {
+      if (performance.now() - this.victoryShownAt < GAMEPAD_VICTORY_GUARD_MS) return;
+      if (this.levelIndex >= LEVELS.length - 1) {
+        void this.enterImmersive();
+        this.startRun();
+      } else {
+        this.startLevel(this.levelIndex + 1);
+      }
+    }
   }
 
   private animate = (): void => {
@@ -379,6 +455,10 @@ export class Game {
     this.lastFrameTime = now;
     const delta = Math.min(rawDelta, 0.05);
     this.elapsed += delta;
+
+    this.input.update(delta);
+    this.syncGamepadMode();
+    this.handleGamepadMenuInput();
 
     const crumbleEvents = this.world.update(
       delta,
@@ -404,7 +484,7 @@ export class Game {
     }
 
     const cameraDelta = this.input.takeCameraDelta(this.cameraDelta);
-    this.cameraRig.update(delta, this.player.position, cameraDelta, this.world.cameraBlockers);
+    this.cameraRig.update(delta, this.player.position, cameraDelta, this.world.cameraOcclusion);
     this.renderer.render(this.scene, this.camera);
   };
 
@@ -531,7 +611,7 @@ export class Game {
     this.input.clear();
     this.player.teleport(this.world.spawnPoint, Math.PI);
     this.scene.updateMatrixWorld(true);
-    this.cameraRig.reset(this.player.position, this.world.cameraBlockers, 0.08);
+    this.cameraRig.reset(this.player.position, this.world.cameraOcclusion, 0.08);
     this.applyLevelUi();
     this.setPhase('playing');
     this.schedulePointerLock();
@@ -628,6 +708,7 @@ export class Game {
   private winGame(): void {
     if (this.goalReached) return;
     this.goalReached = true;
+    this.victoryShownAt = performance.now();
     this.totalTime += this.playTime;
     this.totalFalls += this.fallCount;
     this.effects.victoryBurst(this.world.goalPosition);
@@ -668,7 +749,7 @@ export class Game {
       this.lastCheckpoint >= 0 ? this.world.checkpoints[this.lastCheckpoint] : null;
     this.player.teleport(checkpoint ? checkpoint.respawn : this.world.spawnPoint, Math.PI);
     this.scene.updateMatrixWorld(true);
-    this.cameraRig.reset(this.player.position, this.world.cameraBlockers, 0.08);
+    this.cameraRig.reset(this.player.position, this.world.cameraOcclusion, 0.08);
     this.showToast(
       checkpoint
         ? `掉出云海 · 回到检查点 ${this.lastCheckpoint + 1} / ${this.world.totalCheckpoints}`
@@ -709,6 +790,10 @@ export class Game {
 
   private schedulePointerLock(minDelay = 0): void {
     if (!this.isDesktop || !this.supportsPointerLock) return;
+    if (this.input.isGamepadConnected) {
+      this.updateLockStatus();
+      return;
+    }
 
     window.clearTimeout(this.pointerLockTimer);
     this.pointerLockTimer = 0;
@@ -774,7 +859,9 @@ export class Game {
     const label = this.ui.dragHint.querySelector<HTMLElement>('span');
     if (!label) return;
 
-    if (!this.isDesktop) {
+    if (this.input.isGamepadConnected) {
+      label.textContent = '右摇杆 · 旋转视角 · Start 暂停';
+    } else if (!this.isDesktop) {
       label.textContent = '拖动空白处 · 旋转视角';
     } else if (this.pointerLockPending) {
       label.textContent = '可按住拖动临时转视角 · Esc 暂停';
@@ -789,7 +876,11 @@ export class Game {
     if (!this.isDesktop) return;
 
     const locked = document.pointerLockElement === this.canvas;
-    const shouldShow = this.phase === 'playing' && !locked && !this.isPortrait;
+    const shouldShow =
+      this.phase === 'playing' &&
+      !locked &&
+      !this.isPortrait &&
+      !this.input.isGamepadConnected;
 
     window.clearTimeout(this.lockStatusTimer);
     this.lockStatusTimer = 0;

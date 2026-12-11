@@ -3,6 +3,7 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { Windmill, type WindmillSpec } from './Windmill';
 import { Updraft, type UpdraftSpec } from './Updraft';
 import { CrumblePlatform, type CrumbleEvent, type CrumbleSpec } from './Crumble';
+import { CameraOcclusion, collectMeshes } from './CameraOcclusion';
 import { LEVELS, type CheckpointSpec, type LevelSpec, type PlatformSpec } from './levels';
 
 export interface Solid {
@@ -117,7 +118,8 @@ export class World {
   readonly windmills: Windmill[] = [];
   readonly updrafts: Updraft[] = [];
   readonly crumblePlatforms: CrumblePlatform[] = [];
-  readonly cameraBlockers: THREE.Mesh[] = [];
+  /** 挡住镜头时把物件淡成半透明，而不是拉近镜头。 */
+  readonly cameraOcclusion = new CameraOcclusion();
 
   private readonly backdrop = new THREE.Group();
   private readonly crumbleEvents: CrumbleEvent[] = [];
@@ -223,6 +225,7 @@ export class World {
   }
 
   private disposeLevel(): void {
+    this.cameraOcclusion.clearLevel();
     this.group.traverse((object) => {
       const mesh = object as THREE.Mesh;
       if (mesh.geometry) mesh.geometry.dispose();
@@ -239,7 +242,6 @@ export class World {
     this.windmills.length = 0;
     this.updrafts.length = 0;
     this.crumblePlatforms.length = 0;
-    this.cameraBlockers.length = 0;
     this.crumbleEvents.length = 0;
   }
 
@@ -407,7 +409,7 @@ export class World {
     top.receiveShadow = true;
     top.castShadow = true;
     this.group.add(top);
-    this.cameraBlockers.push(top);
+    this.cameraOcclusion.add(top, [top]);
 
     const side = new THREE.Mesh(
       new THREE.CylinderGeometry(radius - 0.12, radius - 0.65, 0.9, 64),
@@ -533,7 +535,7 @@ export class World {
       const platform = new CrumblePlatform(spec);
       this.crumblePlatforms.push(platform);
       this.solids.push(platform.solid);
-      this.cameraBlockers.push(platform.solid.mesh);
+      this.cameraOcclusion.add(platform.solid.mesh, collectMeshes(platform.group));
       this.group.add(platform.group);
     }
   }
@@ -543,6 +545,12 @@ export class World {
       const windmill = new Windmill(spec);
       this.windmills.push(windmill);
       this.group.add(windmill.group);
+
+      // 塔身和每片叶片单独登记：挡住镜头时只淡挡住的那一片。
+      this.cameraOcclusion.add(windmill.bodyMesh, [windmill.bodyMesh]);
+      windmill.blades.forEach((blade, index) => {
+        this.cameraOcclusion.add(windmill.sails[index], collectMeshes(blade));
+      });
 
       // 浮空风车只让叶片参与碰撞，塔身和浮岩都不挡路。
       if (spec.floating) continue;
@@ -558,7 +566,6 @@ export class World {
         bottom: spec.baseY,
         mesh: windmill.bodyMesh,
       });
-      this.cameraBlockers.push(windmill.bodyMesh);
     }
   }
 
@@ -623,7 +630,7 @@ export class World {
       bottom: spec.top - spec.thickness,
       mesh: base,
     });
-    this.cameraBlockers.push(base);
+    this.cameraOcclusion.add(base, collectMeshes(group));
 
     return group;
   }
@@ -808,16 +815,6 @@ export class World {
   }
 
   private createClouds(): void {
-    const cloudMaterial = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      emissive: 0xdff3ff,
-      emissiveIntensity: 0.34,
-      roughness: 1,
-      metalness: 0,
-      transparent: true,
-      opacity: 0.9,
-      fog: true,
-    });
     const sphereGeometry = new THREE.SphereGeometry(1, 12, 9);
 
     const specs = [
@@ -836,6 +833,19 @@ export class World {
       group.position.set(spec.x, spec.y, spec.z);
       group.scale.setScalar(spec.scale);
 
+      // 每朵云单独一份材质：挡住镜头时只淡这一朵，不会带着别的云一起变透明。
+      const cloudMaterial = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        emissive: 0xdff3ff,
+        emissiveIntensity: 0.34,
+        roughness: 1,
+        metalness: 0,
+        transparent: true,
+        opacity: 0.9,
+        fog: true,
+      });
+
+      const puffs: THREE.Mesh[] = [];
       const parts = 5 + (cloudIndex % 3);
       for (let i = 0; i < parts; i += 1) {
         const puff = new THREE.Mesh(sphereGeometry, cloudMaterial);
@@ -847,9 +857,11 @@ export class World {
         );
         puff.scale.set(1.25 + this.random() * 0.55, 0.75 + this.random() * 0.25, 0.85);
         group.add(puff);
+        puffs.push(puff);
       }
       group.rotation.y = this.random() * Math.PI;
       this.backdrop.add(group);
+      this.cameraOcclusion.add(puffs, puffs, { persistent: true });
       this.clouds.push({
         group,
         speed: spec.speed,
@@ -1076,5 +1088,6 @@ export class World {
     cloudMist.rotation.x = -Math.PI / 2;
     cloudMist.position.y = -10.5;
     this.group.add(cloudMist);
+    this.cameraOcclusion.add(cloudMist, [cloudMist]);
   }
 }
