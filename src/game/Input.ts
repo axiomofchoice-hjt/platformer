@@ -110,7 +110,7 @@ export class Input {
 
   private readonly onCanvasPointerDown = (event: PointerEvent): void => {
     if (!this.enabled) return;
-    // In pointer lock the cursor is captured for mouse look; don't start a drag.
+    // 指针锁定时鼠标已经被用于转视角，不要再开始拖动。
     if (document.pointerLockElement === this.canvas) return;
     if (event.pointerType === 'mouse' && event.button !== 0) return;
     if (this.cameraPointerId !== null) return;
@@ -130,7 +130,7 @@ export class Input {
     this.lastCameraX = event.clientX;
     this.lastCameraY = event.clientY;
 
-    // Clamp per-event deltas so a stalled frame can't fling the camera.
+    // 单次事件的位移设上限，避免掉帧后攒出的大事件把镜头甩飞。
     const limit = 80;
     this.cameraDelta.x += THREE.MathUtils.clamp(dx, -limit, limit) * CAMERA_SENSITIVITY;
     this.cameraDelta.y += THREE.MathUtils.clamp(dy, -limit, limit) * CAMERA_SENSITIVITY;

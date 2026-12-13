@@ -116,22 +116,24 @@ const LEVEL_1: LevelSpec = {
 // 第二关「脆岛」：一条抬高的石桥，中间的石块踩上去会裂开、塌下去。
 // 第一块单独出现、留给玩家反应时间；中段连续两块，逼着玩家落点后立刻起跳；
 // 后段升高并左右错开，最后跳到云门大平台。
+const ROUTE_2: PlatformSpec[] = [
+  { x: 0, z: 0, top: 0, width: 7.0, depth: 7.0, thickness: 1.4 },
+  { x: 0, z: -19.5, top: 0.75, width: 6.0, depth: 6.0, thickness: 1.3 },
+  { x: 0, z: -47.0, top: 1.95, width: 6.0, depth: 6.0, thickness: 1.3 },
+  { x: 0, z: -78.0, top: 3.15, width: 7.0, depth: 7.0, thickness: 1.6, final: true },
+];
+
 const LEVEL_2: LevelSpec = {
   name: '脆岛',
   hint: '脆岛 · 踩上去的石块会塌，别停',
   spawn: { x: 0, y: 0.02, z: 2.6 },
   island: null,
-  platforms: [
-    { x: 0, z: 0, top: 0, width: 7.0, depth: 7.0, thickness: 1.4 },
-    { x: 0, z: -19.5, top: 0.75, width: 6.0, depth: 6.0, thickness: 1.3 },
-    { x: 0, z: -47.0, top: 1.95, width: 6.0, depth: 6.0, thickness: 1.3 },
-    { x: 0, z: -78.0, top: 3.15, width: 7.0, depth: 7.0, thickness: 1.6, final: true },
-  ],
+  platforms: ROUTE_2,
   checkpoints: [
     { x: 0, y: 0.75, z: -19.5 },
     { x: 0, y: 1.95, z: -47.0 },
   ],
-  goal: { x: 0, z: -78.0, top: 3.15, width: 7.0, depth: 7.0, thickness: 1.6, final: true },
+  goal: ROUTE_2[ROUTE_2.length - 1],
   windmills: [],
   updrafts: [],
   crumble: [

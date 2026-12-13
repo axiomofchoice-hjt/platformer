@@ -12,8 +12,8 @@
   --safe-bottom: max(18px, env(safe-area-inset-bottom));
   --safe-left: max(20px, env(safe-area-inset-left));
   --safe-right: max(20px, env(safe-area-inset-right));
-  font-family: 'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui,
-    sans-serif;
+  font-family:
+    'Noto Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -81,7 +81,7 @@ svg {
   cursor: grabbing;
 }
 
-/* Pointer lock hides the cursor; keep it hidden even over HUD elements. */
+/* 指针锁定后隐藏光标，HUD 上方也要保持隐藏。 */
 body.is-pointer-locked,
 body.is-pointer-locked * {
   cursor: none !important;
@@ -133,7 +133,13 @@ body.is-pointer-locked * {
   z-index: 2;
   pointer-events: none;
   background:
-    linear-gradient(180deg, rgba(15, 57, 87, 0.08) 0%, transparent 24%, transparent 72%, rgba(6, 29, 45, 0.3) 100%),
+    linear-gradient(
+      180deg,
+      rgba(15, 57, 87, 0.08) 0%,
+      transparent 24%,
+      transparent 72%,
+      rgba(6, 29, 45, 0.3) 100%
+    ),
     radial-gradient(ellipse at center, transparent 48%, rgba(8, 35, 54, 0.27) 100%);
 }
 
@@ -155,7 +161,9 @@ body.is-pointer-locked * {
   pointer-events: none;
   opacity: 0;
   transform: translateY(-9px);
-  transition: opacity 0.28s ease, transform 0.28s ease;
+  transition:
+    opacity 0.28s ease,
+    transform 0.28s ease;
 }
 
 body[data-phase='playing'] .hud,
@@ -165,7 +173,7 @@ body[data-phase='victory'] .hud {
   transform: translateY(0);
 }
 
-/* Shown while the run is active but the pointer is not locked yet. */
+/* 跑图中但指针还没锁定时显示。 */
 .lock-status {
   position: fixed;
   z-index: 31;
@@ -180,7 +188,9 @@ body[data-phase='victory'] .hud {
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 999px;
   background: rgba(10, 34, 50, 0.72);
-  box-shadow: 0 8px 22px rgba(7, 31, 47, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  box-shadow:
+    0 8px 22px rgba(7, 31, 47, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1);
   backdrop-filter: blur(12px) saturate(130%);
   -webkit-backdrop-filter: blur(12px) saturate(130%);
   color: rgba(255, 249, 235, 0.9);
@@ -191,7 +201,10 @@ body[data-phase='victory'] .hud {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  transition: opacity 0.22s ease, transform 0.22s ease, visibility 0.22s;
+  transition:
+    opacity 0.22s ease,
+    transform 0.22s ease,
+    visibility 0.22s;
 }
 
 .lock-status.is-visible {
@@ -246,7 +259,9 @@ body.portrait .lock-status {
   border: 1px solid var(--glass-line);
   border-radius: 999px;
   background: var(--glass);
-  box-shadow: 0 5px 18px rgba(7, 31, 47, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  box-shadow:
+    0 5px 18px rgba(7, 31, 47, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
   backdrop-filter: blur(14px) saturate(135%);
   -webkit-backdrop-filter: blur(14px) saturate(135%);
   color: rgba(255, 250, 238, 0.92);
@@ -339,11 +354,15 @@ body.portrait .lock-status {
   border: 1px solid var(--glass-line);
   border-radius: 50%;
   background: var(--glass);
-  box-shadow: 0 5px 18px rgba(7, 31, 47, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  box-shadow:
+    0 5px 18px rgba(7, 31, 47, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
   pointer-events: auto;
-  transition: transform 0.16s ease, background 0.16s ease;
+  transition:
+    transform 0.16s ease,
+    background 0.16s ease;
 }
 
 .hud-icon-button:active {
@@ -405,7 +424,7 @@ body.portrait .lock-status {
   transition: opacity 0.3s ease;
 }
 
-/* Desktop uses the keyboard and mouse instead of the on-screen stick. */
+/* 桌面端用键鼠，不显示屏幕摇杆。 */
 body.is-desktop .controls {
   display: none;
 }
@@ -437,7 +456,12 @@ body[data-phase='playing'] .controls {
   border-radius: 50%;
   border: 1px solid rgba(255, 255, 255, 0.35);
   background:
-    radial-gradient(circle at 50% 45%, rgba(255, 255, 255, 0.11) 0%, rgba(255, 255, 255, 0.035) 55%, rgba(10, 38, 55, 0.2) 100%),
+    radial-gradient(
+      circle at 50% 45%,
+      rgba(255, 255, 255, 0.11) 0%,
+      rgba(255, 255, 255, 0.035) 55%,
+      rgba(10, 38, 55, 0.2) 100%
+    ),
     rgba(10, 39, 57, 0.25);
   box-shadow:
     inset 0 0 0 9px rgba(255, 255, 255, 0.045),
@@ -445,13 +469,20 @@ body[data-phase='playing'] .controls {
     0 4px 20px rgba(8, 33, 49, 0.14);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
-  transition: border-color 0.18s ease, background 0.18s ease;
+  transition:
+    border-color 0.18s ease,
+    background 0.18s ease;
 }
 
 .joystick.active .joystick-base {
   border-color: rgba(255, 235, 179, 0.68);
   background:
-    radial-gradient(circle at 50% 45%, rgba(255, 226, 151, 0.16) 0%, rgba(255, 255, 255, 0.045) 55%, rgba(10, 38, 55, 0.24) 100%),
+    radial-gradient(
+      circle at 50% 45%,
+      rgba(255, 226, 151, 0.16) 0%,
+      rgba(255, 255, 255, 0.045) 55%,
+      rgba(10, 38, 55, 0.24) 100%
+    ),
     rgba(10, 39, 57, 0.3);
 }
 
@@ -507,8 +538,13 @@ body[data-phase='playing'] .controls {
   border-radius: 50%;
   transform: translate(calc(-50% + var(--knob-x)), calc(-50% + var(--knob-y)));
   border: 1px solid rgba(255, 255, 255, 0.72);
-  background:
-    radial-gradient(circle at 34% 24%, #fffdf3 0%, #ffe8b7 25%, #ffc75f 60%, #ed9740 100%);
+  background: radial-gradient(
+    circle at 34% 24%,
+    #fffdf3 0%,
+    #ffe8b7 25%,
+    #ffc75f 60%,
+    #ed9740 100%
+  );
   box-shadow:
     0 5px 13px rgba(45, 35, 18, 0.28),
     inset 0 -4px 7px rgba(190, 99, 30, 0.24),
@@ -560,14 +596,22 @@ body[data-phase='playing'] .controls {
   justify-content: center;
   gap: 1px;
   color: #432514;
-  background:
-    radial-gradient(circle at 36% 26%, #fff6d5 0%, #ffd77d 32%, #ffad4c 68%, #f17c36 100%);
+  background: radial-gradient(
+    circle at 36% 26%,
+    #fff6d5 0%,
+    #ffd77d 32%,
+    #ffad4c 68%,
+    #f17c36 100%
+  );
   box-shadow:
     0 9px 0 rgba(178, 87, 32, 0.52),
     0 14px 28px rgba(49, 33, 15, 0.28),
     inset 0 2px 5px rgba(255, 255, 255, 0.72),
     inset 0 -7px 14px rgba(195, 92, 24, 0.22);
-  transition: transform 0.1s ease, box-shadow 0.1s ease, filter 0.1s ease;
+  transition:
+    transform 0.1s ease,
+    box-shadow 0.1s ease,
+    filter 0.1s ease;
 }
 
 .jump-button::before {
@@ -669,7 +713,9 @@ body[data-phase='playing'] .controls {
   opacity: 0;
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
-  transition: opacity 0.35s ease, transform 0.35s ease;
+  transition:
+    opacity 0.35s ease,
+    transform 0.35s ease;
 }
 
 .drag-hint svg {
@@ -710,7 +756,10 @@ body.portrait .drag-hint {
   text-align: center;
   pointer-events: none;
   opacity: 0;
-  transition: opacity 0.24s ease, transform 0.24s ease, top 0.22s ease;
+  transition:
+    opacity 0.24s ease,
+    transform 0.24s ease,
+    top 0.22s ease;
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
 }
@@ -726,7 +775,12 @@ body.portrait .drag-hint {
   z-index: 31;
   pointer-events: none;
   opacity: 0;
-  background: radial-gradient(circle at 50% 58%, rgba(255, 244, 207, 0.7), rgba(255, 189, 107, 0.2) 35%, transparent 72%);
+  background: radial-gradient(
+    circle at 50% 58%,
+    rgba(255, 244, 207, 0.7),
+    rgba(255, 189, 107, 0.2) 35%,
+    transparent 72%
+  );
 }
 
 .screen-flash.is-flashing {
@@ -744,7 +798,9 @@ body.portrait .drag-hint {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  transition: opacity 0.38s ease, visibility 0.38s ease;
+  transition:
+    opacity 0.38s ease,
+    visibility 0.38s ease;
 }
 
 body[data-phase='menu'] .start-screen {
@@ -760,7 +816,7 @@ body[data-phase='victory'] .victory-screen {
   pointer-events: auto;
 }
 
-/* Device-specific copy and control hints. */
+/* 按设备切换的文案和操作提示。 */
 body:not(.is-desktop) .desktop-only {
   display: none !important;
 }
@@ -788,7 +844,9 @@ body.is-desktop .touch-only {
   flex: 0 0 auto;
   border-radius: 50%;
   background: #8ce9c5;
-  box-shadow: 0 0 0 3px rgba(140, 233, 197, 0.16), 0 0 10px rgba(140, 233, 197, 0.7);
+  box-shadow:
+    0 0 0 3px rgba(140, 233, 197, 0.16),
+    0 0 10px rgba(140, 233, 197, 0.7);
 }
 
 /* --------------------------------------------------------------------------
@@ -800,7 +858,13 @@ body.is-desktop .touch-only {
   align-items: center;
   padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
   background:
-    linear-gradient(100deg, rgba(7, 24, 38, 0.85) 0%, rgba(8, 28, 43, 0.63) 39%, rgba(8, 29, 44, 0.14) 72%, rgba(6, 25, 40, 0.08) 100%),
+    linear-gradient(
+      100deg,
+      rgba(7, 24, 38, 0.85) 0%,
+      rgba(8, 28, 43, 0.63) 39%,
+      rgba(8, 29, 44, 0.14) 72%,
+      rgba(6, 25, 40, 0.08) 100%
+    ),
     radial-gradient(ellipse at 6% 82%, rgba(255, 165, 83, 0.2), transparent 43%);
 }
 
@@ -811,7 +875,12 @@ body.is-desktop .touch-only {
   right: -7%;
   top: 8%;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(255, 218, 143, 0.2) 0%, rgba(255, 198, 104, 0.06) 38%, transparent 68%);
+  background: radial-gradient(
+    circle,
+    rgba(255, 218, 143, 0.2) 0%,
+    rgba(255, 198, 104, 0.06) 38%,
+    transparent 68%
+  );
   filter: blur(8px);
   pointer-events: none;
 }
@@ -835,7 +904,9 @@ body.is-desktop .touch-only {
   font-weight: 900;
   line-height: 1.02;
   letter-spacing: -0.055em;
-  text-shadow: 0 4px 0 rgba(10, 39, 54, 0.15), 0 14px 40px rgba(5, 23, 34, 0.28);
+  text-shadow:
+    0 4px 0 rgba(10, 39, 54, 0.15),
+    0 14px 40px rgba(5, 23, 34, 0.28);
 }
 
 .start-content h1 span {
@@ -843,7 +914,9 @@ body.is-desktop .touch-only {
   display: inline-block;
   margin-left: 0.04em;
   color: var(--gold);
-  text-shadow: 0 3px 0 rgba(141, 83, 22, 0.18), 0 0 34px rgba(255, 195, 90, 0.3);
+  text-shadow:
+    0 3px 0 rgba(141, 83, 22, 0.18),
+    0 0 34px rgba(255, 195, 90, 0.3);
 }
 
 .start-content h1 span::after {
@@ -980,7 +1053,10 @@ body.is-desktop .touch-only {
   font-size: clamp(13px, 1.9vh, 14px);
   font-weight: 700;
   letter-spacing: 0.06em;
-  transition: transform 0.14s ease, background 0.14s ease, border-color 0.14s ease;
+  transition:
+    transform 0.14s ease,
+    background 0.14s ease,
+    border-color 0.14s ease;
 }
 
 .fullscreen-button:hover {
@@ -1028,7 +1104,10 @@ body.is-desktop .touch-only {
   font-size: clamp(15px, 2.25vh, 18px);
   font-weight: 900;
   letter-spacing: 0.04em;
-  transition: transform 0.14s ease, box-shadow 0.14s ease, filter 0.14s ease;
+  transition:
+    transform 0.14s ease,
+    box-shadow 0.14s ease,
+    filter 0.14s ease;
 }
 
 .primary-button:hover {
@@ -1095,7 +1174,9 @@ body.is-desktop .touch-only {
   border: 1px solid rgba(255, 250, 236, 0.2);
   border-radius: 25px;
   background: rgba(255, 255, 255, 0.055);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.13), 0 15px 45px rgba(7, 27, 41, 0.12);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.13),
+    0 15px 45px rgba(7, 27, 41, 0.12);
   transform: rotate(3deg);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
@@ -1154,7 +1235,9 @@ body.is-desktop .touch-only {
   background:
     radial-gradient(ellipse at 85% -5%, rgba(255, 190, 91, 0.14), transparent 50%),
     linear-gradient(160deg, rgba(18, 49, 65, 0.94), rgba(8, 28, 42, 0.95));
-  box-shadow: 0 28px 80px rgba(3, 17, 27, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  box-shadow:
+    0 28px 80px rgba(3, 17, 27, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1);
   text-align: center;
 }
 
@@ -1198,7 +1281,10 @@ body.is-desktop .touch-only {
   color: rgba(255, 249, 235, 0.58);
   font-size: 12px;
   font-weight: 500;
-  transition: color 0.16s ease, border-color 0.16s ease, background 0.16s ease;
+  transition:
+    color 0.16s ease,
+    border-color 0.16s ease,
+    background 0.16s ease;
 }
 
 .ghost-button:hover,
@@ -1259,12 +1345,24 @@ body.is-desktop .touch-only {
   background: linear-gradient(180deg, rgba(255, 225, 148, 0.35), transparent 72%);
 }
 
-.ray-1 { transform: rotate(22deg); }
-.ray-2 { transform: rotate(68deg); }
-.ray-3 { transform: rotate(112deg); }
-.ray-4 { transform: rotate(158deg); }
-.ray-5 { transform: rotate(202deg); }
-.ray-6 { transform: rotate(248deg); }
+.ray-1 {
+  transform: rotate(22deg);
+}
+.ray-2 {
+  transform: rotate(68deg);
+}
+.ray-3 {
+  transform: rotate(112deg);
+}
+.ray-4 {
+  transform: rotate(158deg);
+}
+.ray-5 {
+  transform: rotate(202deg);
+}
+.ray-6 {
+  transform: rotate(248deg);
+}
 
 .result-stats {
   display: grid;
@@ -1441,7 +1539,9 @@ body.is-desktop .touch-only {
   border: 2px solid rgba(255, 250, 236, 0.83);
   border-radius: 16px;
   background: rgba(255, 255, 255, 0.1);
-  box-shadow: 0 0 40px rgba(255, 238, 185, 0.12), inset 0 0 0 3px rgba(8, 41, 61, 0.2);
+  box-shadow:
+    0 0 40px rgba(255, 238, 185, 0.12),
+    inset 0 0 0 3px rgba(8, 41, 61, 0.2);
   transform-origin: 50% 55%;
   animation: phone-turn 3.8s ease-in-out infinite;
 }
@@ -1521,10 +1621,11 @@ body.is-desktop .touch-only {
   min-width: 0;
 }
 
-.rotate-note {
-  margin: 14px 0 0 !important;
-  color: rgba(247, 249, 241, 0.4) !important;
-  font-size: 10px !important;
+/* 用后代选择器压过 .rotate-card p，没有必要上 !important。 */
+.rotate-card .rotate-note {
+  margin: 14px 0 0;
+  color: rgba(247, 249, 241, 0.4);
+  font-size: 10px;
   letter-spacing: 0.06em;
 }
 
@@ -1685,7 +1786,12 @@ body:not([data-phase='menu']) .build-tag {
 
   .start-screen {
     background:
-      linear-gradient(100deg, rgba(7, 24, 38, 0.88) 0%, rgba(8, 28, 43, 0.73) 48%, rgba(8, 29, 44, 0.35) 100%),
+      linear-gradient(
+        100deg,
+        rgba(7, 24, 38, 0.88) 0%,
+        rgba(8, 28, 43, 0.73) 48%,
+        rgba(8, 29, 44, 0.35) 100%
+      ),
       radial-gradient(ellipse at 6% 82%, rgba(255, 165, 83, 0.18), transparent 43%);
   }
 }

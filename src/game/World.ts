@@ -4,6 +4,7 @@ import { Windmill, type WindmillSpec } from './Windmill';
 import { Updraft, type UpdraftSpec } from './Updraft';
 import { CrumblePlatform, type CrumbleEvent, type CrumbleSpec } from './Crumble';
 import { CameraOcclusion, collectMeshes } from './CameraOcclusion';
+import { mulberry32 } from './random';
 import { LEVELS, type CheckpointSpec, type LevelSpec, type PlatformSpec } from './levels';
 
 export interface Solid {
@@ -13,6 +14,7 @@ export interface Solid {
   maxZ: number;
   top: number;
   bottom: number;
+  /** 参与镜头遮挡射线的碰撞体。 */
   mesh: THREE.Mesh;
   /** 碎平台塌落后关掉碰撞；省略表示一直有效。 */
   enabled?: boolean;
@@ -46,18 +48,6 @@ interface Cloud {
 
 const FLAG_WIDTH = 1.15;
 const FLAG_HEIGHT = 0.62;
-
-
-function mulberry32(seed: number): () => number {
-  let value = seed >>> 0;
-  return () => {
-    value += 0x6d2b79f5;
-    let t = value;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 function createGlowTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -129,6 +119,7 @@ export class World {
   private readonly random = mulberry32(20260214);
   private readonly clouds: Cloud[] = [];
   private readonly glowTexture = createGlowTexture();
+  private readonly levelTextures: THREE.Texture[] = [];
   private goalRing!: THREE.Mesh;
   private goalGlow!: THREE.Sprite;
   private goalBeam!: THREE.Mesh;
@@ -141,10 +132,6 @@ export class World {
     this.createClouds();
     this.createDistantIslands();
     this.loadLevel(LEVELS[0]);
-  }
-
-  get spawnYaw(): number {
-    return 0;
   }
 
   get totalCheckpoints(): number {
@@ -192,7 +179,7 @@ export class World {
       const glowOpacity = checkpoint.activated
         ? 0.66 + Math.sin(elapsed * 3.1 + checkpoint.phase) * 0.16
         : 0;
-      (checkpoint.glow.material as THREE.SpriteMaterial).opacity = glowOpacity;
+      checkpoint.glow.material.opacity = glowOpacity;
     }
 
     const pulse = 1 + Math.sin(elapsed * 2.1) * 0.035;
@@ -228,14 +215,14 @@ export class World {
     this.cameraOcclusion.clearLevel();
     this.group.traverse((object) => {
       const mesh = object as THREE.Mesh;
-      if (mesh.geometry) mesh.geometry.dispose();
-      const material = mesh.material as THREE.Material | THREE.Material[] | undefined;
-      if (Array.isArray(material)) {
-        for (const entry of material) entry.dispose();
-      } else if (material) {
-        material.dispose();
-      }
+      if (!mesh.isMesh) return;
+      mesh.geometry.dispose();
+      const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const material of materials) material.dispose();
     });
+    // 共享贴图（glowTexture）跨关卡保留，只销毁本关自己创建的。
+    for (const texture of this.levelTextures) texture.dispose();
+    this.levelTextures.length = 0;
     this.group.clear();
     this.solids.length = 0;
     this.checkpoints.length = 0;
@@ -283,7 +270,7 @@ export class World {
       checkpoint.material.color.setHex(0x9fb8c4);
       checkpoint.material.emissive.setHex(0x000000);
       checkpoint.material.emissiveIntensity = 0;
-      (checkpoint.glow.material as THREE.SpriteMaterial).opacity = 0;
+      checkpoint.glow.material.opacity = 0;
     }
   }
 
@@ -429,14 +416,7 @@ export class World {
     soil.receiveShadow = true;
     this.group.add(soil);
 
-    const baseGeometry = new THREE.CylinderGeometry(
-      radius - 1.15,
-      0.75,
-      5.7,
-      14,
-      5,
-      false,
-    );
+    const baseGeometry = new THREE.CylinderGeometry(radius - 1.15, 0.75, 5.7, 14, 5, false);
     const position = baseGeometry.attributes.position as THREE.BufferAttribute;
     for (let i = 0; i < position.count; i += 1) {
       const y = position.getY(i);
@@ -937,12 +917,12 @@ export class World {
         i -= 1;
         continue;
       }
-      dummy.position.set(
-        x,
-        0.18 + this.random() * 0.06,
-        z,
+      dummy.position.set(x, 0.18 + this.random() * 0.06, z);
+      dummy.rotation.set(
+        (this.random() - 0.5) * 0.25,
+        this.random() * Math.PI,
+        (this.random() - 0.5) * 0.25,
       );
-      dummy.rotation.set((this.random() - 0.5) * 0.25, this.random() * Math.PI, (this.random() - 0.5) * 0.25);
       const scale = 0.7 + this.random() * 0.8;
       dummy.scale.set(scale, scale, scale);
       dummy.updateMatrix();
@@ -968,11 +948,7 @@ export class World {
         i -= 1;
         continue;
       }
-      dummy.position.set(
-        x,
-        0.08 + this.random() * 0.05,
-        z,
-      );
+      dummy.position.set(x, 0.08 + this.random() * 0.05, z);
       dummy.rotation.set(this.random() * 3, this.random() * 3, this.random() * 3);
       const scale = 0.55 + this.random() * 0.9;
       dummy.scale.set(scale, scale * 0.6, scale);
@@ -1026,10 +1002,12 @@ export class World {
     board.receiveShadow = true;
     sign.add(board);
 
+    const signTexture = createSignTexture();
+    this.levelTextures.push(signTexture);
     const signFace = new THREE.Mesh(
       new THREE.PlaneGeometry(1.02, 0.32),
       new THREE.MeshBasicMaterial({
-        map: createSignTexture(),
+        map: signTexture,
         transparent: true,
         toneMapped: false,
       }),
@@ -1055,7 +1033,10 @@ export class World {
       if (updraft && (x - updraft.x) ** 2 + (z - updraft.z) ** 2 < 2.5 ** 2) return;
       const flower = new THREE.Group();
       flower.position.set(x, 0, z);
-      const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.022, 0.3, 4), flowerStemMaterial);
+      const stem = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.018, 0.022, 0.3, 4),
+        flowerStemMaterial,
+      );
       stem.position.y = 0.16;
       flower.add(stem);
       const head = new THREE.Mesh(

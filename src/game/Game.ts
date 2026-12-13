@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { Audio } from './Audio';
+import { GameAudio } from './GameAudio';
 import { CameraRig } from './CameraRig';
 import { Effects } from './Effects';
 import { Input } from './Input';
@@ -9,7 +9,8 @@ import type { WindmillHit } from './Windmill';
 import type { CrumbleEvent } from './Crumble';
 import { LEVELS } from './levels';
 
-type Phase = 'menu' | 'playing' | 'paused' | 'victory';
+// 'error' 由 main.ts 在 WebGL 启动失败时直接写到 <body> 上。
+type Phase = 'menu' | 'playing' | 'paused' | 'victory' | 'error';
 
 interface UiElements {
   joystick: HTMLElement;
@@ -65,8 +66,7 @@ function formatTime(seconds: number): string {
   return `${String(minutes).padStart(2, '0')}:${String(remainder).padStart(2, '0')}`;
 }
 
-// Browsers refuse to re-lock the pointer right after the user presses Esc,
-// so re-locking is delayed until that cooldown has passed.
+// 用户按下 Esc 后浏览器会拒绝立刻重新锁定指针，所以重新锁定要等冷却时间过去。
 const POINTER_LOCK_COOLDOWN_MS = 1200;
 const POINTER_LOCK_SETTLE_MS = 140;
 const POINTER_LOCK_COOLDOWN_MARGIN_MS = 80;
@@ -85,7 +85,7 @@ export class Game {
   private readonly input: Input;
   private readonly effects: Effects;
   private readonly cameraRig: CameraRig;
-  private readonly audio = new Audio();
+  private readonly audio = new GameAudio();
   private readonly ui: UiElements;
   private lastFrameTime = 0;
 
@@ -117,12 +117,9 @@ export class Game {
   private bladeCooldown = 0;
   private updraftHintShown = false;
 
-  private readonly isMobile =
-    window.matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
-
-  // Desktop-only mouse look: touch-capable devices keep the joystick instead.
-  private readonly isDesktop =
-    !this.isMobile && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+  // 设备判断只有一处：index.html 在首帧前给 <body> 加 is-desktop，避免桌面端先闪一下手机操作提示。
+  private readonly isDesktop = document.body.classList.contains('is-desktop');
+  private readonly isMobile = !this.isDesktop;
   private pointerLockFailed = false;
   private pointerLockPauseAt = 0;
   private pointerLockReadyAt = 0;
@@ -133,7 +130,6 @@ export class Game {
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
-    document.body.classList.toggle('is-desktop', this.isDesktop);
 
     this.ui = {
       joystick: getElement('joystick'),
@@ -202,8 +198,8 @@ export class Game {
     this.resize();
 
     document.body.dataset.phase = 'menu';
-    this.ui.checkpointCount.textContent = '0';
-    this.ui.timer.textContent = '00:00';
+    this.resetLevelStats();
+    this.resetLevelUi();
     this.applyLevelUi();
     this.updateSoundButton();
 
@@ -289,7 +285,7 @@ export class Game {
       void this.enterImmersive();
     });
 
-    // If the first lock request was refused, a click on the world can retry it.
+    // 第一次锁定被拒绝后，点击画面可以重试。
     this.canvas.addEventListener('pointerdown', () => {
       if (
         this.phase === 'playing' &&
@@ -340,7 +336,7 @@ export class Game {
       }
     });
 
-    // Pointer lock swallows the Esc keydown, so losing the lock is the pause trigger.
+    // 指针锁会吞掉 Esc 的 keydown，所以把「失去锁」当作暂停触发。
     document.addEventListener('pointerlockchange', this.onPointerLockChange);
     document.addEventListener('pointerlockerror', this.onPointerLockError);
 
@@ -361,9 +357,8 @@ export class Game {
 
       if (this.phase !== 'paused') return;
 
-      // Chrome suppresses the Esc that exits pointer lock, but other browsers
-      // may still deliver it just after pointerlockchange; ignore only that
-      // duplicate, not a deliberate second press.
+      // Chrome 会吞掉退出指针锁的那次 Esc，但其他浏览器可能在
+      // pointerlockchange 之后才送到；只忽略这次重复按键，不忽略用户真正再按的一次。
       if (performance.now() - this.pointerLockPauseAt < ESCAPE_DUPLICATE_GUARD_MS) return;
 
       event.preventDefault();
@@ -592,18 +587,8 @@ export class Game {
     this.levelIndex = Math.max(0, Math.min(index, LEVELS.length - 1));
     const level = LEVELS[this.levelIndex];
     this.world.loadLevel(level);
-    this.goalReached = false;
-    this.bladeCooldown = 0;
-    this.playTime = 0;
-    this.lastTimerSecond = -1;
-    this.lastCheckpoint = -1;
-    this.fallCount = 0;
-    this.updraftHintShown = false;
-    this.crumbleHintShown = false;
-    this.ui.checkpointCount.textContent = '0';
-    this.ui.timer.textContent = '00:00';
-    this.ui.resultTime.textContent = '00:00';
-    this.ui.resultFalls.textContent = '0';
+    this.resetLevelStats();
+    this.resetLevelUi();
     this.ui.toast.classList.remove('is-visible');
     window.clearTimeout(this.hintTimer);
 
@@ -622,6 +607,25 @@ export class Game {
         if (this.phase === 'playing') this.showToast(hint);
       }, 700);
     }
+  }
+
+  /** 每关开始时清零的跑图状态；新加状态记得放进来，别散落在 startLevel 里。 */
+  private resetLevelStats(): void {
+    this.playTime = 0;
+    this.lastTimerSecond = -1;
+    this.lastCheckpoint = -1;
+    this.fallCount = 0;
+    this.crumbleHintShown = false;
+    this.updraftHintShown = false;
+    this.goalReached = false;
+    this.bladeCooldown = 0;
+  }
+
+  private resetLevelUi(): void {
+    this.ui.checkpointCount.textContent = '0';
+    this.ui.timer.textContent = '00:00';
+    this.ui.resultTime.textContent = '00:00';
+    this.ui.resultFalls.textContent = '0';
   }
 
   private applyLevelUi(): void {
@@ -838,7 +842,7 @@ export class Game {
       this.pointerLockAttempting = false;
       if (this.phase === 'playing') {
         this.pointerLockPauseAt = now;
-        // Esc releases the lock before the page sees the keydown.
+        // Esc 会在页面看到 keydown 之前先释放指针锁。
         this.pauseGame();
       }
     }
@@ -877,10 +881,7 @@ export class Game {
 
     const locked = document.pointerLockElement === this.canvas;
     const shouldShow =
-      this.phase === 'playing' &&
-      !locked &&
-      !this.isPortrait &&
-      !this.input.isGamepadConnected;
+      this.phase === 'playing' && !locked && !this.isPortrait && !this.input.isGamepadConnected;
 
     window.clearTimeout(this.lockStatusTimer);
     this.lockStatusTimer = 0;
@@ -915,9 +916,7 @@ export class Game {
     }
 
     const delay =
-      this.pointerLockFailed || !this.supportsPointerLock
-        ? 0
-        : POINTER_LOCK_STATUS_DELAY_MS;
+      this.pointerLockFailed || !this.supportsPointerLock ? 0 : POINTER_LOCK_STATUS_DELAY_MS;
 
     if (delay === 0) {
       show();
@@ -947,7 +946,7 @@ export class Game {
     window.clearTimeout(this.hintTimer);
     this.updateDragHintText();
     this.ui.dragHint.classList.remove('is-visible');
-    // Restart the one-shot CSS animation.
+    // 重放一次性的 CSS 动画。
     void this.ui.dragHint.offsetWidth;
     this.ui.dragHint.classList.add('is-visible');
     this.hintTimer = window.setTimeout(() => {
@@ -1010,57 +1009,49 @@ export class Game {
   }
 
   private async enterFullscreenOnly(): Promise<void> {
-    if (document.fullscreenElement) return;
-    try {
-      if (typeof document.documentElement.requestFullscreen !== 'function') {
-        this.showToast('当前浏览器不支持全屏');
-        return;
-      }
-      await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
-    } catch {
-      this.showToast('当前浏览器未允许全屏');
+    const result = await this.requestFullscreen();
+    if (result !== 'entered') {
+      this.showToast(result === 'unsupported' ? '当前浏览器不支持全屏' : '当前浏览器未允许全屏');
       return;
     }
 
-    if (this.isMobile) {
-      try {
-        const orientation = screen.orientation as ScreenOrientation & {
-          lock?: (orientation: 'landscape') => Promise<void>;
-        };
-        if (orientation?.lock) {
-          await orientation.lock('landscape');
-        }
-      } catch {
-        // Orientation locking is optional; the game already works in landscape.
-      }
-    }
-
+    if (this.isMobile) await this.lockLandscape();
     this.updateFullscreenButton();
-    window.setTimeout(() => {
-      this.resize();
-      this.handleViewportChange();
-    }, 180);
+    this.scheduleViewportRefresh();
   }
 
   private async enterImmersive(): Promise<void> {
     if (!this.isMobile) return;
+    await this.requestFullscreen();
+    await this.lockLandscape();
+    this.scheduleViewportRefresh();
+  }
+
+  /** 请求全屏；已经全屏时直接算成功。内嵌浏览器可能拒绝，失败原因交给调用方提示。 */
+  private async requestFullscreen(): Promise<'entered' | 'unsupported' | 'denied'> {
+    if (document.fullscreenElement) return 'entered';
+    if (typeof document.documentElement.requestFullscreen !== 'function') return 'unsupported';
     try {
-      if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
-        await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
-      }
+      await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+      return 'entered';
     } catch {
-      // Fullscreen can be unavailable in embedded browsers; the game still works.
+      return 'denied';
     }
+  }
+
+  /** 横屏锁定是可选能力，iOS 和部分内嵌浏览器只支持手动旋转。 */
+  private async lockLandscape(): Promise<void> {
     try {
       const orientation = screen.orientation as ScreenOrientation & {
         lock?: (orientation: 'landscape') => Promise<void>;
       };
-      if (orientation?.lock) {
-        await orientation.lock('landscape');
-      }
+      if (orientation?.lock) await orientation.lock('landscape');
     } catch {
-      // iOS and some embedded browsers only support manual rotation.
+      // 锁不上不影响游玩，游戏本来就能在横屏下运行。
     }
+  }
+
+  private scheduleViewportRefresh(): void {
     window.setTimeout(() => {
       this.resize();
       this.handleViewportChange();

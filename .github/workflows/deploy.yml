@@ -28,6 +28,12 @@ jobs:
       - name: Install
         run: npm ci
 
+      - name: Lint
+        run: npm run lint
+
+      - name: Check formatting
+        run: npm run format:check
+
       - name: Build
         env:
           # 站点挂在 /platformer/ 下，Vite 的 base 从这里来。
@@ -46,4 +52,4 @@ jobs:
           publish_dir: ./dist
           # 每次用全新快照覆盖，不留旧文件和历史包袱。
           force_orphan: true
-          commit_message: "deploy: ${{ github.sha }}"
+          commit_message: 'deploy: ${{ github.sha }}'

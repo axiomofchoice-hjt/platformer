@@ -167,8 +167,7 @@ export class Windmill {
         if (distanceSq > thresholdSq) continue;
 
         const previousSide =
-          (previous.x - this.hub.x) * this.normal.x +
-          (previous.z - this.hub.z) * this.normal.z;
+          (previous.x - this.hub.x) * this.normal.x + (previous.z - this.hub.z) * this.normal.z;
         let side = Math.sign(previousSide);
         if (side === 0) side = Math.sign(planeDistance) || 1;
 

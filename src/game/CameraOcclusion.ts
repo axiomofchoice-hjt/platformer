@@ -29,7 +29,8 @@ export interface OccluderOptions {
 export function collectMeshes(root: THREE.Object3D): THREE.Mesh[] {
   const meshes: THREE.Mesh[] = [];
   root.traverse((object) => {
-    if ((object as THREE.Mesh).isMesh) meshes.push(object as THREE.Mesh);
+    const mesh = object as THREE.Mesh;
+    if (mesh.isMesh) meshes.push(mesh);
   });
   return meshes;
 }
@@ -108,12 +109,7 @@ export class CameraOcclusion {
    * @param direction 由玩家指向镜头的单位向量
    * @param distance 玩家到镜头的距离
    */
-  update(
-    delta: number,
-    origin: THREE.Vector3,
-    direction: THREE.Vector3,
-    distance: number,
-  ): void {
+  update(delta: number, origin: THREE.Vector3, direction: THREE.Vector3, distance: number): void {
     for (const entry of this.entries) entry.target = 0;
 
     if (this.triggers.length > 0) {

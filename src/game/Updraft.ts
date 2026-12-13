@@ -29,7 +29,11 @@ export class Updraft {
   readonly liftSpeed: number;
 
   private readonly rotor = new THREE.Group();
-  private readonly rings: Array<{ mesh: THREE.Mesh; material: THREE.MeshBasicMaterial; phase: number }> = [];
+  private readonly rings: Array<{
+    mesh: THREE.Mesh;
+    material: THREE.MeshBasicMaterial;
+    phase: number;
+  }> = [];
   private readonly spinSpeed: number;
   private elapsed = 0;
 
@@ -53,7 +57,8 @@ export class Updraft {
       const t = (ring.phase + this.elapsed * 0.42) % 1;
       ring.mesh.position.y = t * this.height;
       ring.mesh.scale.setScalar(0.62 + 0.5 * t);
-      ring.material.opacity = 0.34 * (1 - t) * (0.75 + 0.25 * Math.sin(this.elapsed * 2.4 + ring.phase * 9));
+      ring.material.opacity =
+        0.34 * (1 - t) * (0.75 + 0.25 * Math.sin(this.elapsed * 2.4 + ring.phase * 9));
     }
   }
 
@@ -95,7 +100,10 @@ export class Updraft {
       roughness: 0.4,
     });
 
-    const vent = new THREE.Mesh(new THREE.CylinderGeometry(this.radius, this.radius, 0.12, 32), metal);
+    const vent = new THREE.Mesh(
+      new THREE.CylinderGeometry(this.radius, this.radius, 0.12, 32),
+      metal,
+    );
     vent.position.y = -0.03;
     this.group.add(vent);
 
@@ -157,7 +165,10 @@ export class Updraft {
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       });
-      const mesh = new THREE.Mesh(new THREE.TorusGeometry(this.radius * 0.8, 0.028, 4, 32), material);
+      const mesh = new THREE.Mesh(
+        new THREE.TorusGeometry(this.radius * 0.8, 0.028, 4, 32),
+        material,
+      );
       mesh.rotation.x = Math.PI / 2;
       this.group.add(mesh);
       this.rings.push({ mesh, material, phase: index / RING_COUNT });

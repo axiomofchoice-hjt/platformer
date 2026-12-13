@@ -251,7 +251,11 @@ export class Effects {
       const speed = 1.2 + Math.random() * 2.4;
       this.spawn({
         position: origin,
-        velocity: new THREE.Vector3(Math.cos(angle) * speed, 1.4 + Math.random() * 2.6, Math.sin(angle) * speed),
+        velocity: new THREE.Vector3(
+          Math.cos(angle) * speed,
+          1.4 + Math.random() * 2.6,
+          Math.sin(angle) * speed,
+        ),
         life: 0.5 + Math.random() * 0.6,
         size: 0.6 + Math.random() * 0.6,
         gravity: -3.4,

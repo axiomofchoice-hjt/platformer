@@ -1,5 +1,5 @@
-// All sounds are synthesized with WebAudio, so the game ships without audio
-// assets: the graph is built on demand at the moment a sound plays.
+// 所有音效都由 WebAudio 实时合成，仓库里不放音频文件：
+// 播放的那一刻才按需搭出音频图。
 
 const MASTER_VOLUME = 0.42;
 const STORAGE_KEY = 'platformer:muted';
@@ -8,7 +8,7 @@ interface ToneParams {
   type?: OscillatorType;
   from: number;
   to?: number;
-  /** Seconds after "now". */
+  /** 相对“现在”的延迟（秒）。 */
   at?: number;
   duration: number;
   peak?: number;
@@ -34,7 +34,7 @@ function readStoredMute(): boolean {
   }
 }
 
-export class Audio {
+export class GameAudio {
   private context: AudioContext | null = null;
   private master: GainNode | null = null;
   private noise: AudioBuffer | null = null;
@@ -45,8 +45,7 @@ export class Audio {
   }
 
   /**
-   * Must run inside a user gesture: browsers only let the audio context start
-   * after a tap or key press.
+   * 必须在用户手势里调用：浏览器只允许在点击或按键之后启动音频上下文。
    */
   unlock(): void {
     const context = this.ensureContext();
@@ -61,7 +60,7 @@ export class Audio {
     try {
       window.localStorage.setItem(STORAGE_KEY, muted ? '1' : '0');
     } catch {
-      // Private mode can refuse storage; the setting still applies this run.
+      // 隐私模式可能拒绝存储，但静音设置在本次运行里仍然生效。
     }
     const context = this.context;
     const master = this.master;
@@ -108,14 +107,30 @@ export class Audio {
   crumbleCrack(): void {
     this.noiseBurst(0, 0.18, 0.075, 1800, 520);
     this.tone({ type: 'triangle', from: 138, to: 74, duration: 0.2, peak: 0.11, lowpass: 780 });
-    this.tone({ type: 'square', from: 92, to: 61, at: 0.05, duration: 0.16, peak: 0.035, lowpass: 420 });
+    this.tone({
+      type: 'square',
+      from: 92,
+      to: 61,
+      at: 0.05,
+      duration: 0.16,
+      peak: 0.035,
+      lowpass: 420,
+    });
   }
 
   /** 碎平台整块塌下去：一记闷响加碎石摩擦。 */
   crumbleFall(): void {
     this.noiseBurst(0, 0.5, 0.16, 900, 140);
     this.tone({ type: 'sine', from: 152, to: 42, duration: 0.42, peak: 0.24, lowpass: 520 });
-    this.tone({ type: 'triangle', from: 240, to: 96, at: 0.09, duration: 0.2, peak: 0.06, lowpass: 900 });
+    this.tone({
+      type: 'triangle',
+      from: 240,
+      to: 96,
+      at: 0.09,
+      duration: 0.2,
+      peak: 0.06,
+      lowpass: 900,
+    });
   }
 
   checkpoint(): void {
@@ -164,7 +179,7 @@ export class Audio {
     const master = context.createGain();
     master.gain.value = this.muted ? 0 : MASTER_VOLUME;
 
-    // Keeps the victory chord from clipping when it lands on top of other sounds.
+    // 通关和弦叠在其他音效上时也不至于削波。
     const limiter = context.createDynamicsCompressor();
     limiter.threshold.value = -10;
     limiter.knee.value = 6;

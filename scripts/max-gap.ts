@@ -11,18 +11,21 @@
  */
 
 import * as THREE from 'three';
-import { Player, PLAYER_HEIGHT } from '../src/game/Player.ts';
+import {
+  PLATFORM_EDGE_GRACE,
+  PLATFORM_LANDING_TOLERANCE,
+  Player,
+  PLAYER_HEIGHT,
+} from '../src/game/Player.ts';
 import type { Island, Solid } from '../src/game/World.ts';
 
 const TOP = 0;
 const THICKNESS = 1.3;
 
-// 与 Player.findLandingSurface 的判定保持一致：中心超出边缘 0.18 m 内还站得住，
-// 比台面低 0.07 m 以内也还能落上去。改那边记得同步这里。
-const EDGE_MARGIN = 0.18;
-const LAND_TOLERANCE = 0.07;
-
 const START_X = -12;
+
+// 碰撞体只参与物理计算，脚本里不需要真的网格。
+const NO_MESH = new THREE.Mesh();
 
 interface Flight {
   /** 由轨迹推出来的最大平坑宽度；-1 表示这一跳压根没回到台面高度 */
@@ -42,7 +45,7 @@ function box(minX: number, maxX: number): Solid {
     maxZ: 40,
     top: TOP,
     bottom: TOP - THICKNESS,
-    mesh: null as unknown as THREE.Mesh,
+    mesh: NO_MESH,
   };
 }
 
@@ -99,7 +102,7 @@ class Simulator {
       if (jumpFrame === i) firstJump = result.jumped;
 
       if (landingGap !== null) {
-        if (result.landed && x > landingGap - EDGE_MARGIN) {
+        if (result.landed && x > landingGap - PLATFORM_EDGE_GRACE) {
           landed = true;
           break;
         }
@@ -107,11 +110,11 @@ class Simulator {
         jumpFrame >= 0 &&
         i - jumpFrame > 2 &&
         x > 1 &&
-        previousY >= TOP - LAND_TOLERANCE &&
+        previousY >= TOP - PLATFORM_LANDING_TOLERANCE &&
         y <= TOP + 0.02
       ) {
         // 落地平台上，只要中心还在边缘外 0.18 m 以内就能踩上去。
-        const candidate = x + EDGE_MARGIN;
+        const candidate = x + PLATFORM_EDGE_GRACE;
         if (candidate > gap) {
           gap = candidate;
           dip = Math.max(0, -lowest);

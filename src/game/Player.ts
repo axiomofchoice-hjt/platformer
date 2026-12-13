@@ -5,6 +5,10 @@ import type { Island, Solid } from './World';
 export const PLAYER_RADIUS = 0.38;
 export const PLAYER_HEIGHT = 1.78;
 
+// 落地判定的容差；调参脚本（scripts/max-gap.ts）也引用这两个值。
+export const PLATFORM_EDGE_GRACE = 0.18;
+export const PLATFORM_LANDING_TOLERANCE = 0.07;
+
 // 奔跑手感：约 4.8 个身高/秒，平台间距按这个速度来设计。
 const MAX_SPEED = 8.6;
 const GROUND_ACCELERATION = 70;
@@ -99,9 +103,7 @@ export class Player {
 
     const wasGrounded = this.grounded;
     this.stunTimer = Math.max(0, this.stunTimer - delta);
-    this.coyoteTimer = wasGrounded
-      ? COYOTE_TIME
-      : Math.max(0, this.coyoteTimer - delta);
+    this.coyoteTimer = wasGrounded ? COYOTE_TIME : Math.max(0, this.coyoteTimer - delta);
 
     if (jumpPressed) {
       this.jumpBufferTimer = JUMP_BUFFER_TIME;
@@ -243,14 +245,18 @@ export class Player {
     this.squashX = 1;
     this.squashY = 1;
     this.squashZ = 1;
-    this.updateVisuals(0, {
-      jumped: false,
-      doubleJumped: false,
-      landed: false,
-      landingSpeed: 0,
-      fell: false,
-      footstep: false,
-    }, new THREE.Vector3());
+    this.updateVisuals(
+      0,
+      {
+        jumped: false,
+        doubleJumped: false,
+        landed: false,
+        landingSpeed: 0,
+        fell: false,
+        footstep: false,
+      },
+      new THREE.Vector3(),
+    );
   }
 
   private performJump(speed: number, delta: number, jumpHeld: boolean): void {
@@ -337,8 +343,7 @@ export class Player {
 
   private overlapsSolidVertically(solid: Solid): boolean {
     return (
-      this.position.y < solid.top - 0.045 &&
-      this.position.y + PLAYER_HEIGHT > solid.bottom + 0.02
+      this.position.y < solid.top - 0.045 && this.position.y + PLAYER_HEIGHT > solid.bottom + 0.02
     );
   }
 
@@ -361,12 +366,14 @@ export class Player {
     for (const solid of solids) {
       if (solid.enabled === false) continue;
       const withinX =
-        this.position.x > solid.minX - 0.18 && this.position.x < solid.maxX + 0.18;
+        this.position.x > solid.minX - PLATFORM_EDGE_GRACE &&
+        this.position.x < solid.maxX + PLATFORM_EDGE_GRACE;
       const withinZ =
-        this.position.z > solid.minZ - 0.18 && this.position.z < solid.maxZ + 0.18;
+        this.position.z > solid.minZ - PLATFORM_EDGE_GRACE &&
+        this.position.z < solid.maxZ + PLATFORM_EDGE_GRACE;
       if (!withinX || !withinZ) continue;
 
-      if (previousY >= solid.top - 0.07 && nextY <= solid.top + 0.02) {
+      if (previousY >= solid.top - PLATFORM_LANDING_TOLERANCE && nextY <= solid.top + 0.02) {
         if (bestTop === null || solid.top > bestTop) {
           bestTop = solid.top;
         }
@@ -377,7 +384,7 @@ export class Player {
     const dz = this.position.z - island.z;
     if (
       Math.hypot(dx, dz) <= island.radius + 0.08 &&
-      previousY >= island.top - 0.07 &&
+      previousY >= island.top - PLATFORM_LANDING_TOLERANCE &&
       nextY <= island.top + 0.02
     ) {
       if (bestTop === null || island.top > bestTop) {
@@ -430,12 +437,7 @@ export class Player {
     }
 
     const stepIndex = Math.floor(this.runPhase / Math.PI);
-    if (
-      this.grounded &&
-      isMoving &&
-      runAmount > 0.35 &&
-      stepIndex !== this.lastStepIndex
-    ) {
+    if (this.grounded && isMoving && runAmount > 0.35 && stepIndex !== this.lastStepIndex) {
       result.footstep = true;
     }
     this.lastStepIndex = stepIndex;
@@ -474,16 +476,12 @@ export class Player {
       forearmRightX = -0.1 - 0.95 * runAmount;
       armLeftZ = -0.06 - 0.05 * runAmount;
       armRightZ = 0.06 + 0.05 * runAmount;
-      bob = isMoving
-        ? Math.abs(stride) * 0.085 * runAmount
-        : Math.sin(this.idleTime * 2.1) * 0.009;
+      bob = isMoving ? Math.abs(stride) * 0.085 * runAmount : Math.sin(this.idleTime * 2.1) * 0.009;
       sway = stride * 0.035 * runAmount;
       tilt = -stride * 0.025 * runAmount;
       lean = 0.025 + 0.18 * runAmount;
       headPitch = -lean * 0.7;
-      headRoll = isMoving
-        ? Math.sin(this.runPhase + Math.PI / 2) * 0.045 * runAmount
-        : 0;
+      headRoll = isMoving ? Math.sin(this.runPhase + Math.PI / 2) * 0.045 * runAmount : 0;
     } else {
       const rising = this.velocity.y > 0;
       legLeftX = rising ? -0.52 : -0.18;
@@ -504,11 +502,7 @@ export class Player {
     this.legLeft.rotation.x = THREE.MathUtils.lerp(this.legLeft.rotation.x, legLeftX, blend);
     this.legRight.rotation.x = THREE.MathUtils.lerp(this.legRight.rotation.x, legRightX, blend);
     this.kneeLeft.rotation.x = THREE.MathUtils.lerp(this.kneeLeft.rotation.x, kneeLeftX, blend);
-    this.kneeRight.rotation.x = THREE.MathUtils.lerp(
-      this.kneeRight.rotation.x,
-      kneeRightX,
-      blend,
-    );
+    this.kneeRight.rotation.x = THREE.MathUtils.lerp(this.kneeRight.rotation.x, kneeRightX, blend);
     this.armLeft.rotation.x = THREE.MathUtils.lerp(this.armLeft.rotation.x, armLeftX, blend);
     this.armRight.rotation.x = THREE.MathUtils.lerp(this.armRight.rotation.x, armRightX, blend);
     this.forearmLeft.rotation.x = THREE.MathUtils.lerp(
@@ -530,16 +524,8 @@ export class Player {
       0.05,
     );
     this.headGroup.rotation.y = Math.sin(this.idleTime * 1.25) * 0.022 + turnLean;
-    this.headGroup.rotation.x = THREE.MathUtils.lerp(
-      this.headGroup.rotation.x,
-      headPitch,
-      blend,
-    );
-    this.headGroup.rotation.z = THREE.MathUtils.lerp(
-      this.headGroup.rotation.z,
-      headRoll,
-      blend,
-    );
+    this.headGroup.rotation.x = THREE.MathUtils.lerp(this.headGroup.rotation.x, headPitch, blend);
+    this.headGroup.rotation.z = THREE.MathUtils.lerp(this.headGroup.rotation.z, headRoll, blend);
 
     this.visual.rotation.x = THREE.MathUtils.lerp(this.visual.rotation.x, lean, blend);
     this.visual.rotation.z = THREE.MathUtils.lerp(this.visual.rotation.z, tilt, blend);
@@ -549,19 +535,14 @@ export class Player {
     this.squashX = THREE.MathUtils.lerp(this.squashX, 1, 1 - Math.exp(-9 * delta));
     this.squashY = THREE.MathUtils.lerp(this.squashY, 1, 1 - Math.exp(-10 * delta));
     this.squashZ = THREE.MathUtils.lerp(this.squashZ, 1, 1 - Math.exp(-9 * delta));
-    this.visual.scale.set(
-      this.squashX * 0.95,
-      this.squashY * 0.95,
-      this.squashZ * 0.95,
-    );
+    this.visual.scale.set(this.squashX * 0.95, this.squashY * 0.95, this.squashZ * 0.95);
 
     const flutter = Math.sin(this.idleTime * (7.2 + runAmount * 4.5)) * 0.04;
     for (let i = 0; i < this.scarfTails.length; i += 1) {
       const tail = this.scarfTails[i];
       const lift = this.grounded ? 0.18 + runAmount * 0.68 : 0.72;
       const wave =
-        flutter * (i + 1) +
-        Math.sin(this.idleTime * (5.6 + runAmount * 3) + i * 0.7) * 0.045;
+        flutter * (i + 1) + Math.sin(this.idleTime * (5.6 + runAmount * 3) + i * 0.7) * 0.045;
       tail.rotation.x = THREE.MathUtils.lerp(tail.rotation.x, lift + wave, blend);
       tail.rotation.z = THREE.MathUtils.lerp(
         tail.rotation.z,
@@ -615,24 +596,15 @@ export class Player {
       roughness: 0.85,
     });
 
-    const torso = new THREE.Mesh(
-      new RoundedBoxGeometry(0.56, 0.58, 0.38, 3, 0.13),
-      orange,
-    );
+    const torso = new THREE.Mesh(new RoundedBoxGeometry(0.56, 0.58, 0.38, 3, 0.13), orange);
     torso.position.y = 0.98;
     this.visual.add(torso);
 
-    const belt = new THREE.Mesh(
-      new RoundedBoxGeometry(0.58, 0.1, 0.4, 2, 0.035),
-      deepBlue,
-    );
+    const belt = new THREE.Mesh(new RoundedBoxGeometry(0.58, 0.1, 0.4, 2, 0.035), deepBlue);
     belt.position.y = 0.69;
     this.visual.add(belt);
 
-    const chestPanel = new THREE.Mesh(
-      new RoundedBoxGeometry(0.3, 0.18, 0.055, 2, 0.035),
-      cream,
-    );
+    const chestPanel = new THREE.Mesh(new RoundedBoxGeometry(0.3, 0.18, 0.055, 2, 0.035), cream);
     chestPanel.position.set(0, 1.0, 0.205);
     this.visual.add(chestPanel);
 
@@ -649,17 +621,11 @@ export class Player {
     chestButtonTwo.position.set(-0.055, 1.005, 0.238);
     this.visual.add(chestButtonTwo);
 
-    const backpack = new THREE.Mesh(
-      new RoundedBoxGeometry(0.4, 0.44, 0.19, 3, 0.08),
-      teal,
-    );
+    const backpack = new THREE.Mesh(new RoundedBoxGeometry(0.4, 0.44, 0.19, 3, 0.08), teal);
     backpack.position.set(0, 1.01, -0.273);
     this.visual.add(backpack);
 
-    const backpackPanel = new THREE.Mesh(
-      new RoundedBoxGeometry(0.28, 0.2, 0.07, 2, 0.03),
-      cream,
-    );
+    const backpackPanel = new THREE.Mesh(new RoundedBoxGeometry(0.28, 0.2, 0.07, 2, 0.03), cream);
     backpackPanel.position.set(0, 1.0, -0.385);
     this.visual.add(backpackPanel);
 
@@ -692,10 +658,7 @@ export class Player {
     head.scale.set(1, 0.96, 0.96);
     this.headGroup.add(head);
 
-    const visorMesh = new THREE.Mesh(
-      new RoundedBoxGeometry(0.42, 0.2, 0.1, 3, 0.06),
-      visor,
-    );
+    const visorMesh = new THREE.Mesh(new RoundedBoxGeometry(0.42, 0.2, 0.1, 3, 0.06), visor);
     visorMesh.position.set(0, 0.015, 0.235);
     this.headGroup.add(visorMesh);
 
@@ -725,10 +688,7 @@ export class Player {
     earRight.position.set(0.292, 0, 0);
     this.headGroup.add(earRight);
 
-    const antennaStem = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.012, 0.016, 0.21, 7),
-      gold,
-    );
+    const antennaStem = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.016, 0.21, 7), gold);
     antennaStem.position.set(0.13, 0.39, 0);
     antennaStem.rotation.z = -0.16;
     this.headGroup.add(antennaStem);
@@ -881,10 +841,7 @@ export class Player {
   }
 
   private buildScarf(teal: THREE.MeshStandardMaterial): void {
-    const scarfKnot = new THREE.Mesh(
-      new RoundedBoxGeometry(0.34, 0.105, 0.33, 2, 0.04),
-      teal,
-    );
+    const scarfKnot = new THREE.Mesh(new RoundedBoxGeometry(0.34, 0.105, 0.33, 2, 0.04), teal);
     scarfKnot.position.y = 1.275;
     this.visual.add(scarfKnot);
 

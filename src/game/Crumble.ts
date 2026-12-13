@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { Solid } from './World';
+import { mulberry32 } from './random';
 
 export interface CrumbleSpec {
   x: number;
@@ -35,6 +36,8 @@ let crackTexture: THREE.CanvasTexture | null = null;
 /** 灰白色的碎裂纹路，和关卡里完整的土黄色石板区分开。 */
 function getCrackTexture(): THREE.CanvasTexture {
   if (crackTexture) return crackTexture;
+  // 固定种子：每次打开游戏裂纹都一样，不会和同屏的平台造型对不上。
+  const random = mulberry32(0x51ce);
 
   const canvas = document.createElement('canvas');
   canvas.width = 256;
@@ -46,10 +49,10 @@ function getCrackTexture(): THREE.CanvasTexture {
 
     // 石面颗粒
     for (let i = 0; i < 420; i += 1) {
-      const shade = 90 + Math.floor(Math.random() * 90);
-      ctx.fillStyle = `rgba(${shade},${shade - 8},${shade - 22},${0.05 + Math.random() * 0.08})`;
-      const size = 1 + Math.random() * 3;
-      ctx.fillRect(Math.random() * 256, Math.random() * 256, size, size);
+      const shade = 90 + Math.floor(random() * 90);
+      ctx.fillStyle = `rgba(${shade},${shade - 8},${shade - 22},${0.05 + random() * 0.08})`;
+      const size = 1 + random() * 3;
+      ctx.fillRect(random() * 256, random() * 256, size, size);
     }
 
     // 从边缘往中间的裂缝
@@ -58,21 +61,21 @@ function getCrackTexture(): THREE.CanvasTexture {
     for (let c = 0; c < 7; c += 1) {
       let x: number;
       let y: number;
-      if (Math.random() < 0.5) {
-        x = Math.random() * 256;
-        y = Math.random() < 0.5 ? 0 : 256;
+      if (random() < 0.5) {
+        x = random() * 256;
+        y = random() < 0.5 ? 0 : 256;
       } else {
-        x = Math.random() < 0.5 ? 0 : 256;
-        y = Math.random() * 256;
+        x = random() < 0.5 ? 0 : 256;
+        y = random() * 256;
       }
-      const targetX = 60 + Math.random() * 136;
-      const targetY = 60 + Math.random() * 136;
-      ctx.lineWidth = 1.4 + Math.random() * 2.2;
+      const targetX = 60 + random() * 136;
+      const targetY = 60 + random() * 136;
+      ctx.lineWidth = 1.4 + random() * 2.2;
       ctx.beginPath();
       ctx.moveTo(x, y);
       for (let s = 1; s <= 6; s += 1) {
-        x += (targetX - x) * 0.34 + (Math.random() - 0.5) * 26;
-        y += (targetY - y) * 0.34 + (Math.random() - 0.5) * 26;
+        x += (targetX - x) * 0.34 + (random() - 0.5) * 26;
+        y += (targetY - y) * 0.34 + (random() - 0.5) * 26;
         ctx.lineTo(x, y);
       }
       ctx.stroke();
