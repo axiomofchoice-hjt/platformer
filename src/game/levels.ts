@@ -203,17 +203,17 @@ const LEVEL_3: LevelSpec = {
   sweepers: [],
 };
 
-// 第四关「扫盘岛」：南边登盘、北边离盘。圆盘中心在 -28.5，半径 11.5，
-// 南沿 -17.0 与登盘台隔 3.8 m，北沿 -40.0 与终点台隔 2.0 m。
+// 第四关「扫盘岛」：南边登盘、北边离盘。圆盘中心在 -40.0，半径 23（整个圆盘比最初大一倍），
+// 南沿 -17.0 与登盘台隔 3.8 m，北沿 -63.0 与终点台隔 2.0 m。
 // 扫棍顺时针（angularSpeed 为负）扫过整块盘面；左侧（-X）封挡墙从立柱一直连到盘边，
 // 所以从南到北只能从右边逆时针绕过去。扫棍横跨整条直径、在玩家腰部高度扫过，
 // 玩家得跳起来让脚越过它。
 const SWEEPERS: SweeperSpec[] = [
   {
     x: 0,
-    z: -28.5,
+    z: -40.0,
     top: 0.8,
-    radius: 11.5,
+    radius: 23,
     thickness: 1.2,
     angularSpeed: -0.85,
     startAngle: Math.PI,
@@ -224,7 +224,7 @@ const SWEEPERS: SweeperSpec[] = [
 const ROUTE_4: PlatformSpec[] = [
   { x: 0, z: 0, top: 0, width: 7.2, depth: 7.2, thickness: 1.4 },
   { x: 0, z: -10.5, top: 0.35, width: 5.4, depth: 5.4, thickness: 1.2 },
-  { x: 0, z: -45.6, top: 0.8, width: 7.2, depth: 7.2, thickness: 1.6, final: true },
+  { x: 0, z: -68.6, top: 0.8, width: 7.2, depth: 7.2, thickness: 1.6, final: true },
 ];
 
 const LEVEL_4: LevelSpec = {
