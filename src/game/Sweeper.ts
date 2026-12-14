@@ -174,7 +174,8 @@ export class Sweeper {
       new THREE.CylinderGeometry(radius * 0.995, radius * 0.995, 0.16, 64),
       turfMaterial,
     );
-    turf.position.y = -0.08;
+    // 草皮顶面比石面高 5 mm，和普通平台一致；两层圆面完全齐平时会 z-fighting，看起来像光盘一样变色。
+    turf.position.y = -0.075;
     this.group.add(turf);
 
     const rim = new THREE.Mesh(new THREE.TorusGeometry(radius - 0.06, 0.14, 8, 80), rimMaterial);

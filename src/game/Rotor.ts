@@ -234,7 +234,8 @@ export class Rotor {
         new THREE.CylinderGeometry(radius * 0.98, radius * 0.98, 0.12, 32),
         turfMaterial,
       );
-      turf.position.y = -0.06;
+      // 草皮顶面比石面高 5 mm，避免两层圆面重合时 z-fighting 出光盘一样的变色。
+      turf.position.y = -0.055;
       padGroup.add(turf);
 
       const rim = new THREE.Mesh(
