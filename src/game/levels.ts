@@ -149,9 +149,9 @@ const LEVEL_2: LevelSpec = {
   rotors: [],
 };
 
-// 第三关「转轮岛」：两组三平台转轮首尾相接。
-// 前面一组逆时针，后面一组顺时针；圆盘轨道半径 8.5 m，两组中心相距 25.5 m，
-// 最近的两块圆盘边缘之间留 3.1 m，站上去跟着转到近处就能跳过去。
+// 第三关「转轮岛」：两组三平台转轮首尾相接，两组都逆时针转。
+// 后一组的相位和前一组成半圈差，两组转速相同，等两块圆盘同时转到面对面时跳过去。
+// 圆盘轨道半径 8.5 m，两组中心相距 25.5 m，面对面时圆盘边缘之间留 3.1 m。
 const ROTORS: RotorSpec[] = [
   {
     x: 0,
@@ -172,7 +172,7 @@ const ROTORS: RotorSpec[] = [
     platformRadius: 2.7,
     thickness: 0.9,
     platformCount: 3,
-    angularSpeed: -0.38,
+    angularSpeed: 0.38,
     startAngle: Math.PI / 2,
   },
 ];
