@@ -348,11 +348,33 @@ export class Player {
   }
 
   private circleOverlapsSolid(x: number, z: number, solid: Solid): boolean {
+    if (solid.circle) {
+      const dx = x - solid.circle.x;
+      const dz = z - solid.circle.z;
+      const reach = PLAYER_RADIUS + solid.circle.radius;
+      return dx * dx + dz * dz < reach * reach;
+    }
     const closestX = THREE.MathUtils.clamp(x, solid.minX, solid.maxX);
     const closestZ = THREE.MathUtils.clamp(z, solid.minZ, solid.maxZ);
     const dx = x - closestX;
     const dz = z - closestZ;
     return dx * dx + dz * dz < PLAYER_RADIUS * PLAYER_RADIUS;
+  }
+
+  /** 水平方向上玩家是否还在一块平台上方，给落地判定用。 */
+  private isOverSolid(solid: Solid): boolean {
+    if (solid.circle) {
+      const dx = this.position.x - solid.circle.x;
+      const dz = this.position.z - solid.circle.z;
+      const reach = solid.circle.radius + PLATFORM_EDGE_GRACE;
+      return dx * dx + dz * dz <= reach * reach;
+    }
+    return (
+      this.position.x > solid.minX - PLATFORM_EDGE_GRACE &&
+      this.position.x < solid.maxX + PLATFORM_EDGE_GRACE &&
+      this.position.z > solid.minZ - PLATFORM_EDGE_GRACE &&
+      this.position.z < solid.maxZ + PLATFORM_EDGE_GRACE
+    );
   }
 
   private findLandingSurface(
@@ -365,13 +387,7 @@ export class Player {
 
     for (const solid of solids) {
       if (solid.enabled === false) continue;
-      const withinX =
-        this.position.x > solid.minX - PLATFORM_EDGE_GRACE &&
-        this.position.x < solid.maxX + PLATFORM_EDGE_GRACE;
-      const withinZ =
-        this.position.z > solid.minZ - PLATFORM_EDGE_GRACE &&
-        this.position.z < solid.maxZ + PLATFORM_EDGE_GRACE;
-      if (!withinX || !withinZ) continue;
+      if (!this.isOverSolid(solid)) continue;
 
       if (previousY >= solid.top - PLATFORM_LANDING_TOLERANCE && nextY <= solid.top + 0.02) {
         if (bestTop === null || solid.top > bestTop) {

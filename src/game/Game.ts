@@ -116,6 +116,7 @@ export class Game {
   private resizeTimer = 0;
   private bladeCooldown = 0;
   private updraftHintShown = false;
+  private rotorHintShown = false;
 
   // 设备判断只有一处：index.html 在首帧前给 <body> 加 is-desktop，避免桌面端先闪一下手机操作提示。
   private readonly isDesktop = document.body.classList.contains('is-desktop');
@@ -225,6 +226,13 @@ export class Game {
           brokenPlatforms: this.world.crumblePlatforms.filter((platform) => platform.isBroken)
             .length,
           solids: this.world.solids.length,
+          rotors: this.world.rotors.map((rotor) => ({
+            center: [rotor.center.x, rotor.center.z],
+            platforms: rotor.platformCenters.map((center) => [
+              Math.round(center.x * 100) / 100,
+              Math.round(center.z * 100) / 100,
+            ]),
+          })),
           levelObjects: this.world.group.children.length,
           drawCalls: this.renderer.info.render.calls,
           camera: this.camera.position.toArray().map((value) => Math.round(value * 10) / 10),
@@ -380,7 +388,7 @@ export class Game {
       return;
     }
     if (!this.isDesktop) {
-      note.textContent = '建议横屏游玩 · 两座浮岛 · 旗子即检查点';
+      note.textContent = '建议横屏游玩 · 三座浮岛 · 旗子即检查点';
       return;
     }
     note.textContent = this.supportsPointerLock
@@ -512,6 +520,14 @@ export class Game {
 
     this.applyUpdrafts();
 
+    if (
+      !this.rotorHintShown &&
+      this.world.isOnRotor(this.player.position, this.player.isGrounded)
+    ) {
+      this.rotorHintShown = true;
+      this.showToast('转盘会带着你走 · 等它靠近下一组再跳');
+    }
+
     if (this.bladeCooldown <= 0) {
       this.checkWindmillHit();
     }
@@ -617,6 +633,7 @@ export class Game {
     this.fallCount = 0;
     this.crumbleHintShown = false;
     this.updraftHintShown = false;
+    this.rotorHintShown = false;
     this.goalReached = false;
     this.bladeCooldown = 0;
   }

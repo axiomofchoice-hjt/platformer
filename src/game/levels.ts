@@ -1,6 +1,7 @@
 import type { UpdraftSpec } from './Updraft';
 import type { WindmillSpec } from './Windmill';
 import type { CrumbleSpec } from './Crumble';
+import type { RotorSpec } from './Rotor';
 
 export interface PlatformSpec {
   x: number;
@@ -39,6 +40,7 @@ export interface LevelSpec {
   windmills: WindmillSpec[];
   updrafts: UpdraftSpec[];
   crumble: CrumbleSpec[];
+  rotors: RotorSpec[];
 }
 
 // 平台整体放大，跳跃间距按「奔跑 + 3 身高一段跳」重新排布。
@@ -111,6 +113,7 @@ const LEVEL_1: LevelSpec = {
   windmills: WINDMILLS,
   updrafts: [UPDRAFT],
   crumble: [],
+  rotors: [],
 };
 
 // 第二关「脆岛」：一条抬高的石桥，中间的石块踩上去会裂开、塌下去。
@@ -143,6 +146,56 @@ const LEVEL_2: LevelSpec = {
     { x: -3.0, z: -56.5, top: 2.35, width: 4.2, depth: 4.2, thickness: 1.0, warningTime: 1.0 },
     { x: 2.6, z: -65.5, top: 2.75, width: 4.2, depth: 4.2, thickness: 1.0, warningTime: 1.0 },
   ],
+  rotors: [],
 };
 
-export const LEVELS: LevelSpec[] = [LEVEL_1, LEVEL_2];
+// 第三关「转轮岛」：两组三平台转轮首尾相接。
+// 前面一组逆时针，后面一组顺时针；圆盘轨道半径 8.5 m，两组中心相距 25.5 m，
+// 最近的两块圆盘边缘之间留 3.1 m，站上去跟着转到近处就能跳过去。
+const ROTORS: RotorSpec[] = [
+  {
+    x: 0,
+    z: -27.5,
+    top: 1.0,
+    orbitRadius: 8.5,
+    platformRadius: 2.7,
+    thickness: 0.9,
+    platformCount: 3,
+    angularSpeed: 0.38,
+    startAngle: -Math.PI / 2,
+  },
+  {
+    x: 0,
+    z: -53.0,
+    top: 1.0,
+    orbitRadius: 8.5,
+    platformRadius: 2.7,
+    thickness: 0.9,
+    platformCount: 3,
+    angularSpeed: -0.38,
+    startAngle: Math.PI / 2,
+  },
+];
+
+const ROUTE_3: PlatformSpec[] = [
+  { x: 0, z: 0, top: 0, width: 7.2, depth: 7.2, thickness: 1.4 },
+  // 上转轮前的登盘台：离起点 4.7 m，离第一组转轮最近处 2.6 m。
+  { x: 0, z: -11.0, top: 0.55, width: 5.4, depth: 5.4, thickness: 1.2 },
+  { x: 0, z: -71.0, top: 1.0, width: 6.5, depth: 6.5, thickness: 1.6, final: true },
+];
+
+const LEVEL_3: LevelSpec = {
+  name: '转轮岛',
+  hint: '转轮岛 · 站上转盘跟着走，看准空档跳到下一组',
+  spawn: { x: 0, y: 0.02, z: 2.6 },
+  island: null,
+  platforms: ROUTE_3,
+  checkpoints: [{ x: 0, y: 0.55, z: -11.0 }],
+  goal: ROUTE_3[ROUTE_3.length - 1],
+  windmills: [],
+  updrafts: [],
+  crumble: [],
+  rotors: ROTORS,
+};
+
+export const LEVELS: LevelSpec[] = [LEVEL_1, LEVEL_2, LEVEL_3];

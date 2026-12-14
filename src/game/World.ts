@@ -3,6 +3,7 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { Windmill, type WindmillSpec } from './Windmill';
 import { Updraft, type UpdraftSpec } from './Updraft';
 import { CrumblePlatform, type CrumbleEvent, type CrumbleSpec } from './Crumble';
+import { Rotor, type RotorSpec } from './Rotor';
 import { CameraOcclusion, collectMeshes } from './CameraOcclusion';
 import { mulberry32 } from './random';
 import { LEVELS, type CheckpointSpec, type LevelSpec, type PlatformSpec } from './levels';
@@ -18,6 +19,8 @@ export interface Solid {
   mesh: THREE.Mesh;
   /** 碎平台塌落后关掉碰撞；省略表示一直有效。 */
   enabled?: boolean;
+  /** 圆形碰撞（转盘平台）：中心随转盘每帧更新，有值时不再按 AABB 判定。 */
+  circle?: { x: number; z: number; radius: number };
 }
 
 export interface Island {
@@ -108,6 +111,7 @@ export class World {
   readonly windmills: Windmill[] = [];
   readonly updrafts: Updraft[] = [];
   readonly crumblePlatforms: CrumblePlatform[] = [];
+  readonly rotors: Rotor[] = [];
   /** 挡住镜头时把物件淡成半透明，而不是拉近镜头。 */
   readonly cameraOcclusion = new CameraOcclusion();
 
@@ -152,6 +156,7 @@ export class World {
       this.createIslandDecor(spec.updrafts[0] ?? null);
     }
     this.createCourse(spec);
+    this.createRotors(spec.rotors);
     this.createUpdrafts(spec.updrafts);
     this.createWindmills(spec.windmills);
     this.createCrumble(spec.crumble);
@@ -166,6 +171,10 @@ export class World {
     playerGrounded: boolean,
     tickCrumble = true,
   ): CrumbleEvent[] {
+    for (const rotor of this.rotors) {
+      rotor.update(delta, playerPosition, playerGrounded);
+    }
+
     for (const windmill of this.windmills) {
       windmill.update(delta);
     }
@@ -205,6 +214,11 @@ export class World {
     return this.crumbleEvents;
   }
 
+  /** 玩家是否正站在任意一组转轮上，用来只触发一次转盘提示。 */
+  isOnRotor(position: THREE.Vector3, grounded: boolean): boolean {
+    return this.rotors.some((rotor) => rotor.isStandingOn(position, grounded));
+  }
+
   resetCrumble(): void {
     for (const platform of this.crumblePlatforms) {
       platform.reset();
@@ -229,6 +243,7 @@ export class World {
     this.windmills.length = 0;
     this.updrafts.length = 0;
     this.crumblePlatforms.length = 0;
+    this.rotors.length = 0;
     this.crumbleEvents.length = 0;
   }
 
@@ -500,6 +515,20 @@ export class World {
     spec.platforms.forEach((platformSpec, index) => {
       this.group.add(this.createPlatform(platformSpec, index));
     });
+  }
+
+  private createRotors(specs: RotorSpec[]): void {
+    for (const spec of specs) {
+      const rotor = new Rotor(spec);
+      this.rotors.push(rotor);
+      this.group.add(rotor.group);
+      for (const solid of rotor.solids) {
+        this.solids.push(solid);
+      }
+      for (const occluder of rotor.occluders) {
+        this.cameraOcclusion.add(occluder.trigger, occluder.meshes);
+      }
+    }
   }
 
   private createUpdrafts(specs: UpdraftSpec[]): void {
