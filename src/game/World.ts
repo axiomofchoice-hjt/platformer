@@ -4,6 +4,7 @@ import { Windmill, type WindmillSpec } from './Windmill';
 import { Updraft, type UpdraftSpec } from './Updraft';
 import { CrumblePlatform, type CrumbleEvent, type CrumbleSpec } from './Crumble';
 import { Rotor, type RotorSpec } from './Rotor';
+import { Sweeper, type SweeperSpec } from './Sweeper';
 import { CameraOcclusion, collectMeshes } from './CameraOcclusion';
 import { mulberry32 } from './random';
 import { LEVELS, type CheckpointSpec, type LevelSpec, type PlatformSpec } from './levels';
@@ -112,6 +113,7 @@ export class World {
   readonly updrafts: Updraft[] = [];
   readonly crumblePlatforms: CrumblePlatform[] = [];
   readonly rotors: Rotor[] = [];
+  readonly sweepers: Sweeper[] = [];
   /** 挡住镜头时把物件淡成半透明，而不是拉近镜头。 */
   readonly cameraOcclusion = new CameraOcclusion();
 
@@ -157,6 +159,7 @@ export class World {
     }
     this.createCourse(spec);
     this.createRotors(spec.rotors);
+    this.createSweepers(spec.sweepers);
     this.createUpdrafts(spec.updrafts);
     this.createWindmills(spec.windmills);
     this.createCrumble(spec.crumble);
@@ -173,6 +176,10 @@ export class World {
   ): CrumbleEvent[] {
     for (const rotor of this.rotors) {
       rotor.update(delta, playerPosition, playerGrounded);
+    }
+
+    for (const sweeper of this.sweepers) {
+      sweeper.update(delta);
     }
 
     for (const windmill of this.windmills) {
@@ -244,6 +251,7 @@ export class World {
     this.updrafts.length = 0;
     this.crumblePlatforms.length = 0;
     this.rotors.length = 0;
+    this.sweepers.length = 0;
     this.crumbleEvents.length = 0;
   }
 
@@ -526,6 +534,20 @@ export class World {
         this.solids.push(solid);
       }
       for (const occluder of rotor.occluders) {
+        this.cameraOcclusion.add(occluder.trigger, occluder.meshes);
+      }
+    }
+  }
+
+  private createSweepers(specs: SweeperSpec[]): void {
+    for (const spec of specs) {
+      const sweeper = new Sweeper(spec);
+      this.sweepers.push(sweeper);
+      this.group.add(sweeper.group);
+      for (const solid of sweeper.solids) {
+        this.solids.push(solid);
+      }
+      for (const occluder of sweeper.occluders) {
         this.cameraOcclusion.add(occluder.trigger, occluder.meshes);
       }
     }

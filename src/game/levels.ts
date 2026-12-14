@@ -2,6 +2,7 @@ import type { UpdraftSpec } from './Updraft';
 import type { WindmillSpec } from './Windmill';
 import type { CrumbleSpec } from './Crumble';
 import type { RotorSpec } from './Rotor';
+import type { SweeperSpec } from './Sweeper';
 
 export interface PlatformSpec {
   x: number;
@@ -41,6 +42,7 @@ export interface LevelSpec {
   updrafts: UpdraftSpec[];
   crumble: CrumbleSpec[];
   rotors: RotorSpec[];
+  sweepers: SweeperSpec[];
 }
 
 // 平台整体放大，跳跃间距按「奔跑 + 3 身高一段跳」重新排布。
@@ -114,6 +116,7 @@ const LEVEL_1: LevelSpec = {
   updrafts: [UPDRAFT],
   crumble: [],
   rotors: [],
+  sweepers: [],
 };
 
 // 第二关「脆岛」：一条抬高的石桥，中间的石块踩上去会裂开、塌下去。
@@ -147,6 +150,7 @@ const LEVEL_2: LevelSpec = {
     { x: 2.6, z: -65.5, top: 2.75, width: 4.2, depth: 4.2, thickness: 1.0, warningTime: 1.0 },
   ],
   rotors: [],
+  sweepers: [],
 };
 
 // 第三关「转轮岛」：两组三平台转轮首尾相接，两组都逆时针转。
@@ -196,6 +200,44 @@ const LEVEL_3: LevelSpec = {
   updrafts: [],
   crumble: [],
   rotors: ROTORS,
+  sweepers: [],
 };
 
-export const LEVELS: LevelSpec[] = [LEVEL_1, LEVEL_2, LEVEL_3];
+// 第四关「扫盘岛」：南边登盘、北边离盘。圆盘中心在 -28.5，半径 11.5，
+// 南沿 -17.0 与登盘台隔 3.8 m，北沿 -40.0 与终点台隔 2.0 m。
+// 扫棍顺时针（angularSpeed 为负）扫过整块盘面；左侧（-X）封挡墙从立柱一直连到盘边，
+// 所以从南到北只能从右边逆时针绕过去。扫棍离盘面只有 0.42 m，跳起来就能让脚越过它。
+const SWEEPERS: SweeperSpec[] = [
+  {
+    x: 0,
+    z: -28.5,
+    top: 0.8,
+    radius: 11.5,
+    thickness: 1.2,
+    angularSpeed: -0.85,
+    startAngle: Math.PI,
+  },
+];
+
+const ROUTE_4: PlatformSpec[] = [
+  { x: 0, z: 0, top: 0, width: 7.2, depth: 7.2, thickness: 1.4 },
+  { x: 0, z: -10.5, top: 0.35, width: 5.4, depth: 5.4, thickness: 1.2 },
+  { x: 0, z: -45.6, top: 0.8, width: 7.2, depth: 7.2, thickness: 1.6, final: true },
+];
+
+const LEVEL_4: LevelSpec = {
+  name: '扫盘岛',
+  hint: '扫盘岛 · 棍子顺时针扫过整盘，左边封死，只能逆时针绕，看准时机跳过棍子',
+  spawn: { x: 0, y: 0.02, z: 2.6 },
+  island: null,
+  platforms: ROUTE_4,
+  checkpoints: [{ x: 0, y: 0.35, z: -10.5 }],
+  goal: ROUTE_4[ROUTE_4.length - 1],
+  windmills: [],
+  updrafts: [],
+  crumble: [],
+  rotors: [],
+  sweepers: SWEEPERS,
+};
+
+export const LEVELS: LevelSpec[] = [LEVEL_1, LEVEL_2, LEVEL_3, LEVEL_4];

@@ -6,6 +6,7 @@ import { Input } from './Input';
 import { PLAYER_HEIGHT, PLAYER_RADIUS, Player } from './Player';
 import { World } from './World';
 import type { WindmillHit } from './Windmill';
+import type { SweeperHit } from './Sweeper';
 import type { CrumbleEvent } from './Crumble';
 import { LEVELS } from './levels';
 
@@ -124,6 +125,7 @@ export class Game {
   private hintTimer = 0;
   private resizeTimer = 0;
   private bladeCooldown = 0;
+  private sweeperCooldown = 0;
   private updraftHintShown = false;
   private rotorHintShown = false;
 
@@ -247,6 +249,11 @@ export class Game {
               Math.round(center.x * 100) / 100,
               Math.round(center.z * 100) / 100,
             ]),
+          })),
+          sweepers: this.world.sweepers.map((sweeper) => ({
+            center: [sweeper.center.x, sweeper.center.z],
+            radius: sweeper.radius,
+            angle: Math.round(sweeper.currentAngle * 1000) / 1000,
           })),
           levelObjects: this.world.group.children.length,
           drawCalls: this.renderer.info.render.calls,
@@ -410,7 +417,7 @@ export class Game {
       return;
     }
     if (!this.isDesktop) {
-      note.textContent = '建议横屏游玩 · 三座浮岛 · 旗子即检查点';
+      note.textContent = '建议横屏游玩 · 四座浮岛 · 旗子即检查点';
       return;
     }
     note.textContent = this.supportsPointerLock
@@ -516,6 +523,7 @@ export class Game {
   private updatePlaying(delta: number, rawDelta: number): void {
     this.previousPlayerPosition.copy(this.player.position);
     this.bladeCooldown = Math.max(0, this.bladeCooldown - delta);
+    this.sweeperCooldown = Math.max(0, this.sweeperCooldown - delta);
 
     this.input.getAxis(this.axis);
     const yaw = this.cameraRig.yawAngle;
@@ -552,6 +560,9 @@ export class Game {
 
     if (this.bladeCooldown <= 0) {
       this.checkWindmillHit();
+    }
+    if (this.sweeperCooldown <= 0) {
+      this.checkSweeperHit();
     }
 
     if (result.jumped) {
@@ -708,6 +719,7 @@ export class Game {
     this.rotorHintShown = false;
     this.goalReached = false;
     this.bladeCooldown = 0;
+    this.sweeperCooldown = 0;
   }
 
   private resetLevelUi(): void {
@@ -782,6 +794,31 @@ export class Game {
     this.showToast(
       airborne ? '被扇叶扇回来了 · 等叶片让开空档再跳' : '扇叶扫过来了 · 看准空档再穿过去',
     );
+  }
+
+  private checkSweeperHit(): void {
+    for (const sweeper of this.world.sweepers) {
+      const hit = sweeper.hitTest(this.player.position, PLAYER_RADIUS, PLAYER_HEIGHT);
+      if (!hit) continue;
+      this.handleSweeperHit(hit);
+      return;
+    }
+  }
+
+  private handleSweeperHit(hit: SweeperHit): void {
+    const airborne = !this.player.isGrounded;
+    // 扫棍贴着盘面横扫，被扫到会顺着它的转向被甩出去；跳得够高时脚已经越过棍子。
+    this.player.knockback(
+      hit.push,
+      airborne ? 6.4 : 5.2,
+      airborne ? 3.2 : 2.4,
+      airborne ? 0.32 : 0.4,
+    );
+    this.effects.bladeImpact(hit.point);
+    this.audio.bladeHit();
+    this.cameraRig.kick(airborne ? 0.55 : 0.42);
+    this.sweeperCooldown = 0.75;
+    this.showToast('被扫棍扫到了 · 看准时机跳起来躲开');
   }
 
   private pauseGame(): void {
