@@ -20,10 +20,13 @@ interface UiElements {
   soundButton: HTMLButtonElement;
   menuSoundButton: HTMLButtonElement;
   startButton: HTMLButtonElement;
+  startLabel: HTMLElement;
   fullscreenButton: HTMLButtonElement;
   resumeButton: HTMLButtonElement;
   restartButton: HTMLButtonElement;
   replayButton: HTMLButtonElement;
+  pauseLevelSelectButton: HTMLButtonElement;
+  victoryLevelSelectButton: HTMLButtonElement;
   rotateButton: HTMLButtonElement;
   levelLabel: HTMLElement;
   pauseLevel: HTMLElement;
@@ -96,10 +99,16 @@ export class Game {
   private readonly right = new THREE.Vector3();
   private readonly zeroDirection = new THREE.Vector3();
   private readonly previousPlayerPosition = new THREE.Vector3();
+  private readonly levelPicker: HTMLElement;
+  private readonly levelButtons: HTMLButtonElement[] = [];
 
   private phase: Phase = 'menu';
   private elapsed = 0;
   private levelIndex = 0;
+  /** 开始界面里选中的关卡，点「开始跳跃」从这一关开始。 */
+  private selectedLevel = 0;
+  /** 本轮从哪一关出发，结算文案用它区分「整轮」和「从中间开始」。 */
+  private runStartLevel = 0;
   private playTime = 0;
   private totalTime = 0;
   private totalFalls = 0;
@@ -140,10 +149,13 @@ export class Game {
       soundButton: getElement('sound-button'),
       menuSoundButton: getElement('menu-sound-button'),
       startButton: getElement('start-button'),
+      startLabel: getElement('start-label'),
       fullscreenButton: getElement('fullscreen-button'),
       resumeButton: getElement('resume-button'),
       restartButton: getElement('restart-button'),
       replayButton: getElement('replay-button'),
+      pauseLevelSelectButton: getElement('pause-level-select'),
+      victoryLevelSelectButton: getElement('victory-level-select'),
       rotateButton: getElement('rotate-button'),
       levelLabel: getElement('level-label'),
       pauseLevel: getElement('pause-level'),
@@ -170,6 +182,9 @@ export class Game {
       toast: getElement('toast'),
       screenFlash: getElement('screen-flash'),
     };
+
+    this.levelPicker = getElement('level-picker');
+    this.buildLevelPicker();
 
     this.renderer = new THREE.WebGLRenderer({
       canvas,
@@ -255,6 +270,7 @@ export class Game {
           this.cameraRig.reset(this.player.position, this.world.cameraOcclusion, 0.08);
         },
         gotoLevel: (index: number) => {
+          this.runStartLevel = Math.max(0, Math.min(index, LEVELS.length - 1));
           this.startLevel(index);
         },
       };
@@ -281,6 +297,12 @@ export class Game {
     this.ui.resumeButton.addEventListener('click', () => this.resumeGame());
     this.ui.restartButton.addEventListener('click', () => {
       this.startLevel(this.levelIndex);
+    });
+    this.ui.pauseLevelSelectButton.addEventListener('click', () => {
+      this.openLevelSelect();
+    });
+    this.ui.victoryLevelSelectButton.addEventListener('click', () => {
+      this.openLevelSelect();
     });
     this.ui.replayButton.addEventListener('click', () => {
       void this.enterImmersive();
@@ -591,16 +613,66 @@ export class Game {
     }
   }
 
+  /** 用 LEVELS 生成开始界面的关卡按钮，免得加关时还要改一份 HTML。 */
+  private buildLevelPicker(): void {
+    LEVELS.forEach((level, index) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'level-choice';
+      button.dataset.level = String(index);
+      button.setAttribute('aria-pressed', 'false');
+
+      const number = document.createElement('span');
+      number.className = 'level-choice-index';
+      number.textContent = String(index + 1).padStart(2, '0');
+
+      const name = document.createElement('span');
+      name.className = 'level-choice-name';
+      name.textContent = level.name;
+
+      button.append(number, name);
+      button.addEventListener('click', () => {
+        this.selectedLevel = index;
+        this.applyLevelChoice();
+      });
+      this.levelPicker.append(button);
+      this.levelButtons.push(button);
+    });
+    this.applyLevelChoice();
+  }
+
+  private applyLevelChoice(): void {
+    this.levelButtons.forEach((button, index) => {
+      const active = index === this.selectedLevel;
+      button.classList.toggle('is-active', active);
+      button.setAttribute('aria-pressed', String(active));
+    });
+    this.ui.startLabel.textContent = `开始 · ${LEVELS[this.selectedLevel].name}`;
+  }
+
+  /** 从暂停或结算界面回到开始界面重新选关；当前这一轮就此结束。 */
+  private openLevelSelect(): void {
+    this.selectedLevel = this.levelIndex;
+    this.applyLevelChoice();
+    window.clearTimeout(this.toastTimer);
+    this.ui.toast.classList.remove('is-visible');
+    this.setPhase('menu');
+    this.updateStartFootnote();
+  }
+
   private startRun(): void {
     this.totalTime = 0;
     this.totalFalls = 0;
-    this.startLevel(0);
+    this.runStartLevel = this.selectedLevel;
+    this.startLevel(this.selectedLevel);
   }
 
   /** 载入指定关卡并开始跑；计时和跌落按关重置，累计值只在整轮开始时清零。 */
   private startLevel(index: number): void {
     this.audio.unlock();
     this.levelIndex = Math.max(0, Math.min(index, LEVELS.length - 1));
+    this.selectedLevel = this.levelIndex;
+    this.applyLevelChoice();
     const level = LEVELS[this.levelIndex];
     this.world.loadLevel(level);
     this.resetLevelStats();
@@ -748,8 +820,12 @@ export class Game {
     this.ui.resultFalls.textContent = String(final ? this.totalFalls : this.fallCount);
     this.ui.victoryEyebrow.textContent = final ? 'ALL GATES CLEARED' : 'GATE CLEARED';
     this.ui.victoryTitle.textContent = final ? '群岛的尽头' : '云门已开启';
+    const runLabel =
+      this.runStartLevel === 0
+        ? `${LEVELS.length} 座岛都走完了`
+        : `从第 ${this.runStartLevel + 1} 关「${LEVELS[this.runStartLevel].name}」出发`;
     this.ui.victoryCopy.textContent = final
-      ? `${LEVELS.length} 座岛都走完了，合计用时 ${formatTime(this.totalTime)}、跌落 ${this.totalFalls} 次。`
+      ? `${runLabel}，合计用时 ${formatTime(this.totalTime)}、跌落 ${this.totalFalls} 次。`
       : `第 ${this.levelIndex + 1} 关「${level.name}」通过，下一关：${LEVELS[this.levelIndex + 1].name}。`;
     this.ui.nextLevelButton.hidden = final;
     if (!final) {

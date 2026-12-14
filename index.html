@@ -171,11 +171,15 @@
         </svg>
       </button>
       <div class="start-content">
-        <div class="eyebrow"><span class="status-dot"></span> CLOUDTOP ADVENTURE · 2 LEVELS</div>
+        <div class="eyebrow"><span class="status-dot"></span> CLOUDTOP ADVENTURE · 3 LEVELS</div>
         <h1>platform<span>er</span></h1>
         <p class="tagline">
           跃上漂浮的方块，踩亮沿路的旗帜，<br class="desktop-break" />穿过云端尽头的光门。
         </p>
+
+        <div class="level-picker" id="level-picker" role="group" aria-label="选择关卡">
+          <span class="level-picker-label">关卡</span>
+        </div>
 
         <div class="guide-row touch-only" aria-label="操作说明">
           <div class="guide-item">
@@ -225,7 +229,7 @@
 
         <div class="start-actions">
           <button class="primary-button" id="start-button" type="button">
-            <span>开始跳跃</span>
+            <span id="start-label">开始 · 风车岛</span>
             <span class="button-arrow" aria-hidden="true">
               <svg viewBox="0 0 24 24"><path d="M5 12h13M13 6l6 6-6 6" /></svg>
             </span>
@@ -287,7 +291,10 @@
               <svg viewBox="0 0 24 24"><path d="M5 12h13M13 6l6 6-6 6" /></svg>
             </span>
           </button>
-          <button class="ghost-button" id="restart-button" type="button">重新开始</button>
+          <div class="modal-secondary-actions">
+            <button class="ghost-button" id="restart-button" type="button">重新开始</button>
+            <button class="ghost-button" id="pause-level-select" type="button">选关</button>
+          </div>
         </div>
         <p class="pause-hint touch-only">准备好后点击继续，云海还在等你。</p>
         <p class="pause-hint desktop-only">
@@ -327,12 +334,15 @@
               <svg viewBox="0 0 24 24"><path d="M5 12h13M13 6l6 6-6 6" /></svg>
             </span>
           </button>
-          <button class="ghost-button" id="replay-button" type="button">
-            <span id="replay-label">重玩本关</span>
-            <span class="button-arrow" aria-hidden="true">
-              <svg viewBox="0 0 24 24"><path d="M5 12h13M13 6l6 6-6 6" /></svg>
-            </span>
-          </button>
+          <div class="modal-secondary-actions">
+            <button class="ghost-button" id="replay-button" type="button">
+              <span id="replay-label">重玩本关</span>
+              <span class="button-arrow" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M5 12h13M13 6l6 6-6 6" /></svg>
+              </span>
+            </button>
+            <button class="ghost-button" id="victory-level-select" type="button">选关</button>
+          </div>
         </div>
       </div>
     </section>
