@@ -161,7 +161,7 @@ const ROTORS: RotorSpec[] = [
     platformRadius: 2.7,
     thickness: 0.9,
     platformCount: 3,
-    angularSpeed: 0.38,
+    angularSpeed: 0.5,
     startAngle: -Math.PI / 2,
   },
   {
@@ -172,7 +172,7 @@ const ROTORS: RotorSpec[] = [
     platformRadius: 2.7,
     thickness: 0.9,
     platformCount: 3,
-    angularSpeed: 0.38,
+    angularSpeed: 0.5,
     startAngle: Math.PI / 2,
   },
 ];
