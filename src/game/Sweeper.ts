@@ -3,9 +3,9 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import type { Solid } from './World';
 
 /**
- * 圆盘平台：盘面上一根长棍绕中心顺时针扫过整块圆盘。
+ * 圆盘平台：盘面上一根横跨整个直径、穿过圆心的长棍绕中心顺时针扫过整块圆盘。
  * 左侧（-X）立着一道高墙，把从南边到北边的左半圈封死，玩家只能从右边逆时针绕过去；
- * 扫棍贴地盘面扫过，玩家得瞅准机会跳过去，被打中会被扫回一段。
+ * 扫棍在腰部高度扫过，玩家得瞅准机会跳过去，被打中会被扫回一段。
  */
 export interface SweeperSpec {
   x: number;
@@ -22,7 +22,7 @@ export interface SweeperSpec {
   startAngle?: number;
   /** 中央立柱半径（米），默认 1.1。 */
   hubRadius?: number;
-  /** 扫棍离盘面的高度（米），默认 0.42。 */
+  /** 扫棍离盘面的高度（米），默认 0.7，大约是玩家腰部的位置。 */
   barHeight?: number;
   /** 左侧封挡墙的高度（米），默认 5.4，高过二段跳。 */
   barrierHeight?: number;
@@ -37,7 +37,7 @@ export interface SweeperHit {
 
 const TWO_PI = Math.PI * 2;
 const DEFAULT_HUB_RADIUS = 1.1;
-const DEFAULT_BAR_HEIGHT = 0.42;
+const DEFAULT_BAR_HEIGHT = 0.7;
 const DEFAULT_BARRIER_HEIGHT = 5.4;
 const WALL_THICKNESS = 0.42;
 /** 扫棍碰撞用的半粗（米），比视觉半径略大。 */
@@ -116,8 +116,9 @@ export class Sweeper {
     const dirZ = -Math.sin(this.angle);
     const offsetX = position.x - this.spec.x;
     const offsetZ = position.z - this.spec.z;
+    // 棍子横跨整条直径，从 -outer 扫到 +outer，中间穿过立柱。
     let along = offsetX * dirX + offsetZ * dirZ;
-    along = THREE.MathUtils.clamp(along, this.spec.hubRadius, this.outerBarRadius);
+    along = THREE.MathUtils.clamp(along, -this.outerBarRadius, this.outerBarRadius);
     const closestX = this.spec.x + dirX * along;
     const closestZ = this.spec.z + dirZ * along;
 
@@ -315,8 +316,7 @@ export class Sweeper {
     const hubRadius = this.spec.hubRadius;
     const barHeight = this.spec.barHeight;
     const outer = this.outerBarRadius;
-    const visualInner = hubRadius * 0.55;
-    const barLength = outer - visualInner;
+    const barLength = outer * 2;
     const isCounterClockwise = this.isCounterClockwise();
 
     const woodMaterial = new THREE.MeshStandardMaterial({ color: 0x9c6b3f, roughness: 0.8 });
@@ -335,22 +335,24 @@ export class Sweeper {
 
     const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.14, barLength, 12), woodMaterial);
     bar.rotation.z = Math.PI / 2;
-    bar.position.set((visualInner + outer) / 2, barHeight, 0);
+    bar.position.set(0, barHeight, 0);
     this.rotor.add(bar);
 
     const bands: THREE.Mesh[] = [];
-    for (const t of [0.34, 0.68]) {
-      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.14, 12), ironMaterial);
-      band.rotation.z = Math.PI / 2;
-      band.position.set(visualInner + barLength * t, barHeight, 0);
-      this.rotor.add(band);
-      bands.push(band);
-    }
+    for (const side of [-1, 1]) {
+      for (const t of [0.34, 0.68]) {
+        const band = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.15, 0.14, 12), ironMaterial);
+        band.rotation.z = Math.PI / 2;
+        band.position.set(side * outer * t, barHeight, 0);
+        this.rotor.add(band);
+        bands.push(band);
+      }
 
-    const tip = new THREE.Mesh(new THREE.SphereGeometry(0.2, 14, 10), accentMaterial);
-    tip.position.set(outer + 0.02, barHeight, 0);
-    this.rotor.add(tip);
-    bands.push(tip);
+      const tip = new THREE.Mesh(new THREE.SphereGeometry(0.2, 14, 10), accentMaterial);
+      tip.position.set(side * (outer + 0.02), barHeight, 0);
+      this.rotor.add(tip);
+      bands.push(tip);
+    }
 
     // 中央转轴和立柱：立柱本身是静止的，扫棍绕着它转。
     const mastMaterial = new THREE.MeshStandardMaterial({
