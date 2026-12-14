@@ -5,7 +5,7 @@ import type { Solid } from './World';
 /**
  * 圆盘平台：盘面上一根横跨整个直径、穿过圆心的长棍绕中心顺时针扫过整块圆盘。
  * 左侧（-X）立着一道高墙，把从南边到北边的左半圈封死，玩家只能从右边逆时针绕过去；
- * 扫棍在腰部高度扫过，玩家得瞅准机会跳过去，被打中会被扫回一段。
+ * 扫棍在腰部高度扫过，碰到玩家会一直按它的转向推着走，只能跳起来让脚越过棍子脱身。
  */
 export interface SweeperSpec {
   x: number;
@@ -31,8 +31,8 @@ export interface SweeperSpec {
 export interface SweeperHit {
   /** 命中位置（世界坐标），给粒子和音效用。 */
   point: THREE.Vector3;
-  /** 把玩家扫开的方向（单位向量，来自扫棍的转向）。 */
-  push: THREE.Vector3;
+  /** 推着玩家走的速度（水平，米/秒），方向和大小都来自扫棍的转向与半径。 */
+  velocity: THREE.Vector3;
 }
 
 const TWO_PI = Math.PI * 2;
@@ -127,19 +127,20 @@ export class Sweeper {
     const reach = playerRadius + BAR_HALF_THICKNESS;
     if (deltaX * deltaX + deltaZ * deltaZ > reach * reach) return null;
 
-    // 扫棍带着玩家往它转的方向甩：正角度是逆时针，负角度是顺时针。
+    // 扫棍带着玩家往它转的方向推：正角度是逆时针，负角度是顺时针。
+    // 离中心越远，棍子在那里的线速度越快；正角度逆时针，负角度顺时针。
     const radialLength = Math.hypot(offsetX, offsetZ) || 1;
     const direction = this.spec.angularSpeed >= 0 ? 1 : -1;
-    const push = new THREE.Vector3(
-      (offsetZ / radialLength) * direction,
+    const pushSpeed = Math.abs(this.spec.angularSpeed) * radialLength;
+    const velocity = new THREE.Vector3(
+      (offsetZ / radialLength) * direction * pushSpeed,
       0,
-      (-offsetX / radialLength) * direction,
+      (-offsetX / radialLength) * direction * pushSpeed,
     );
-    push.normalize();
 
     return {
       point: new THREE.Vector3(closestX, barCenterY, closestZ),
-      push,
+      velocity,
     };
   }
 

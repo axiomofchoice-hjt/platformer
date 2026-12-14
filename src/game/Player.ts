@@ -91,6 +91,7 @@ export class Player {
     jumpHeld: boolean,
     solids: Solid[],
     island: Island,
+    pushVelocity?: THREE.Vector3,
   ): PlayerStepResult {
     const result: PlayerStepResult = {
       jumped: false,
@@ -111,7 +112,7 @@ export class Player {
       this.jumpBufferTimer = Math.max(0, this.jumpBufferTimer - delta);
     }
 
-    this.updateHorizontalVelocity(delta, moveDirection);
+    this.updateHorizontalVelocity(delta, moveDirection, pushVelocity);
     if (this.stunTimer <= 0) {
       this.updateFacing(delta, moveDirection);
     }
@@ -272,7 +273,18 @@ export class Player {
     this.squashZ = 0.88;
   }
 
-  private updateHorizontalVelocity(delta: number, moveDirection: THREE.Vector3): void {
+  private updateHorizontalVelocity(
+    delta: number,
+    moveDirection: THREE.Vector3,
+    pushVelocity?: THREE.Vector3,
+  ): void {
+    // 被扫棍推着走时，速度完全跟着棍子走，玩家只能跳起来让脚越过棍子脱身。
+    if (pushVelocity) {
+      this.velocity.x = pushVelocity.x;
+      this.velocity.z = pushVelocity.z;
+      return;
+    }
+
     // 击退的硬直期间不减速，让玩家真正被叶片推回去。
     if (this.stunTimer > 0) return;
 
